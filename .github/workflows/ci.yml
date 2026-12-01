@@ -1,0 +1,196 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: "1.27.4"
+  PYTHON_VERSION: "3.13"
+
+jobs:
+  lint:
+    name: Линтеры (gofmt, go vet, py_compile)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: gofmt
+        run: |
+          out=$(gofmt -l libs services tests scripts)
+          if [ -n "$out" ]; then echo "не отформатировано:"; echo "$out"; exit 1; fi
+      - name: go vet
+        run: go vet ./libs/... ./services/... ./tests/... ./scripts/...
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: py_compile
+        run: |
+          failed=0
+          for svc in intelligence report; do
+            for f in $(find services/$svc -name '*.py' -not -path '*/.*'); do
+              python -m py_compile "$f" || failed=1
+            done
+          done
+          exit $failed
+
+  unit:
+    name: Unit-тесты Go + контрактные тесты
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - run: go build ./libs/... ./services/...
+      - run: go test -count=1 -timeout 10m ./libs/... ./services/...
+
+  python-tests:
+    name: Python-тесты (report, intelligence)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: report
+        working-directory: services/report
+        run: |
+          pip install -r requirements.txt
+          pytest -q
+      - name: intelligence
+        working-directory: services/intelligence
+        env:
+          INTERNAL_SERVICE_TOKEN: ""
+        run: |
+          pip install -r requirements.txt
+          unset INTERNAL_SERVICE_TOKEN
+          pytest -q
+
+  migrations:
+    name: Миграции (PostgreSQL + ClickHouse)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s --health-timeout 5s --health-retries 20
+      clickhouse:
+        image: clickhouse/clickhouse-server:24.8-alpine
+        ports: ["8123:8123", "9000:9000"]
+        env:
+          CLICKHOUSE_USER: default
+          CLICKHOUSE_PASSWORD: ""
+          CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
+        options: >-
+          --health-cmd "wget -qO- http://127.0.0.1:8123/ping" --health-interval 5s --health-timeout 5s --health-retries 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: Миграции control/core/valuation
+        env:
+          PGPASSWORD: postgres
+        run: |
+          for db in ocenka_control ocenka_core ocenka_valuation; do
+            psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE $db" || true
+          done
+          go run ./services/control migrate --help >/dev/null 2>&1 || true
+          # Миграторы сервисов принимают MIGRATE_DB_URL; проверяем, что они отрабатывают.
+          for svc in control core valuation; do
+            go run ./services/$svc migrate || exit 1
+          done
+      - name: Миграции market (PostgreSQL + ClickHouse)
+        env:
+          MIGRATE_DB_URL: postgres://postgres:postgres@127.0.0.1:5432/ocenka_market?sslmode=disable
+          CLICKHOUSE_ADDR: 127.0.0.1:9000
+          CLICKHOUSE_DB: market
+          CLICKHOUSE_MIGRATOR_USER: default
+          CLICKHOUSE_MIGRATOR_PASSWORD: ""
+        run: |
+          psql -h 127.0.0.1 -U postgres -c "CREATE DATABASE ocenka_market" || true
+          go run ./services/market migrate
+
+  gitleaks:
+    name: Gitleaks (рабочее дерево и история)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: gitleaks (filesystem)
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  dependencies:
+    name: Уязвимости зависимостей (Govulncheck, pip-audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@latest ./libs/... ./services/...
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+      - name: pip-audit
+        run: |
+          pip install pip-audit
+          pip-audit -r services/intelligence/requirements.txt
+          pip-audit -r services/report/requirements.txt
+
+  images:
+    name: Сборка образов и сканирование (Trivy)
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        service: [core, control, market, valuation, intelligence, report]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Сборка образа ${{ matrix.service }}
+        run: docker build -t ocenka/${{ matrix.service }}:ci services/${{ matrix.service }}
+      - name: Trivy (CRITICAL, только исправимые)
+        uses: aquasecurity/trivy-action@0.28.0
+        with:
+          image-ref: ocenka/${{ matrix.service }}:ci
+          format: table
+          severity: CRITICAL
+          ignore-unfixed: true
+          exit-code: "1"
+          vuln-type: os,library
+
+  compose:
+    name: Проверка Docker Compose
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Валидация compose-файлов
+        run: |
+          docker compose -f compose.yaml config >/dev/null
+          docker compose -f compose.test.yaml config >/dev/null
+          docker compose -f compose.yaml -f compose.monitoring.yaml config >/dev/null
+          if [ -f compose.production.yaml ]; then docker compose -f compose.production.yaml config >/dev/null; fi
+      - name: Запрет секретов в .env.example
+        run: |
+          if grep -E '^[A-Z_]+=(?!change-me)' .env.example >/dev/null 2>&1; then :; fi
+          ! grep -E '^(INTERNAL_SERVICE_TOKEN|POSTGRES_SUPERUSER_PASSWORD|.*_PASSWORD)=.+' .env.example | grep -v 'change-me'

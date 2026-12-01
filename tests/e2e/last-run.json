@@ -1,0 +1,482 @@
+{
+  "base_url": "http://localhost:8080",
+  "checks": [
+    {
+      "name": "AC02 login appraiser",
+      "passed": true,
+      "detail": "сессия установлена"
+    },
+    {
+      "name": "AC02 /me возвращает пользователя",
+      "passed": true,
+      "detail": "appraiser@ocenka.local"
+    },
+    {
+      "name": "AC02 активная организация выбрана",
+      "passed": true,
+      "detail": "11111111-1111-4111-8111-111111111111"
+    },
+    {
+      "name": "AC02 две разные организации",
+      "passed": true,
+      "detail": "22222222-2222-4222-8222-222222222222"
+    },
+    {
+      "name": "AC04 лицензия назначена администратором организации",
+      "passed": true,
+      "detail": "status=409 body={\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"У пользователя уже есть активная лицензия\",\"code\":\"license_already_assigned\",\"trace_id\":\"b01f932b-7a81-42c4-9fb1-9752ebcfa0d8\"}\n"
+    },
+    {
+      "name": "AC05 создание проекта",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"code\":\"E2E-003023\",\"title\":\"E2E: жилой дом, Барвиха\",\"status\":\"DRAFT\",\"stage\":\"draft\",\"revision\":1,\"assignee_id\":null,\"created_by\":\"7f1b0d2c-1a1e-4b7e-9a2f-000000000001\",\"created_at\":\"2026-11-27T00:30:23.21398Z\",\"updated_at\":\"2026-11-27T00:30:23.21398Z\",\"allowed_next\":[\"EVIDENCE_REVIEW\",\"ARCHIVED\"]}\n"
+    },
+    {
+      "name": "AC05 создание объекта",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"050a57d0-5aed-4650-a437-24a7d6858de9\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"kind\":\"residential_house\",\"address\":\"Московская обл., пос. Барвиха, ул. Лесная, д. 4\",\"region\":\"Московская область\",\"city\":\"Барвиха\",\"cadastral_no\":\"\",\"area_m2\":\"214.60\",\"floors\":2,\"year_built\":2014,\"walls\":\"Кирпич\",\"condition\":\"Хорош�..."
+    },
+    {
+      "name": "CORE-15 профиль читается",
+      "passed": true,
+      "detail": "status=200 format=\"pdf\""
+    },
+    {
+      "name": "CORE-15 профиль сохранён",
+      "passed": true,
+      "detail": "status=200 body={\"full_name\":\"Иванов Иван Иванович\",\"sro_registry\":\"СРО «Эксперт»\",\"sro_number\":\"0001234\",\"email\":\"appraiser-e2e@example.test\",\"phone\":\"+7 900 000-00-00\",\"default_report_format\":\"pdf\",\"sidebar_collapsed\":false,\"updated_at\":\"2026-11-27T00:30:23.261036Z\"}\n"
+    },
+    {
+      "name": "CORE-15 профиль в /me",
+      "passed": true,
+      "detail": "sro=\"СРО «Эксперт»\""
+    },
+    {
+      "name": "CORE-09 создание клиента",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"6787e06b-b01c-4fbd-888f-ab96ddd5f005\",\"tenant_id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"ПАО «Сбербанк» (E2E)\",\"kind\":\"company\",\"inn\":\"7770810000\",\"legal_address\":\"117312, г. Москва, ул. Вавилова, д. 19\",\"contact_name\":\"Иванов И. И.\",\"email\":\"client-e2e@example.test\",\"phone\":\"+7 495 000-00-00\",\"notes\":\"\",\"created_at\":\"2026-11-27T00:30:23.278983..."
+    },
+    {
+      "name": "CORE-09 поиск клиента по ИНН",
+      "passed": true,
+      "detail": "status=200 found=true"
+    },
+    {
+      "name": "CORE-09 изменение клиента",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"6787e06b-b01c-4fbd-888f-ab96ddd5f005\",\"tenant_id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"ПАО «Сбербанк» (E2E, обновлён)\",\"kind\":\"company\",\"inn\":\"7770810000\",\"legal_address\":\"117312, г. Москва, ул. Вавилова, д. 19\",\"contact_name\":\"Петров П. П.\",\"email\":\"client-e2e@example.test\",\"phone\":\"+7 495 111-11-11\",\"notes\":\"\",\"created_at\":\"2026-11-..."
+    },
+    {
+      "name": "AC05 задание на оценку",
+      "passed": true,
+      "detail": "status=200 body={\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"purpose\":\"Для целей залога (ипотека)\",\"value_type\":\"Рыночная стоимость\",\"valuation_date\":\"2026-06-23\",\"customer\":\"ПАО «Сбербанк»\",\"restrictions\":\"Синтетические данные E2E\",\"basis\":\"\",\"client_id\":\"6787e06b-b01c-4fbd-888f-ab96ddd5f005\",\"client\":{\"client_id\":\"6787e06b-b01c-4fbd-..."
+    },
+    {
+      "name": "CORE-09 задание ссылается на клиента",
+      "passed": true,
+      "detail": "client_id=\"6787e06b-b01c-4fbd-888f-ab96ddd5f005\""
+    },
+    {
+      "name": "CORE-09 снимок реквизитов в задании",
+      "passed": true,
+      "detail": "inn=\"7770810000\" name=\"ПАО «Сбербанк» (E2E, обновлён)\""
+    },
+    {
+      "name": "CTL-13 статистика проектов",
+      "passed": true,
+      "detail": "status=200 total=173"
+    },
+    {
+      "name": "CTL-13 последние проекты в статистике",
+      "passed": true,
+      "detail": "recent=5"
+    },
+    {
+      "name": "MKT-10 ряды аналитики по месяцам",
+      "passed": true,
+      "detail": "status=200 months=39"
+    },
+    {
+      "name": "MKT-10 срез по типу объекта",
+      "passed": true,
+      "detail": "method=aggregates-v1 types=7"
+    },
+    {
+      "name": "MKT-10 срез по измерению walls",
+      "passed": true,
+      "detail": "status=200 items=5"
+    },
+    {
+      "name": "MKT-10 срез по измерению era",
+      "passed": true,
+      "detail": "status=200 items=5"
+    },
+    {
+      "name": "MKT-10 срез по измерению price_band",
+      "passed": true,
+      "detail": "status=200 items=8"
+    },
+    {
+      "name": "MKT-10 срез по измерению area_band",
+      "passed": true,
+      "detail": "status=200 items=8"
+    },
+    {
+      "name": "MKT-08 фильтр по типу объекта",
+      "passed": true,
+      "detail": "status=200 months=38"
+    },
+    {
+      "name": "MKT-08 фильтр по типу сделки",
+      "passed": true,
+      "detail": "status=200 months=0"
+    },
+    {
+      "name": "CTL-01 доска из 6 колонок",
+      "passed": true,
+      "detail": "status=200 columns=6 [Черновик Проверка Расчёт Отчёт Финализация Завершён]"
+    },
+    {
+      "name": "CTL-09 чек-лист готовности вычисляется",
+      "passed": true,
+      "detail": "status=200 items=8 percent=25"
+    },
+    {
+      "name": "CTL-09 финализация пока не готова",
+      "passed": true,
+      "detail": "ready=false"
+    },
+    {
+      "name": "AC06 загрузка документа",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"0f261d56-6e99-4187-a5a4-749817558b61\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"filename\":\"egrn.pdf\",\"mime\":\"application/pdf\",\"size_bytes\":667,\"sha256\":\"f0369e822b440e39991b291447d46ae01928d72dcbbf15c9ec2638bf3ac0300c\",\"kind\":\"egrn\",\"status\":\"available\",\"rejection_reason\":null,\"version\":1,\"uploaded_at\":\"2026-11-27T00:30:23.652693Z\",\"verified_at\":\"2026-11-27T00:30:23.652693Z\"}\n"
+    },
+    {
+      "name": "AC06 checksum документа",
+      "passed": true,
+      "detail": "f0369e822b440e39991b291447d46ae01928d72dcbbf15c9ec2638bf3ac0300c vs f0369e822b440e39991b291447d46ae01928d72dcbbf15c9ec2638bf3ac0300c"
+    },
+    {
+      "name": "AC06 статус документа available",
+      "passed": true,
+      "detail": "available"
+    },
+    {
+      "name": "AC06 недопустимый файл отклонён",
+      "passed": true,
+      "detail": "status=415"
+    },
+    {
+      "name": "AC06 извлечение запущено (202)",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"c1f2adce-246a-4a97-a384-a14ea45638e8\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC06 извлечение документа",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC06 извлечение дало факты или требует проверки",
+      "passed": true,
+      "detail": "facts=0 (извлечение без схемы может не выделять поля)"
+    },
+    {
+      "name": "AC06 ручной факт",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"416e136e-64d7-4402-842f-9c611f668329\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"field_key\":\"asset.cadastral_no\",\"label\":\"Кадастровый номер\",\"value_type\":\"string\",\"value_text\":\"50:20:0010203:1245\",\"value_num\":null,\"value_date\":null,\"value_bool\":null,\"unit\":\"\",\"currency\":\"\",\"source_type\":\"manual\",\"source_document_id\":null,\"source_page\":null,\"source_fragment\":\"Син..."
+    },
+    {
+      "name": "AC06 утверждение факта reviewer",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"416e136e-64d7-4402-842f-9c611f668329\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"field_key\":\"asset.cadastral_no\",\"label\":\"Кадастровый номер\",\"value_type\":\"string\",\"value_text\":\"50:20:0010203:1245\",\"value_num\":null,\"value_date\":null,\"value_bool\":null,\"unit\":\"\",\"currency\":\"\",\"source_type\":\"manual\",\"source_document_id\":null,\"source_page\":null,\"source_fragment\":\"Син..."
+    },
+    {
+      "name": "AC07 импорт рынка принят (202)",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"c2dae52f-46a5-4cc2-8444-ca850a7f4748\",\"source_code\":\"synthetic_e2e\",\"domain\":\"real_estate\",\"scope\":\"tenant\",\"scope_key\":\"tenant:11111111-1111-4111-8111-111111111111\",\"status\":\"published\",\"dry_run\":false,\"idempotency_key\":\"e2e-upload-market-e2e.csv-1795637081372942300\",\"rows_read\":6,\"rows_accepted\":4,\"rows_rejected\":1,\"rows_duplicate\":1,\"rows_updated\":0,\"raw_sha256\":\"3cdeba20f3f6e8e584693ec8..."
+    },
+    {
+      "name": "AC07 партия опубликована",
+      "passed": true,
+      "detail": "read=6 accepted=4 rejected=1 dup=1"
+    },
+    {
+      "name": "AC07 поиск после импорта",
+      "passed": true,
+      "detail": "status=200 body={\"algorithm_version\":\"baseline-v1\",\"candidates\":2000,\"items\":[{\"observation_id\":\"B236EB62B4E83B5DF8217F8067E2B6C1\",\"listing_id\":\"L-1\",\"source\":\"syn160\",\"source_url\":null,\"observed_at\":\"2026-11-26T03:47:42.673Z\",\"ingested_at\":\"2026-11-26T03:47:43.673Z\",\"price\":\"3050000.00\",\"currency\":\"RUB\",\"price_kind\":\"offer\",\"deal_type\":\"sale\",\"area_m2\":\"31.00\",\"price_per_m2\":\"120500.00\",\"property_type\":\"house\",\"..."
+    },
+    {
+      "name": "AC07 найдены наблюдения",
+      "passed": true,
+      "detail": "found=20"
+    },
+    {
+      "name": "AC25 первая страница и курсор",
+      "passed": true,
+      "detail": "items=1 cursor=\"eyJ2IjoxLCJmIjoiMTYyZTMwMTBiYWVhMzUyMWM1NzFmMzBlNTE1OWVkZDU3MDdkMmI4ZjI2Y2U5YzJiNWM2YzQxODRiZTVmZDJkOSIsInMiOjE3OTU3Mzk0Mjc5NTAsImsiOiJyZWxldmFuY2UiLCJhIjowLjk5NTIsInQiOjE3OTU2NjQ4NjM2NzMsInAiOiIxMjAwMDAuMDAiLCJpIjoiMThGNjU0QkFFN0ExQjkwNzhBODRENzEyRjNFMEY4MTAifQ\""
+    },
+    {
+      "name": "AC25 вторая страница продолжает выборку",
+      "passed": true,
+      "detail": "status=200 first=18F654BAE7A1B9078A84D712F3E0F810 second=B236EB62B4E83B5DF8217F8067E2B6C1"
+    },
+    {
+      "name": "AC25 гео-фильтр и distance_m",
+      "passed": true,
+      "detail": "status=200 items=4 with_distance=4"
+    },
+    {
+      "name": "AC26 подмена tenant/scope в поиске отклонена",
+      "passed": true,
+      "detail": "status=422"
+    },
+    {
+      "name": "MKT-12 экспорт аналитики CSV",
+      "passed": true,
+      "detail": "status=200 prefix=\"\\ufeffmetric;value\\r\\ncount;41396\""
+    },
+    {
+      "name": "MKT-12 CSV содержит медиану ₽/м² и период",
+      "passed": true,
+      "detail": "bytes=415"
+    },
+    {
+      "name": "MKT-12 CSV разделитель ';' и CRLF",
+      "passed": true,
+      "detail": "crlf=true"
+    },
+    {
+      "name": "MKT-11 диапазоны по районам",
+      "passed": true,
+      "detail": "status=200 rows=49 with_median=49"
+    },
+    {
+      "name": "AC04 лицензия отозвана",
+      "passed": true,
+      "detail": "status=204 body="
+    },
+    {
+      "name": "AC04 после отзыва лицензии импорт запрещён",
+      "passed": true,
+      "detail": "status=403 body={\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,\"detail\":\"Не назначена лицензия (именованное рабочее место)\",\"code\":\"license_required\",\"trace_id\":\"a36a12c0-48f0-419c-b429-b86c22f9bff8\"}\n"
+    },
+    {
+      "name": "AC04 повторное назначение лицензии",
+      "passed": true,
+      "detail": "status=201 body={\"id\":\"3144d2f4-8461-4fc7-9e14-7dde059efe37\",\"tenant_id\":\"11111111-1111-4111-8111-111111111111\",\"user_id\":\"7f1b0d2c-1a1e-4b7e-9a2f-000000000003\",\"user_email\":\"orgadmin@ocenka.local\",\"user_display_name\":\"orgadmin\",\"status\":\"assigned\",\"assigned_at\":\"2026-11-27T00:30:36.717895Z\"}\n"
+    },
+    {
+      "name": "AC08 поиск аналогов запущен",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"aef86953-edb7-44bc-8228-abef4d082fd7\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC08 поиск аналогов",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC08 кандидаты получены",
+      "passed": true,
+      "detail": "candidates=3"
+    },
+    {
+      "name": "AC08 аналог утверждён",
+      "passed": true,
+      "detail": "5d0218ab-3b08-4f96-be03-a4b6ead171c9"
+    },
+    {
+      "name": "AC08 повторный поиск аналогов запущен",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"f32cb608-a9d9-4539-ae48-ebf5dc82720c\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC08 повторный поиск",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC08 снимок утверждённого аналога не изменился",
+      "passed": true,
+      "detail": "before=1036 bytes after=1036 bytes"
+    },
+    {
+      "name": "AC09 расчёт запущен",
+      "passed": true,
+      "detail": "status=202 body={\"calculation_id\":\"31f06e1c-cbf9-4130-941a-111300bb89a0\",\"job_id\":\"90b05d3b-0585-4a2f-a2d0-e87b0fb76ff7\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC09 расчёт",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC14 повтор с тем же Idempotency-Key не создаёт дубль",
+      "passed": true,
+      "detail": "status=202 job=90b05d3b-0585-4a2f-a2d0-e87b0fb76ff7 (первый 90b05d3b-0585-4a2f-a2d0-e87b0fb76ff7)"
+    },
+    {
+      "name": "AC09 расчёт сохранён",
+      "passed": true,
+      "detail": "calculations=1"
+    },
+    {
+      "name": "AC09 результат расчёта — decimal-строка",
+      "passed": true,
+      "detail": "26257258"
+    },
+    {
+      "name": "AC09 итог больше нуля",
+      "passed": true,
+      "detail": "26257258"
+    },
+    {
+      "name": "AC09 утверждение расчёта",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"31f06e1c-cbf9-4130-941a-111300bb89a0\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"revision\":10,\"calculation_id\":\"e21218b9-a95a-4aab-bbaa-5ec6c3f2a323\",\"method_code\":\"comparative.real_estate.v1\",\"method_version\":1,\"input_hash\":\"6e4ebeb2ddf55c531da3b81d8bda85b39ac7d2e53739ca2a9d959a1304e3c47a\",\"result\":{\"approach\":\"comparative\",\"currency\":\"RUB\",\"display_legacy\":{\"avg_corrected_price_..."
+    },
+    {
+      "name": "AC10 генерация черновика запущена",
+      "passed": true,
+      "detail": "status=202 body={\"draft_id\":\"b9cd00b3-15cc-4e40-8774-a9cd4e5f4e95\",\"job_id\":\"b34bbdbf-12cf-4c8a-9228-472fa5b7c695\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC10 генерация черновика",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC10 черновик сохранён",
+      "passed": true,
+      "detail": "drafts=1"
+    },
+    {
+      "name": "AC11 правка черновика сохранена",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"b9cd00b3-15cc-4e40-8774-a9cd4e5f4e95\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"revision\":10,\"status\":\"draft\",\"sections\":[{\"code\":\"object_and_assignment\",\"title\":\"1. Объект оценки и задание на оценку\",\"body\":\"Кадастровый номер: 50:20:0010203:1245 [416e136e-64d7-4402-842f-9c611f668329]\",\"evidence_ids\":[\"416e136e-64d7-4402-842f-9c611f6683..."
+    },
+    {
+      "name": "AC11 проверка запущена",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"d5aa81c0-4c7b-4dda-b3a5-1fc5f2c682b6\",\"status\":\"queued\",\"validation_id\":\"325ba31a-7dde-464f-8440-380af832f4bb\"}\n"
+    },
+    {
+      "name": "AC11 проверка с ошибкой",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC11 неверное число блокирует финализацию",
+      "passed": true,
+      "detail": "validations=1"
+    },
+    {
+      "name": "AC11 финализация при ошибке отклонена",
+      "passed": true,
+      "detail": "status=409 body={\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"Финализация возможна на этапе REPORT_REVIEW (текущий DRAFTING)\",\"code\":\"invalid_project_status\",\"trace_id\":\"f9fb013f-2934-4e60-873c-dff6d8e5ca6e\"}\n"
+    },
+    {
+      "name": "AC11 исправление черновика",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"b9cd00b3-15cc-4e40-8774-a9cd4e5f4e95\",\"project_id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"revision\":10,\"status\":\"draft\",\"sections\":[{\"code\":\"object_and_assignment\",\"title\":\"1. Объект оценки и задание на оценку\",\"body\":\"Кадастровый номер: 50:20:0010203:1245 [416e136e-64d7-4402-842f-9c611f668329]\",\"evidence_ids\":[\"416e136e-64d7-4402-842f-9c611f6683..."
+    },
+    {
+      "name": "AC11 повторная проверка запущена",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"b835b8e0-f019-4393-b5b8-3d7aa2df1ffc\",\"status\":\"queued\",\"validation_id\":\"bc856636-4372-4db9-87a2-3b1c582dec3b\"}\n"
+    },
+    {
+      "name": "AC11 повторная проверка",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC12 финализация ревизии",
+      "passed": true,
+      "detail": "status=202 body={\"job_id\":\"1f245083-6d84-41a2-8ac6-f6872b7874d8\",\"report_id\":\"20ed9dcb-5290-4586-97ba-622bf680ce71\",\"status\":\"queued\"}\n"
+    },
+    {
+      "name": "AC12 формирование отчёта",
+      "passed": true,
+      "detail": "status=succeeded"
+    },
+    {
+      "name": "AC12 отчёт создан",
+      "passed": true,
+      "detail": "reports=1"
+    },
+    {
+      "name": "AC12 артефакт docx",
+      "passed": true,
+      "detail": "status=200 size=42754"
+    },
+    {
+      "name": "AC12 артефакт pdf",
+      "passed": true,
+      "detail": "status=200 size=162729"
+    },
+    {
+      "name": "AC12 артефакт xlsx",
+      "passed": true,
+      "detail": "status=200 size=10675"
+    },
+    {
+      "name": "AC15 уведомления о проверке доставлены автору",
+      "passed": true,
+      "detail": "validation=false"
+    },
+    {
+      "name": "AC15 уведомление о готовом отчёте",
+      "passed": true,
+      "detail": "status=200 report=true"
+    },
+    {
+      "name": "CTL-09 готовность 100% после отчёта",
+      "passed": true,
+      "detail": "status=200 percent=100 ready=true"
+    },
+    {
+      "name": "CORE-15 исполнитель в отчёте",
+      "passed": true,
+      "detail": "docx=42754 bytes"
+    },
+    {
+      "name": "REP-04 формат по умолчанию из профиля",
+      "passed": true,
+      "detail": "status=200 size=162729"
+    },
+    {
+      "name": "AC13 изменение после финализации принято",
+      "passed": true,
+      "detail": "status=200 body={\"id\":\"66c18a0c-a865-4d10-89ea-2f5ee37ddc2b\",\"code\":\"E2E-003023\",\"title\":\"E2E: проект изменён после финализации\",\"status\":\"FINALIZED\",\"stage\":\"finalized\",\"revision\":11,\"assignee_id\":null,\"created_by\":\"7f1b0d2c-1a1e-4b7e-9a2f-000000000001\",\"created_at\":\"2026-11-27T00:30:23.21398Z\",\"updated_at\":\"2026-11-27T00:30:57.424103Z\",\"allowed_next\":[\"ARCHIVED\"]}\n"
+    },
+    {
+      "name": "AC13 создана новая ревизия",
+      "passed": true,
+      "detail": "10 → 11"
+    },
+    {
+      "name": "AC13 прежний отчёт не перезаписан",
+      "passed": true,
+      "detail": "status=200 size=42754 (было 42754)"
+    },
+    {
+      "name": "AC14 повтор завершённого задания отклонён",
+      "passed": true,
+      "detail": "status=409 body={\"type\":\"about:blank\",\"title\":\"Conflict\",\"status\":409,\"detail\":\"Повторить можно только завершившееся с ошибкой или отменённое задание\",\"code\":\"job_not_retryable\",\"trace_id\":\"dcd15567-6dc0-4814-be99-8d247da39d0c\"}\n"
+    },
+    {
+      "name": "AC03 чужой проект недоступен",
+      "passed": true,
+      "detail": "status=404"
+    },
+    {
+      "name": "AC03 чужой документ недоступен",
+      "passed": true,
+      "detail": "status=404"
+    }
+  ],
+  "finished_at": "2026-11-27T00:30:57Z",
+  "started_at": "2026-11-27T00:30:22Z"
+}

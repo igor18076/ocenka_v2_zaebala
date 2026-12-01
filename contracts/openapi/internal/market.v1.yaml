@@ -1,0 +1,933 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Market Data Service — internal API
+  version: 1.0.0
+  description: |
+    Внутренний API Market Data Service (`market`, порт 8083). Все маршруты
+    доступны только во внутренней docker-сети: `Authorization: Bearer
+    $INTERNAL_SERVICE_TOKEN` + проверенный контекст `X-Tenant-Id`, `X-Actor-Id`,
+    `X-Roles`, `X-Permissions`, `X-Caller-Service`, `X-Request-Id`.
+
+    Внешние маршруты `/api/v1/market/*` публикует только Core и проксирует сюда
+    (`contracts/openapi/core.v1.yaml`).
+
+    Общие правила:
+      - tenant/scope берутся только из проверенного контекста. Поля `tenant_id`,
+        `scope_key` в теле или query отклоняются с 422 `scope_injection_rejected`;
+      - деньги и decimal — строками, время — UTC ISO 8601;
+      - ошибки — RFC 9457 Problem Details (`code`, `trace_id`, `field_errors`);
+      - длительные операции (импорт, экспорт датасета) возвращают 202 и
+        идентификатор; результат читается polling-ом.
+  contact:
+    name: Ocenka platform
+servers:
+  - url: http://market:8083
+    description: docker-сеть (внутренний трафик)
+  - url: http://127.0.0.1:8083
+    description: dev (порт опубликован только на loopback)
+security:
+  - InternalServiceToken: []
+tags:
+  - name: imports
+    description: Приём и обработка партий рынка
+  - name: search
+    description: Поиск наблюдений и выдача отдельной записи
+  - name: analytics
+    description: Агрегаты рынка
+  - name: datasets
+    description: Версионированные ML-датасеты (Parquet + манифест)
+  - name: geo
+    description: Справочник территорий PostGIS
+  - name: admin
+    description: Административные операции (scope ACL)
+  - name: service
+    description: Служебные маршруты
+
+paths:
+  /internal/v1/imports:
+    get:
+      tags: [imports]
+      summary: Список последних партий арендатора
+      parameters:
+        - { name: limit, in: query, required: false, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Партии
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ImportBatch' } }
+                  limit: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [imports]
+      summary: Загрузить файл и создать партию импорта (202)
+      description: |
+        Файл передаётся multipart/form-data и потоково пишется во временный
+        файл; checksum считается при записи. Повтор файла с тем же SHA-256
+        возвращает ту же партию (`idempotent_replay=true`, HTTP 200), а не
+        создаёт новую. Требуется разрешение `market.import`.
+
+        Scope: `tenant` (по умолчанию, привязка к tenant из контекста) или
+        `system` (только при `platform.admin`). Scope из файла не принимается.
+      parameters:
+        - name: X-Idempotency-Key
+          in: header
+          required: true
+          schema: { type: string, maxLength: 200 }
+          description: Ключ идемпотентности создания партии
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, source_code]
+              properties:
+                file:
+                  type: string
+                  format: binary
+                  description: CSV/JSONL/Parquet, возможно .gz
+                source_code: { type: string, minLength: 1, maxLength: 120 }
+                source_name: { type: string, maxLength: 200 }
+                domain:
+                  enum: [real_estate, vehicle, equipment, machinery]
+                  default: real_estate
+                scope:
+                  enum: [tenant, system]
+                  default: tenant
+                object_ref: { type: string, maxLength: 200 }
+                schema_version: { type: integer, minimum: 1, default: 1 }
+                dry_run: { type: boolean, default: false, description: 'Разбор и сверка без записи данных' }
+                delimiter: { type: string, maxLength: 1, description: 'Разделитель CSV (по умолчанию автоопределение)' }
+                encoding: { enum: [auto, utf-8, windows-1251], default: auto }
+                skip_rows: { type: integer, minimum: 0, default: 0 }
+                has_header: { type: boolean, default: true }
+                columns:
+                  type: string
+                  description: 'JSON-объект «каноническое поле → заголовок файла»'
+      responses:
+        '202':
+          description: Партия создана и поставлена в очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+        '200':
+          description: Идемпотентный повтор (файл уже загружен)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/TooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/Unavailable' }
+
+  /internal/v1/imports/{id}:
+    parameters: [{ $ref: '#/components/parameters/ImportId' }]
+    get:
+      tags: [imports]
+      summary: Состояние партии и счётчики сверки
+      responses:
+        '200':
+          description: Партия
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/imports/{id}/cancel:
+    parameters: [{ $ref: '#/components/parameters/ImportId' }]
+    post:
+      tags: [imports]
+      summary: Управляемая отмена партии
+      description: |
+        Worker останавливается на границе следующего chunk'а. Уже записанные
+        staging-строки остаются неопубликованными и невидимы поиску. История
+        ранее опубликованных данных не удаляется.
+      responses:
+        '202':
+          description: Отмена запрошена
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_id: { type: string, format: uuid }
+                  status: { type: string }
+                  note: { type: string }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/imports/{id}/resume:
+    parameters: [{ $ref: '#/components/parameters/ImportId' }]
+    post:
+      tags: [imports]
+      summary: Продолжить партию с последнего checkpoint
+      description: |
+        Разрешено для `failed`, `cancelled`, `quarantined`. Повторная обработка
+        chunk'ов идемпотентна: staging-chunk перезаписывается, Parquet-ключ
+        совпадает, `observation_id` стабилен. Если поток был не seekable
+        (gzip), партия перезапускается с начала с полной сверкой.
+      responses:
+        '202':
+          description: Возобновление поставлено в очередь
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch_id: { type: string, format: uuid }
+                  status: { type: string }
+                  resume: { type: boolean }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/imports/{id}/errors:
+    parameters:
+      - { $ref: '#/components/parameters/ImportId' }
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+    get:
+      tags: [imports]
+      summary: Агрегированные ошибки по строкам (ограниченная выдача)
+      responses:
+        '200':
+          description: Ошибки
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/ImportError' } }
+                  limit: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/imports/{id}/manifest:
+    parameters: [{ $ref: '#/components/parameters/ImportId' }]
+    get:
+      tags: [imports]
+      summary: Манифесты партии (raw / parquet chunks / manifest)
+      responses:
+        '200':
+          description: Манифесты
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  batch: { $ref: '#/components/schemas/ImportBatch' }
+                  items: { type: array, items: { $ref: '#/components/schemas/Manifest' } }
+                  raw_presign_ttl_seconds: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/search:
+    post:
+      tags: [search]
+      summary: Поиск рыночных наблюдений (каскад + объяснимый score)
+      description: |
+        Каскад: обязательные фильтры scope/домена/географии/даты → типизированные
+        характеристики → ограниченный набор кандидатов (bounded) →
+        детерминированный score с объяснением → cursor/keyset пагинация.
+
+        По умолчанию наблюдения позже `as_of` (или момента запроса) исключаются.
+        Keyset-курсор фиксирует снимок данных (`snapshot_at`) и хеш фильтров:
+        страницы не «плывут» при параллельном импорте.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchRequest' }
+      responses:
+        '200':
+          description: Результаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics:
+    post:
+      tags: [analytics]
+      summary: Агрегаты рынка (count, квантили, цена за м², уникальные объявления)
+      description: |
+        Квантили: `exact` (quantileExact) или `approximate` (quantile);
+        метод возвращается в ответе. Валюты не смешиваются: медианы считаются по
+        доминирующей валюте, разбивка по валютам возвращается отдельно. На пустой
+        выборке числовые поля — null, `empty: true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsRequest' }
+      responses:
+        '200':
+          description: Агрегаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyticsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/analytics/aggregated:
+    post:
+      tags: [analytics]
+      summary: Быстрая аналитика по месячной витрине (только крупные фильтры)
+      description: |
+        Тонкие фильтры (цена, площадь, гео, `as_of`, источник, `only_active`)
+        требуют истории: на них возвращается 422 с объяснением. Витрина считает
+        count/уникальные/медиану/квартили/средние по месяцам.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsRequest' }
+      responses:
+        '200':
+          description: Агрегаты витрины
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AggregatedAnalyticsResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /internal/v1/analytics/series:
+    post:
+      tags: [analytics]
+      summary: Месячные ряды по типам объектов
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                domain: { type: string }
+                scope: { type: string, enum: [tenant, global] }
+                filters:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Ряды
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /internal/v1/analytics/dimensions:
+    post:
+      tags: [analytics]
+      summary: Срезы (стены, состояние, год постройки, комнаты, ценовые и площадные диапазоны)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                domain: { type: string }
+                scope: { type: string, enum: [tenant, global] }
+                dimension:
+                  type: string
+                  enum: [walls, condition, era, rooms, price_band, area_band]
+                filters:
+                  type: object
+                  additionalProperties: true
+      responses:
+        '200':
+          description: Срез с медианой и количеством наблюдений
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /internal/v1/analytics/districts:
+    post:
+      tags: [analytics]
+      summary: Диапазоны цен по районам (min/median/max ₽/м²)
+      description: |
+        Крупные фильтры обслуживает витрина срезов (измерение `district`,
+        55–102 мс на 43.5M строк); тонкие (регион, город, цена, гео) —
+        историческая реализация.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsRequest' }
+      responses:
+        '200':
+          description: Районы
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/DistrictRangesResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/UnprocessableEntity' }
+
+  /internal/v1/analytics/export:
+    post:
+      tags: [analytics]
+      summary: Экспорт аналитики в CSV (`;`, BOM, CRLF)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AnalyticsRequest' }
+      responses:
+        '200':
+          description: CSV с метриками (считается по витрине)
+          content:
+            text/csv:
+              schema: { type: string }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /internal/v1/observations/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+        description: observation_id (sha256 hex)
+    get:
+      tags: [search]
+      summary: Одно наблюдение по стабильному идентификатору
+      responses:
+        '200':
+          description: Наблюдение
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Observation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/listings/{id}/history:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+        description: listing_id (sha256 hex)
+      - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 500, default: 100 } }
+    get:
+      tags: [search]
+      summary: История наблюдений объявления (история цены)
+      responses:
+        '200':
+          description: История
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Observation' } }
+                  limit: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/datasets:
+    get:
+      tags: [datasets]
+      summary: Реестр ML-датасетов арендатора
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+      responses:
+        '200':
+          description: Реестр
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Dataset' } }
+                  limit: { type: integer }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [datasets]
+      summary: Запустить асинхронный экспорт версионированного Parquet-датасета (202)
+      description: |
+        Формируется Parquet-файл с типизированной схемой (`schema` в ответе) и
+        JSON-манифест (row_count, sha256, cutoff, filters, temporal_split).
+        Обязательный `cutoff` исключает наблюдения позже cutoff (защита от
+        leakage). Модель не обучается — только экспорт и реестр.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/DatasetRequest' }
+      responses:
+        '202':
+          description: Экспорт поставлен в очередь
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dataset' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/datasets/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, format: uuid }
+    get:
+      tags: [datasets]
+      summary: Состояние экспорта датасета
+      responses:
+        '200':
+          description: Датасет
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Dataset' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/geo/reference:
+    get:
+      tags: [geo]
+      summary: Пространственный запрос по справочнику территорий (PostGIS)
+      description: |
+        ST_DWithin по справочным геометриям. Справочник синтетический
+        (`is_synthetic=true`, SYN-*) и не является официальным реестром.
+      parameters:
+        - { name: lat, in: query, required: true, schema: { type: number, minimum: -90, maximum: 90 } }
+        - { name: lon, in: query, required: true, schema: { type: number, minimum: -180, maximum: 180 } }
+        - { name: radius_m, in: query, required: false, schema: { type: number, minimum: 0, maximum: 100000, default: 5000 } }
+      responses:
+        '200':
+          description: Сущности справочника в радиусе
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  lat: { type: number }
+                  lon: { type: number }
+                  radius_m: { type: number }
+                  synthetic: { type: boolean }
+                  note: { type: string }
+                  items: { type: array, items: { $ref: '#/components/schemas/GeoReferenceItem' } }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/scopes/grants:
+    post:
+      tags: [admin]
+      summary: Выдать лицензированный scope арендатору (platform.admin)
+      description: Явный ACL лицензированных рыночных данных. tenant_id здесь — цель ACL, а не заявленный контекст.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [scope_key, tenant_id]
+              additionalProperties: false
+              properties:
+                scope_key: { type: string, pattern: '^licensed:[0-9a-f-]{36}$' }
+                tenant_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Право выдано
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  scope_key: { type: string }
+                  tenant_id: { type: string, format: uuid }
+                  granted_by: { type: string, format: uuid }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/version:
+    get:
+      tags: [service]
+      summary: Версия сервиса и алгоритма ранжирования
+      security: []
+      responses:
+        '200':
+          description: Версия
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  service: { type: string }
+                  env: { type: string }
+                  algorithm_version: { type: string }
+
+components:
+  securitySchemes:
+    InternalServiceToken:
+      type: http
+      scheme: bearer
+      description: 'INTERNAL_SERVICE_TOKEN (общий служебный токен внутренней сети)'
+
+  parameters:
+    ImportId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Нет/неверный служебный токен
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Недостаточно прав или tenant не в контексте
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Объект не найден (в т.ч. в доступных scope)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Конфликт состояния
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooLarge:
+      description: Превышен лимит размера
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Семантическая ошибка (в т.ч. подставленный scope)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unavailable:
+      description: Очередь/зависимость недоступна
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string, examples: [scope_injection_rejected] }
+        trace_id: { type: string }
+        field_errors:
+          type: array
+          items:
+            type: object
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+
+    ImportBatch:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        source_code: { type: string }
+        domain: { type: string }
+        scope: { enum: [system, tenant, licensed] }
+        scope_key: { type: string }
+        status:
+          enum: [queued, running, normalizing, writing, published, failed, cancelled, quarantined]
+        dry_run: { type: boolean }
+        idempotency_key: { type: string }
+        rows_read: { type: integer, minimum: 0 }
+        rows_accepted: { type: integer, minimum: 0 }
+        rows_rejected: { type: integer, minimum: 0 }
+        rows_duplicate: { type: integer, minimum: 0 }
+        rows_updated: { type: integer, minimum: 0 }
+        raw_sha256: { type: string, nullable: true }
+        raw_bytes: { type: integer }
+        format: { type: string }
+        encoding: { type: string }
+        delimiter: { type: string }
+        error_code: { type: string }
+        error_detail: { type: string }
+        watermark_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        idempotent_replay: { type: boolean }
+      description: |
+        Инвариант сверки: rows_read = rows_accepted + rows_rejected +
+        rows_duplicate. rows_updated — информационный подмножество accepted
+        (наблюдения для уже известных объявлений).
+
+    ImportError:
+      type: object
+      required: [error_code, count]
+      properties:
+        error_code: { type: string }
+        count: { type: integer }
+        sample_row: { type: integer }
+        sample_reason: { type: string }
+        quarantine_key: { type: string, description: S3-ключ файла quarantine (JSONL) }
+
+    Manifest:
+      type: object
+      properties:
+        kind: { enum: [raw, parquet, quarantine, manifest, dataset] }
+        chunk_index: { type: integer }
+        key: { type: string }
+        sha256: { type: string }
+        rows: { type: integer }
+        bytes: { type: integer }
+        scope_key: { type: string }
+        min_observed_at: { type: string, format: date-time }
+        max_observed_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+        meta: { type: object }
+
+    Observation:
+      type: object
+      required: [observation_id, source, observed_at]
+      properties:
+        observation_id: { type: string }
+        listing_id: { type: string }
+        source: { type: string }
+        source_url: { type: string, nullable: true }
+        observed_at: { type: string, format: date-time }
+        ingested_at: { type: string, format: date-time }
+        price: { type: string, nullable: true, examples: ["12500000.00"] }
+        currency: { type: string, nullable: true }
+        price_kind: { enum: [offer, transaction], nullable: true }
+        deal_type: { enum: [sale, rent, unknown] }
+        area_m2: { type: string, nullable: true }
+        price_per_m2: { type: string, nullable: true }
+        property_type: { type: string }
+        address: { type: string, nullable: true }
+        region_code: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        district: { type: string, nullable: true }
+        lat: { type: number, nullable: true }
+        lon: { type: number, nullable: true }
+        h3_cell: { type: string }
+        rooms: { type: integer, nullable: true }
+        floor: { type: integer, nullable: true }
+        floors_total: { type: integer, nullable: true }
+        year_built: { type: integer, nullable: true }
+        wall_material: { type: string }
+        condition: { type: string }
+        quality_score: { type: integer, minimum: 0, maximum: 100 }
+        quality_flags: { type: array, items: { type: string } }
+        is_active: { type: boolean }
+        scope_key: { type: string }
+        batch_id: { type: string, format: uuid }
+        payload_sha256: { type: string }
+        distance_m: { type: number, nullable: true }
+        score: { type: number, nullable: true }
+        explanation: { $ref: '#/components/schemas/Explanation' }
+
+    Explanation:
+      type: object
+      nullable: true
+      properties:
+        algorithm_version: { type: string }
+        score: { type: number }
+        weights: { type: object, additionalProperties: { type: number } }
+        geo_mode: { enum: [exact, unavailable] }
+        area_mode: { enum: [exact, unavailable] }
+        components:
+          type: array
+          items:
+            type: object
+            properties:
+              name: { enum: [distance, area, type, recency] }
+              weight: { type: number }
+              value: { type: number }
+              contribution: { type: number }
+              detail: { type: string }
+              distance_m: { type: number }
+
+    SearchRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        scope: { enum: [all, system, tenant], default: all }
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            property_type: { type: string }
+            deal_type: { type: string, description: 'sale/rent либо offer/transaction (совместимость с core)' }
+            region_code: { type: string }
+            city: { type: string }
+            source_code: { type: string }
+            currency: { type: string }
+            observed_from: { type: string, format: date-time }
+            observed_to: { type: string, format: date-time }
+            as_of: { type: string, format: date-time, description: 'Дата оценки: наблюдения позже исключаются' }
+            price_min: { type: string }
+            price_max: { type: string }
+            area_min: { type: string }
+            area_max: { type: string }
+            lat: { type: number }
+            lon: { type: number }
+            radius_m: { type: integer, minimum: 0, maximum: 100000 }
+            only_active: { type: boolean }
+        subject:
+          type: object
+          additionalProperties: false
+          description: Параметры объекта оценки для ранжирования (не фильтры)
+          properties:
+            lat: { type: number }
+            lon: { type: number }
+            area_m2: { type: string }
+            property_type: { type: string }
+            radius_m: { type: integer, minimum: 0, maximum: 100000 }
+        sort:
+          type: array
+          items: { enum: [observed_at_desc, observed_at_asc, price_per_m2_asc, price_per_m2_desc] }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        cursor: { type: string }
+        allow_future_observations:
+          type: boolean
+          default: false
+          description: Явное отступление от правила «не использовать наблюдения позже даты оценки»
+
+    SearchResponse:
+      type: object
+      required: [items, watermark_at, algorithm_version, snapshot_at]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/Observation' } }
+        next_cursor: { type: string, nullable: true }
+        watermark_at: { type: string, format: date-time }
+        snapshot_at: { type: string, format: date-time, description: Снимок данных (ingested_at <= snapshot_at) }
+        algorithm_version: { type: string }
+        truncated: { type: boolean, description: 'Набор кандидатов ограничен; результат неполный' }
+        candidates: { type: integer }
+        limit: { type: integer }
+
+    AnalyticsRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        scope: { enum: [all, system, tenant], default: all }
+        filters: { type: object, additionalProperties: false }
+        metrics:
+          type: array
+          items: { enum: [count, median_price, median_price_per_m2, p25, p75, unique_listings] }
+        quantile_method: { enum: [exact, approximate], default: approximate }
+
+    AnalyticsResponse:
+      type: object
+      required: [count, watermark_at, empty]
+      properties:
+        count: { type: integer }
+        unique_listings: { type: integer }
+        median_price: { type: string, nullable: true }
+        median_price_per_m2: { type: string, nullable: true }
+        p25: { type: string, nullable: true }
+        p75: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        currencies: { type: object, additionalProperties: { type: integer } }
+        period: { $ref: '#/components/schemas/Period' }
+        quantile_method: { enum: [exact, approximate] }
+        method: { type: string }
+        watermark_at: { type: string, format: date-time }
+        snapshot_at: { type: string, format: date-time }
+        empty: { type: boolean }
+
+    Period:
+      type: object
+      nullable: true
+      properties:
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+
+    DatasetRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        scope: { enum: [all, system, tenant], default: all }
+        filters: { type: object, additionalProperties: false }
+        cutoff: { type: string, format: date-time }
+        feature_schema_version: { type: integer, minimum: 1 }
+        allow_future_observations: { type: boolean, default: false }
+
+    Dataset:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        domain: { type: string }
+        scope_keys: { type: array, items: { type: string } }
+        status: { enum: [queued, running, ready, failed] }
+        feature_schema_version: { type: integer }
+        rows: { type: integer }
+        bytes: { type: integer }
+        key: { type: string }
+        sha256: { type: string }
+        manifest_key: { type: string }
+        manifest_sha256: { type: string }
+        cutoff: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        filters: { type: object }
+        schema: { type: object }
+        error_code: { type: string, nullable: true }
+        error_detail: { type: string, nullable: true }
+        note: { type: string }
+
+    GeoReferenceItem:
+      type: object
+      properties:
+        code: { type: string }
+        name: { type: string }
+        level: { enum: [country, region, city, district] }
+        distance_m: { type: number }

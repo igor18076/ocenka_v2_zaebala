@@ -1,0 +1,56 @@
+# Prometheus для Ocenka (Stage 2, §13).
+#
+# Скрейпятся только внутренние адреса docker-сети; наружу публикуется лишь
+# сам Prometheus и Grafana (на loopback).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    env: local
+
+rule_files:
+  - /etc/prometheus/alerts.yml
+
+scrape_configs:
+  - job_name: ocenka-core
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["core:8081"]
+        labels: { service: core }
+  - job_name: ocenka-control
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["control:8082"]
+        labels: { service: control }
+  - job_name: ocenka-market
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["market:8083"]
+        labels: { service: market }
+  - job_name: ocenka-valuation
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["valuation:8084"]
+        labels: { service: valuation }
+  - job_name: ocenka-intelligence
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["intelligence:8085"]
+        labels: { service: intelligence }
+  - job_name: ocenka-report
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["report:8086"]
+        labels: { service: report }
+
+  # ClickHouse отдаёт Prometheus-метрики на 9363 (см. infrastructure/clickhouse/config/config.xml).
+  - job_name: clickhouse
+    static_configs:
+      - targets: ["clickhouse:9363"]
+        labels: { service: clickhouse }
+
+  # RabbitMQ: плагин rabbitmq_prometheus (включается один раз, см. MONITORING.md).
+  - job_name: rabbitmq
+    static_configs:
+      - targets: ["rabbitmq:15692"]
+        labels: { service: rabbitmq }

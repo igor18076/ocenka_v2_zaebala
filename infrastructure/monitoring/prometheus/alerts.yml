@@ -1,0 +1,122 @@
+# Правила оповещения Ocenka (Stage 2, §13).
+#
+# Порог p95 для поиска — 2 с, для аналитики — 5 с (ТЗ §15.6). Алерты не должны
+# использовать высококардинальные метки (project/user id) — только service,
+# route-класс и статус.
+groups:
+  - name: ocenka-availability
+    interval: 30s
+    rules:
+      - alert: ServiceDown
+        expr: up{job=~"ocenka-.*"} == 0
+        for: 2m
+        labels: { severity: critical }
+        annotations:
+          summary: "Сервис {{ $labels.job }} не отвечает на /metrics"
+          description: "Prometheus не может скрейпить {{ $labels.instance }} более 2 минут."
+
+      - alert: HighHttpErrorRate
+        expr: |
+          sum by (service) (rate(http_request_errors_total[5m]))
+            /
+          sum by (service) (rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Доля 5xx у {{ $labels.service }} выше 5%"
+          description: "За последние 5 минут доля ошибок {{ $value | humanizePercentage }}."
+
+      - alert: HighHttpLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le, service) (rate(http_request_duration_seconds_bucket[5m]))) > 2
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 HTTP у {{ $labels.service }} выше 2 с"
+          description: "Значение p95 = {{ $value }} с за 10 минут."
+
+  - name: ocenka-market
+    interval: 30s
+    rules:
+      - alert: MarketSearchLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(market_query_duration_seconds_bucket{operation="search"}[5m]))) > 2
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "p95 поиска аналогов выше 2 с"
+          description: "SLO §4.3.6 нарушен: p95 = {{ $value }} с."
+
+      - alert: MarketAnalyticsLatencyP95
+        expr: |
+          histogram_quantile(0.95,
+            sum by (le) (rate(market_query_duration_seconds_bucket{operation="analytics"}[5m]))) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "p95 рыночной аналитики выше 5 с"
+          description: "Значение p95 = {{ $value }} с."
+
+      - alert: MarketImportQueueGrowing
+        expr: max(market_import_queue_depth) > 50
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Очередь импорта не разгружается ({{ $value }})"
+          description: "Глубина очереди > 50 в течение 15 минут — проверьте воркеры и ClickHouse."
+
+      - alert: MarketImportFailures
+        expr: increase(market_publish_total{status="failed"}[15m]) > 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "Появились упавшие партии импорта"
+          description: "См. docs/runbooks/ETL_RECOVERY.md: партии с error_code в import_batches."
+
+      - alert: MarketActivePartsHigh
+        expr: market_active_parts > 8000
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Слишком много активных партов ClickHouse ({{ $value }})"
+          description: "Риск parts_to_throw_insert; проверьте merges и партиционирование."
+
+  - name: ocenka-infra
+    interval: 30s
+    rules:
+      - alert: ClickHouseMergeBacklog
+        expr: ClickHouseMetrics_MaxPartCountForPartition > 300
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "В партиции ClickHouse больше 300 партов"
+          description: "Возможен отказ вставок; проверьте system.merges."
+
+      - alert: ClickHouseDiskLow
+        expr: |
+          ClickHouseAsyncMetrics_DiskTotal_default > 0
+          and
+          (ClickHouseAsyncMetrics_DiskFree_default / ClickHouseAsyncMetrics_DiskTotal_default) < 0.15
+        for: 10m
+        labels: { severity: critical }
+        annotations:
+          summary: "Свободно менее 15% диска ClickHouse"
+          description: "Осталось {{ $value | humanizePercentage }}."
+
+      - alert: RabbitMQQueueBacklog
+        expr: rabbitmq_queue_messages{queue=~".*commands.*"} > 100
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: "Очередь {{ $labels.queue }} накапливает сообщения ({{ $value }})"
+          description: "Потребитель не успевает или отключён."
+
+      - alert: RabbitMQNoConsumers
+        expr: rabbitmq_queue_consumers{queue=~".*commands$"} == 0
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "У очереди {{ $labels.queue }} нет потребителей"
+          description: "Проверьте intelligence/report: consumer мог не восстановиться после рестарта брокера."

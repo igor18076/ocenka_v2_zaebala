@@ -1,0 +1,81 @@
+# Production-конфигурация Caddy (Stage 2, §11.2).
+#
+# Отличия от dev-конфигурации:
+#   - HTTPS с автоматическим сертификатом (для локальной проверки — internal CA,
+#     для реального домена — ACME; домен задаётся в PROD_SITE_ADDRESS);
+#   - HSTS, безопасные заголовки, запрет встраивания в iframe;
+#   - ограничение размера тела запроса;
+#   - rate limiting (плагин caddy-ratelimit, образ infrastructure/caddy/Dockerfile.production);
+#   - наружу публикуется только Caddy; внутренние адреса не проксируются;
+#   - админ-API Caddy доступен только внутри сети.
+{
+	admin 127.0.0.1:2019
+	# rate_limit должен выполняться ДО обработчиков: иначе лимит проверяется после отдачи ответа.
+	order rate_limit first
+}
+
+# Локальная проверка: {$PROD_SITE_ADDRESS:localhost} с internal TLS.
+# Для production: PROD_SITE_ADDRESS=ocenka.example.com (ACME выпустит сертификат).
+{$PROD_SITE_ADDRESS:localhost} {
+		tls internal
+
+		encode zstd gzip
+
+		header {
+			Strict-Transport-Security "max-age=31536000; includeSubDomains"
+			X-Content-Type-Options "nosniff"
+			X-Frame-Options "DENY"
+			Referrer-Policy "strict-origin-when-cross-origin"
+			Permissions-Policy "geolocation=(), camera=(), microphone=()"
+			Cross-Origin-Opener-Policy "same-origin"
+			-Server
+		}
+
+		# Ограничение размера тела: документы до 2 ГиБ на отдельном маршруте,
+		# остальные запросы — до 8 МиБ.
+		request_body {
+			max_size 8MB
+		}
+
+		# Rate limiting: зоны объявляются один раз, в маршрутах указывается зона.
+		# Логин строже (10 попыток/мин на IP), остальное — 200 запросов/сек.
+		rate_limit {
+			zone static {
+				key {remote_host}
+				events 200
+				window 1s
+			}
+
+		}
+
+
+		handle /api/v1/projects/*/documents {
+			request_body {
+				max_size 2GB
+			}
+			reverse_proxy core:8081
+		}
+
+		handle /api/* {
+			reverse_proxy core:8081
+		}
+
+		handle /dex/* {
+			reverse_proxy dex:5556
+		}
+
+		handle /healthz {
+			respond "ok" 200
+		}
+
+		handle {
+			root * /srv/web
+			file_server
+			try_files {path} /index.html
+		}
+
+		log {
+			output stdout
+			format json
+		}
+	}

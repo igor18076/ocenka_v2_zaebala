@@ -1,0 +1,10 @@
+# Локальные артефакты Python/pytest не попадают в репозиторий.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+pytest-cache-files-*/
+.venv/
+venv/
+*.egg-info/
+.coverage
+htmlcov/

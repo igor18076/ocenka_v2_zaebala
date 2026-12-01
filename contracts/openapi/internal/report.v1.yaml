@@ -1,0 +1,706 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Platform — внутренний API Report Service
+  version: 1.0.0
+  description: |
+    Внутренний API формирования отчётов об оценке: шаблоны, DOCX/PDF/XLSX,
+    метаданные артефактов и авторизованная выдача файлов.
+
+    Доступен только внутри docker-сети по `/internal/v1`, требует служебный
+    `Authorization: Bearer $INTERNAL_SERVICE_TOKEN` и контекст, переданный core:
+    `X-Tenant-Id`, `X-Actor-Id`, `X-Roles`, `X-Permissions`, `X-Request-Id`,
+    `X-Caller-Service`. Права проверяются deny-by-default.
+
+    Вход — только зафиксированный снимок (`payload`), сервис не обращается в
+    чужие БД и не изменяет результат оценки. Деньги — строкой, время — UTC
+    ISO 8601, UUID — строкой. Ошибки — RFC 9457 Problem Details.
+  contact:
+    name: Ocenka Platform
+
+servers:
+  - url: /
+    description: Внутренняя docker-сеть (core → report); пути уже включают /internal/v1
+
+security:
+  - serviceToken: []
+
+tags:
+  - name: templates
+  - name: reports
+  - name: ops
+
+paths:
+  /internal/v1/templates:
+    get:
+      tags: [templates]
+      summary: Шаблоны отчётов (системные и организации)
+      operationId: listTemplates
+      parameters:
+        - name: kind
+          in: query
+          required: false
+          description: Фильтр по типу шаблона
+          schema: { type: string, enum: [docx, xlsx] }
+      responses:
+        '200':
+          description: Список шаблонов; системный `system.neutral` присутствует всегда
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TemplatesResponse' }
+              examples:
+                default:
+                  value:
+                    items:
+                      - id: 00000000-0000-0000-0000-0000000000aa
+                        code: system.neutral
+                        name: Встроенный нейтральный шаблон отчёта (требует проверки)
+                        kind: docx
+                        scope: system
+                        status: active
+                        latest_version:
+                          id: 00000000-0000-0000-0000-0000000000ab
+                          version: 1
+                          status: requires_review
+                          sha256: 0f1d3c8ab2b1b0d0e7f4c9a1b2c3d4e5f60718293a4b5c6d7e8f9012345678ab
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/reports:
+    post:
+      tags: [reports]
+      summary: Создать запуск формирования отчёта
+      operationId: createReport
+      description: |
+        Создаёт `report_run` в статусе `queued` и транзакционно пишет команду
+        `report.requested.v1` в outbox; рендеринг выполняет worker.
+        Повтор с тем же `Idempotency-Key` возвращает существующий запуск
+        (`200`, `created=false`) и не создаёт дублей.
+
+        `artifact_stage=final` допускается только при наличии подтверждающих
+        атрибутов в снимке: `payload.finalization` (утверждённая ревизия,
+        `validation_id`, автор и время), `payload.validation.status=passed`,
+        `payload.draft.status=approved`, совпадение ревизий и отсутствие
+        findings со severity=error. Иначе запрос отклоняется 422.
+      parameters:
+        - name: Idempotency-Key
+          in: header
+          required: true
+          description: Ключ идемпотентности создания запуска
+          schema: { type: string, maxLength: 200 }
+        - name: X-Tenant-Id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+        - name: X-Actor-Id
+          in: header
+          required: false
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReportCreateRequest' }
+      responses:
+        '202':
+          description: Запуск создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportCreateResponse' }
+        '200':
+          description: Повтор с тем же Idempotency-Key; возвращён существующий запуск
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportCreateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/reports/{report_id}:
+    get:
+      tags: [reports]
+      summary: Метаданные и статус отчёта
+      operationId: getReport
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Метаданные запуска и артефактов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/reports/{report_id}/render:
+    post:
+      tags: [reports]
+      summary: Синхронный рендер запуска (для тестов и эксплуатации)
+      operationId: renderReport
+      description: |
+        В обычном потоке запуск рендерится воркером из очереди
+        `report.commands`. Этот маршрут выполняет рендер синхронно и
+        идемпотентен: повторный вызов возвращает готовые артефакты и не создаёт
+        дублей (`report_run_id + format` уникальны).
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Артефакты сформированы
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReportView' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Рендер уже выполняется другим воркером
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '503':
+          description: PDF-конвертер недоступен (фиктивный PDF не возвращается)
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /internal/v1/reports/{report_id}/artifacts/{artifact_format}:
+    get:
+      tags: [reports]
+      summary: Скачать артефакт отчёта
+      operationId: downloadArtifact
+      description: |
+        Выдача файла после проверки tenant/прав. Отдаётся байтовый поток с
+        `ETag` = SHA-256 и `X-Content-SHA256`. Если артефакт ещё не сформирован,
+        возвращается 404 `artifact_not_ready`; при ошибке рендеринга — 409.
+      parameters:
+        - $ref: '#/components/parameters/ReportId'
+        - name: artifact_format
+          in: path
+          required: true
+          schema: { type: string, enum: [docx, pdf, xlsx] }
+        - $ref: '#/components/parameters/TenantId'
+      responses:
+        '200':
+          description: Файл отчёта
+          headers:
+            ETag:
+              description: SHA-256 артефакта
+              schema: { type: string }
+            X-Content-SHA256:
+              description: SHA-256 артефакта
+              schema: { type: string }
+            X-Report-Stage:
+              schema: { type: string, enum: [draft, final] }
+            Content-Disposition:
+              schema: { type: string }
+          content:
+            application/vnd.openxmlformats-officedocument.wordprocessingml.document:
+              schema: { type: string, format: binary }
+            application/pdf:
+              schema: { type: string, format: binary }
+            application/vnd.openxmlformats-officedocument.spreadsheetml.sheet:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Артефакт недоступен из-за ошибки рендеринга
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /healthz:
+    get:
+      tags: [ops]
+      summary: Живость процесса
+      operationId: healthz
+      responses:
+        '200':
+          description: Процесс жив
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Health' }
+
+  /readyz:
+    get:
+      tags: [ops]
+      summary: Готовность (PostgreSQL, S3, LibreOffice)
+      operationId: readyz
+      responses:
+        '200':
+          description: Все зависимости доступны
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+        '503':
+          description: Одна или несколько зависимостей недоступны
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Readiness' }
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: INTERNAL_SERVICE_TOKEN, только внутренняя сеть
+
+  parameters:
+    ReportId:
+      name: report_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    TenantId:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    Unauthorized:
+      description: Отсутствует или неверен служебный токен
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Нет прав или tenant-контекста
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Объект не найден (в т.ч. чужой tenant)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Снимок или стадия не прошли проверку
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: Снимок превышает допустимый размер
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      additionalProperties: false
+      required: [type, title, status, code, trace_id]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string, example: final_requires_approval }
+        trace_id: { type: string }
+        field_errors:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [field, code, message]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+
+    Health:
+      type: object
+      required: [status, service, version]
+      properties:
+        status: { type: string, const: ok }
+        service: { type: string, const: report }
+        version: { type: string }
+
+    Readiness:
+      type: object
+      required: [status, service, checks]
+      properties:
+        status: { type: string, enum: [ready, not_ready] }
+        service: { type: string, const: report }
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, ok]
+            properties:
+              name: { type: string, enum: [database, storage, renderer] }
+              ok: { type: boolean }
+              detail: { type: string }
+
+    TemplateVersion:
+      type: object
+      additionalProperties: false
+      required: [version, status]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer, minimum: 1 }
+        status: { type: string, enum: [requires_review, verified, deprecated] }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    Template:
+      type: object
+      additionalProperties: false
+      required: [id, code, name, kind, scope, status]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string, example: system.neutral }
+        name: { type: string }
+        kind: { type: string, enum: [docx, xlsx] }
+        scope: { type: string, enum: [system, tenant] }
+        status: { type: string, enum: [draft, active, archived] }
+        latest_version: { $ref: '#/components/schemas/TemplateVersion' }
+
+    TemplatesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Template' }
+
+    Artifact:
+      type: object
+      additionalProperties: false
+      required: [format, mime, size_bytes, sha256, status, s3_key]
+      properties:
+        format: { type: string, enum: [docx, pdf, xlsx] }
+        mime: { type: string }
+        size_bytes: { type: integer, minimum: 1 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [draft, final] }
+        s3_key: { type: string }
+        created_at: { type: string, format: date-time, nullable: true }
+
+    ReportView:
+      type: object
+      additionalProperties: false
+      required: [report_id, tenant_id, project_id, revision, status, stage, formats, input_hash, artifacts]
+      properties:
+        report_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        status: { type: string, enum: [queued, rendering, ready, failed] }
+        stage: { type: string, enum: [draft, final] }
+        template_code: { type: string, nullable: true }
+        template_version: { type: integer, nullable: true }
+        formats:
+          type: array
+          items: { type: string, enum: [docx, pdf, xlsx] }
+        input_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        created_at: { type: string, format: date-time, nullable: true }
+        finished_at: { type: string, format: date-time, nullable: true }
+        error_code: { type: string, nullable: true }
+        error_detail: { type: string, nullable: true }
+        warnings:
+          type: array
+          items: { type: string }
+        artifacts:
+          type: array
+          items: { $ref: '#/components/schemas/Artifact' }
+
+    ReportCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [project_id, revision, format_list, artifact_stage, payload]
+      properties:
+        project_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        template_code: { type: string, nullable: true, example: system.neutral }
+        format_list:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { type: string, enum: [docx, pdf, xlsx] }
+        artifact_stage:
+          type: string
+          enum: [draft, final]
+          description: |
+            Стадия артефакта. `final` создаётся только для утверждённой ревизии
+            с успешной проверкой: обязательны `payload.finalization`,
+            `payload.validation.status=passed`, `payload.draft.status=approved`,
+            совпадение ревизий и отсутствие ошибок в findings. Значение `draft`
+            не может содержать `payload.finalization` (иначе 422 stage_mismatch).
+        job_id: { type: string, format: uuid }
+        report_request_id:
+          type: string
+          format: uuid
+          description: Идентификатор запроса из core; уникален (дедупликация очереди)
+        payload:
+          $ref: '#/components/schemas/Snapshot'
+
+    ReportCreateResponse:
+      type: object
+      additionalProperties: false
+      required: [report_id, status, stage, project_id, revision, formats, created]
+      properties:
+        report_id: { type: string, format: uuid }
+        status: { type: string, enum: [queued, rendering, ready, failed] }
+        stage: { type: string, enum: [draft, final] }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        template_code: { type: string, nullable: true }
+        template_version: { type: integer, nullable: true }
+        formats:
+          type: array
+          items: { type: string, enum: [docx, pdf, xlsx] }
+        created: { type: boolean }
+
+    Project:
+      type: object
+      required: [id, code, title, revision]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        status: { type: string, nullable: true }
+        stage: { type: string, nullable: true }
+        revision: { type: integer, minimum: 1 }
+        assignee: { type: string, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+
+    Assignment:
+      type: object
+      required: [purpose, value_type, valuation_date]
+      properties:
+        purpose: { type: string }
+        value_type: { type: string }
+        valuation_date: { type: string, format: date }
+        customer: { type: string, nullable: true }
+        restrictions: { type: string, nullable: true }
+        basis: { type: string, nullable: true }
+
+    Asset:
+      type: object
+      required: [kind]
+      properties:
+        kind:
+          type: string
+          enum: [residential_house, apartment, commercial, land, other]
+        address: { type: string, nullable: true }
+        region: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        cadastral_no: { type: string, nullable: true }
+        area_m2: { type: string, pattern: '^-?[0-9]+(\.[0-9]+)?$', nullable: true }
+        floors: { type: integer, nullable: true }
+        year_built: { type: integer, nullable: true }
+        walls: { type: string, nullable: true }
+        condition: { type: string, nullable: true }
+        lat: { type: number, nullable: true }
+        lon: { type: number, nullable: true }
+        attributes:
+          type: object
+          additionalProperties: true
+
+    Adjustment:
+      type: object
+      required: [factor]
+      properties:
+        factor: { type: string }
+        percent: { type: string, nullable: true }
+        amount: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+
+    Comparable:
+      type: object
+      properties:
+        observation_id: { type: string, nullable: true }
+        rank: { type: integer, nullable: true }
+        source: { type: string, nullable: true }
+        source_url: { type: string, format: uri, nullable: true }
+        observed_at: { type: string, format: date-time, nullable: true }
+        address: { type: string, nullable: true }
+        price: { type: string, nullable: true }
+        currency: { type: string, default: RUB }
+        price_kind: { type: string, enum: [offer, transaction], nullable: true }
+        area_m2: { type: string, nullable: true }
+        price_per_m2: { type: string, nullable: true }
+        score: { type: number, minimum: 0, maximum: 1, nullable: true }
+        weight: { type: string, nullable: true }
+        included: { type: boolean, nullable: true }
+        selection_reason: { type: string, nullable: true }
+        adjustments:
+          type: array
+          items: { $ref: '#/components/schemas/Adjustment' }
+
+    CalculationStep:
+      type: object
+      required: [step_no, code, label]
+      properties:
+        step_no: { type: integer, minimum: 1 }
+        code: { type: string }
+        label: { type: string }
+        formula: { type: string, nullable: true }
+        output: { type: string, nullable: true }
+        unit: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+        source_refs:
+          type: array
+          items: { type: string }
+
+    Approach:
+      type: object
+      required: [code, name]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        value: { type: string, nullable: true }
+        weight: { type: string, nullable: true }
+        applied: { type: boolean }
+        note: { type: string, nullable: true }
+
+    Calculation:
+      type: object
+      required: [calculation_id, method_code, method_version, input_hash, currency]
+      properties:
+        calculation_id: { type: string, format: uuid }
+        method_code: { type: string }
+        method_version: { type: integer, minimum: 1 }
+        input_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        value: { type: string, nullable: true }
+        currency: { type: string, minLength: 3, maxLength: 3 }
+        status: { type: string, nullable: true }
+        computed_at: { type: string, format: date-time, nullable: true }
+        approaches:
+          type: array
+          items: { $ref: '#/components/schemas/Approach' }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/CalculationStep' }
+        warnings:
+          type: array
+          items: { type: string }
+
+    DraftSection:
+      type: object
+      required: [code, title]
+      properties:
+        code: { type: string }
+        title: { type: string }
+        body: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string }
+
+    Draft:
+      type: object
+      required: [draft_id, revision, status]
+      properties:
+        draft_id: { type: string, format: uuid }
+        revision: { type: integer, minimum: 1 }
+        status: { type: string, enum: [draft, approved] }
+        generator: { type: string, enum: [deterministic, llm], nullable: true }
+        model_version: { type: string, nullable: true }
+        sections:
+          type: array
+          items: { $ref: '#/components/schemas/DraftSection' }
+
+    Finding:
+      type: object
+      required: [code, severity, message]
+      properties:
+        code: { type: string }
+        severity: { type: string, enum: [error, warning, info] }
+        message: { type: string }
+        location: { type: string, nullable: true }
+        evidence_ids:
+          type: array
+          items: { type: string }
+
+    Validation:
+      type: object
+      required: [validation_id, status]
+      properties:
+        validation_id: { type: string, format: uuid }
+        status: { type: string, enum: [passed, failed, warnings] }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/Finding' }
+        rules_version: { type: string, nullable: true }
+        created_at: { type: string, format: date-time, nullable: true }
+
+    Finalization:
+      type: object
+      additionalProperties: false
+      required: [approved_revision, validation_id, approved_by, approved_at]
+      properties:
+        approved_revision: { type: integer, minimum: 1 }
+        validation_id: { type: string, format: uuid }
+        approved_by: { type: string, format: uuid }
+        approved_at: { type: string, format: date-time }
+        approved_by_name: { type: string, nullable: true }
+        comment: { type: string, nullable: true }
+
+    Source:
+      type: object
+      required: [title]
+      properties:
+        kind: { type: string, example: market }
+        title: { type: string }
+        url: { type: string, format: uri, nullable: true }
+        observed_at: { type: string, format: date, nullable: true }
+        accessed_at: { type: string, format: date, nullable: true }
+        identifier: { type: string, nullable: true }
+        publisher: { type: string, nullable: true }
+        note: { type: string, nullable: true }
+
+    Appendix:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string }
+        description: { type: string, nullable: true }
+        source_refs:
+          type: array
+          items: { type: string }
+
+    ReportMeta:
+      type: object
+      required: [version, prepared_at]
+      properties:
+        version: { type: string }
+        prepared_at: { type: string, format: date-time }
+        responsible: { type: string, nullable: true }
+        prepared_by: { type: string, nullable: true }
+
+    Snapshot:
+      type: object
+      additionalProperties: false
+      required: [schema_version, project, assignment, asset, calculation]
+      properties:
+        schema_version: { type: integer, const: 1 }
+        project: { $ref: '#/components/schemas/Project' }
+        assignment: { $ref: '#/components/schemas/Assignment' }
+        asset: { $ref: '#/components/schemas/Asset' }
+        comparables:
+          type: array
+          maxItems: 200
+          items: { $ref: '#/components/schemas/Comparable' }
+        calculation: { $ref: '#/components/schemas/Calculation' }
+        draft: { $ref: '#/components/schemas/Draft' }
+        validation: { $ref: '#/components/schemas/Validation' }
+        finalization: { $ref: '#/components/schemas/Finalization' }
+        sources:
+          type: array
+          items: { $ref: '#/components/schemas/Source' }
+        appendices:
+          type: array
+          items: { $ref: '#/components/schemas/Appendix' }
+        report: { $ref: '#/components/schemas/ReportMeta' }
+        template:
+          type: object
+          additionalProperties: false
+          properties:
+            code: { type: string, nullable: true }
+            version: { type: integer, nullable: true }

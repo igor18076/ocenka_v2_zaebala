@@ -1,0 +1,7 @@
+# Production-образ Caddy с плагином rate_limit (Stage 2, §11.2).
+# Собирается отдельно от dev-образа: dev использует стоковый caddy:2.8.
+FROM caddy:2.8-builder AS builder
+RUN xcaddy build --with github.com/mholt/caddy-ratelimit
+
+FROM caddy:2.8
+COPY --from=builder /usr/bin/caddy /usr/bin/caddy

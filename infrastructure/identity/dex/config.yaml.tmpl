@@ -1,0 +1,50 @@
+# Шаблон конфигурации Dex. Реальный файл генерируется `make bootstrap`
+# (config.generated.yaml) с bcrypt-хешами dev-пользователей и секретом клиента.
+# Никаких production-паролей здесь нет.
+issuer: __ISSUER__
+
+storage:
+  type: sqlite3
+  config:
+    file: /var/dex/dex.db
+
+web:
+  http: 0.0.0.0:5556
+
+oauth2:
+  skipApprovalScreen: true
+  responseTypes: ["code"]
+
+staticClients:
+  - id: ocenka-web
+    name: Ocenka Platform
+    secret: __CLIENT_SECRET__
+    redirectURIs:
+      - __REDIRECT_URL__
+
+enablePasswordDB: true
+
+# Dev-пользователи. Пароль у всех один и задаётся OIDC_DEV_USER_PASSWORD в .env;
+# роли и членство в организациях хранятся в control, а не в IdP.
+staticPasswords:
+  - email: "appraiser@ocenka.local"
+    hash: "__HASH__"
+    username: "appraiser"
+    userID: "7f1b0d2c-1a1e-4b7e-9a2f-000000000001"
+  - email: "reviewer@ocenka.local"
+    hash: "__HASH__"
+    username: "reviewer"
+    userID: "7f1b0d2c-1a1e-4b7e-9a2f-000000000002"
+  - email: "orgadmin@ocenka.local"
+    hash: "__HASH__"
+    username: "orgadmin"
+    userID: "7f1b0d2c-1a1e-4b7e-9a2f-000000000003"
+  - email: "platform@ocenka.local"
+    hash: "__HASH__"
+    username: "platform"
+    userID: "7f1b0d2c-1a1e-4b7e-9a2f-000000000004"
+  # Второй сотрудник для проверки изоляции организаций (AC02/AC03).
+  - email: "appraiser2@ocenka.local"
+    hash: "__HASH__"
+    username: "appraiser2"
+    userID: "7f1b0d2c-1a1e-4b7e-9a2f-000000000005"

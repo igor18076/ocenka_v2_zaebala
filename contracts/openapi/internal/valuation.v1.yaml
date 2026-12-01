@@ -1,0 +1,647 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Platform — Valuation Service (internal API)
+  version: 1.0.0
+  description: |
+    Внутренний API сервиса `valuation`: каталог методик, воспроизводимый расчёт
+    стоимости по формулам существующей системы, сверка сохранённого результата.
+    Доступен только внутри docker-сети с заголовком `Authorization: Bearer
+    $INTERNAL_SERVICE_TOKEN` и tenant-контекстом от core. Наружу не публикуется.
+
+    Деньги, площади, проценты и коэффициенты — decimal **строкой** (SERVICE_CONVENTIONS §2).
+    Ошибки — RFC 9457 Problem Details (поля `type`, `title`, `status`, `detail`,
+    `code`, `trace_id`, `field_errors[]`). Время — UTC ISO 8601.
+
+    Формулы перенесены 1:1; см. `docs/architecture/VALUATION_METHODS.md`.
+    Методики имеют статус `requires_expert_review` — соответствие нормативам
+    не утверждается.
+
+servers:
+  - url: /internal/v1
+    description: Внутренняя сеть (core → valuation)
+
+security:
+  - serviceToken: []
+
+tags:
+  - name: methods
+  - name: calculations
+  - name: ncs
+
+paths:
+  /methods:
+    get:
+      tags: [methods]
+      summary: Каталог методик с версиями и спецификациями
+      responses:
+        '200':
+          description: Список методик (системные данные, доступны всем тенантам)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MethodsResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /methods/{code}:
+    get:
+      tags: [methods]
+      summary: Одна методика по коду
+      parameters:
+        - name: code
+          in: path
+          required: true
+          schema: { type: string }
+          examples:
+            combined.real_estate.v1: { value: combined.real_estate.v1 }
+      responses:
+        '200':
+          description: Методика с версиями
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Method' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /calculations:
+    post:
+      tags: [calculations]
+      summary: Синхронный расчёт по неизменяемому снимку входа
+      description: |
+        Расчёт идемпотентен: одинаковые `(tenant, method_code, method_version,
+        input_hash)` возвращают уже сохранённый расчёт со статусом 200 и
+        заголовком `X-Idempotent-Replay: true`; новый расчёт — 201.
+        `input_hash` не зависит от порядка ключей JSON, но зависит от значений
+        и порядка элементов массивов.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Permissions'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalculationRequest' }
+      responses:
+        '201':
+          description: Расчёт создан
+          headers:
+            X-Request-Id: { schema: { type: string } }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calculation' }
+        '200':
+          description: Такой расчёт уже существует (идемпотентный повтор)
+          headers:
+            X-Idempotent-Replay:
+              schema: { type: string, const: 'true' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calculation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /calculations/{id}:
+    get:
+      tags: [calculations]
+      summary: Сохранённый расчёт с шагами
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/RequestId'
+      responses:
+        '200':
+          description: Расчёт
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calculation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /calculations/verify:
+    post:
+      tags: [calculations]
+      summary: Пересчёт и сверка с сохранённым результатом
+      description: |
+        Пересчитывает сохранённый снимок входа той же версией методики и
+        сравнивает `result_hash`, стоимость, цену за 1 м², сумму весов, значения
+        компонентов и output шагов. `match=false` означает расхождение —
+        результат не перезаписывается.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Permissions'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/VerifyRequest' }
+      responses:
+        '200':
+          description: Результат сверки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/VerifyResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /ncs/tables:
+    get:
+      tags: [ncs]
+      summary: Метаданные встроенных таблиц НЦС
+      responses:
+        '200':
+          description: Список таблиц (6 штук)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NcsTablesResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+
+  /ncs/tables/{tableID}:
+    get:
+      tags: [ncs]
+      summary: Таблица НЦС целиком (колонки и строки)
+      parameters:
+        - name: tableID
+          in: path
+          required: true
+          schema: { type: string }
+          description: |
+            `id` таблицы (`ncsBaseRates2025`, `snowRemovalCoefficient`,
+            `seismicCoefficient`) или `target:<field>` для таблиц без `id`
+            (`target:kPer`, `target:kZon`, `target:kReg`).
+      responses:
+        '200':
+          description: Таблица
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NcsTable' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: INTERNAL_SERVICE_TOKEN (только внутренняя сеть)
+
+  parameters:
+    TenantId:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: Tenant из проверенного контекста core (никогда не из интернета)
+    Permissions:
+      name: X-Permissions
+      in: header
+      required: true
+      description: CSV разрешений пользователя; для расчёта требуется `calculation.run`
+      schema: { type: string, example: 'calculation.run' }
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string }
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (тело/идентификатор)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Нет или неверный служебный токен
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Нет tenant-контекста или разрешения
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Методика/расчёт/таблица не найдены
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Вход не прошёл проверку (контролируемая ошибка с полями)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string, example: about:blank }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string, example: invalid_comparative_input }
+        trace_id: { type: string, description: X-Request-Id }
+        field_errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string, example: 'comparable_rows[0].price' }
+        code: { type: string, example: required }
+        message: { type: string }
+
+    MethodsResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Method' }
+
+    Method:
+      type: object
+      required: [code, name, domain, approach, status, active_version, versions]
+      properties:
+        code: { type: string, example: combined.real_estate.v1 }
+        name: { type: string }
+        domain: { type: string, enum: [real_estate] }
+        approach: { type: string, enum: [comparative, income, cost, combined] }
+        status: { type: string, enum: [active, deprecated] }
+        active_version: { type: integer, minimum: 1 }
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/MethodVersion' }
+
+    MethodVersion:
+      type: object
+      required: [version, checksum, source_note, effective_from, spec]
+      properties:
+        version: { type: integer, minimum: 1 }
+        checksum:
+          type: string
+          pattern: '^[a-f0-9]{64}$'
+          description: sha256 канонического JSON спецификации; версия неизменяема
+        source_note: { type: string, description: Откуда перенесена формула }
+        effective_from: { type: string, format: date-time }
+        spec: { $ref: '#/components/schemas/MethodSpec' }
+
+    MethodSpec:
+      type: object
+      required: [code, version, title, domain, approach, currency, formula, rounding, inputs, limitations, source_refs, review_status]
+      properties:
+        code: { type: string }
+        version: { type: integer }
+        title: { type: string }
+        domain: { type: string }
+        approach: { type: string }
+        currency: { type: string }
+        formula: { type: string, description: Человекочитаемая формула с ссылкой на код }
+        additional_formulas:
+          type: array
+          items: { type: string }
+        rounding: { $ref: '#/components/schemas/Rounding' }
+        inputs:
+          type: array
+          items: { $ref: '#/components/schemas/FieldSpec' }
+        limitations:
+          type: array
+          items: { type: string }
+        legacy_behavior:
+          type: array
+          items: { type: string }
+        source_refs:
+          type: array
+          items: { type: string, description: 'path:line исходного кода' }
+        review_status: { type: string, enum: [requires_expert_review] }
+
+    FieldSpec:
+      type: object
+      required: [path, unit, required]
+      properties:
+        path: { type: string }
+        unit: { type: string }
+        required: { type: boolean }
+        note: { type: string }
+
+    Rounding:
+      type: object
+      required: [mode, scale, currency, division_precision]
+      properties:
+        mode: { type: string, const: half_up_ties_towards_positive_infinity }
+        scale: { type: integer, const: 0 }
+        currency: { type: string }
+        division_precision: { type: integer, example: 24 }
+        note: { type: string }
+
+    CalculationRequest:
+      type: object
+      additionalProperties: false
+      required: [method_code, input]
+      properties:
+        method_code: { type: string, example: combined.real_estate.v1 }
+        method_version:
+          type: integer
+          minimum: 1
+          description: По умолчанию активная (единственная) версия
+        project_id: { type: string, format: uuid }
+        input: { $ref: '#/components/schemas/CalculationInput' }
+
+    CalculationInput:
+      type: object
+      additionalProperties: false
+      description: Неизменяемый снимок входа. Один снимок используется всеми методиками.
+      properties:
+        subject_area_m2: { $ref: '#/components/schemas/Decimal' }
+        currency: { type: string, enum: [RUB], default: RUB }
+        valuation_date: { type: string, format: date }
+        weights: { $ref: '#/components/schemas/Weights' }
+        applied: { $ref: '#/components/schemas/Applied' }
+        comparable_rows:
+          type: array
+          items: { $ref: '#/components/schemas/ComparableRow' }
+        income: { $ref: '#/components/schemas/Income' }
+        cost: { $ref: '#/components/schemas/Cost' }
+        ncs: { $ref: '#/components/schemas/NcsSelection' }
+
+    Decimal:
+      type: string
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      examples: ['214.6', '25640792']
+      description: Decimal строкой; проценты и коэффициенты — тоже decimal
+
+    Weights:
+      type: object
+      additionalProperties: false
+      required: [comp, income, cost]
+      properties:
+        comp: { $ref: '#/components/schemas/Decimal' }
+        income: { $ref: '#/components/schemas/Decimal' }
+        cost: { $ref: '#/components/schemas/Decimal' }
+
+    Applied:
+      type: object
+      additionalProperties: false
+      required: [comp, income, cost]
+      properties:
+        comp: { type: boolean }
+        income: { type: boolean }
+        cost: { type: boolean }
+
+    ComparableRow:
+      type: object
+      additionalProperties: false
+      required: [price, area_m2]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        source: { type: string }
+        price: { $ref: '#/components/schemas/Decimal' }
+        area_m2: { $ref: '#/components/schemas/Decimal' }
+        weight: { $ref: '#/components/schemas/Decimal' }
+        adj_torg_pct: { $ref: '#/components/schemas/Decimal' }
+        adj_loc_pct: { $ref: '#/components/schemas/Decimal' }
+        adj_rep_pct: { $ref: '#/components/schemas/Decimal' }
+        adj_flr_pct: { $ref: '#/components/schemas/Decimal' }
+
+    Income:
+      type: object
+      additionalProperties: false
+      required: [area_m2, rent_per_m2_month, vacancy_pct, opex_pct, cap_rate_pct]
+      properties:
+        area_m2: { $ref: '#/components/schemas/Decimal' }
+        rent_per_m2_month: { $ref: '#/components/schemas/Decimal' }
+        vacancy_pct: { $ref: '#/components/schemas/Decimal' }
+        opex_pct: { $ref: '#/components/schemas/Decimal' }
+        cap_rate_pct: { $ref: '#/components/schemas/Decimal' }
+        rent_analogs:
+          type: array
+          items: { $ref: '#/components/schemas/RentAnalog' }
+
+    RentAnalog:
+      type: object
+      additionalProperties: false
+      required: [rent_per_m2_month, weight]
+      properties:
+        id: { type: string }
+        address: { type: string }
+        source: { type: string }
+        rent_per_m2_month: { $ref: '#/components/schemas/Decimal' }
+        area_m2: { $ref: '#/components/schemas/Decimal' }
+        adj_loc_pct: { $ref: '#/components/schemas/Decimal' }
+        adj_cond_pct: { $ref: '#/components/schemas/Decimal' }
+        weight: { $ref: '#/components/schemas/Decimal' }
+
+    Cost:
+      type: object
+      additionalProperties: false
+      required: [n, m]
+      properties:
+        rate_code: { type: string }
+        n: { $ref: '#/components/schemas/Decimal' }
+        m: { $ref: '#/components/schemas/Decimal' }
+        k_per: { $ref: '#/components/schemas/Decimal' }
+        k_reg: { $ref: '#/components/schemas/Decimal' }
+        k_zon: { $ref: '#/components/schemas/Decimal' }
+        k_seis: { $ref: '#/components/schemas/Decimal' }
+        k_f: { $ref: '#/components/schemas/Decimal' }
+        zd: { $ref: '#/components/schemas/Decimal' }
+        k_ind: { $ref: '#/components/schemas/Decimal' }
+        vat_pct: { $ref: '#/components/schemas/Decimal' }
+
+    NcsSelection:
+      type: object
+      additionalProperties: false
+      description: Выбор строк встроенных таблиц НЦС; приоритет над cost.*
+      properties:
+        base_rate: { $ref: '#/components/schemas/NcsRowRef' }
+        k_per: { $ref: '#/components/schemas/NcsRowRef' }
+        k_zon: { $ref: '#/components/schemas/NcsRowRef' }
+        k_reg: { $ref: '#/components/schemas/NcsRowRef' }
+        k_seis: { $ref: '#/components/schemas/NcsRowRef' }
+        k_f: { $ref: '#/components/schemas/NcsRowRef' }
+
+    NcsRowRef:
+      type: object
+      additionalProperties: false
+      properties:
+        table_id: { type: string }
+        code: { type: string, description: Код расценки для base_rate }
+        region: { type: string, description: Регион/условие для коэффициентов }
+
+    Calculation:
+      type: object
+      required: [id, method_code, method_version, input_hash, status, currency, warnings, duration_ms, created_at, steps]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        method_code: { type: string }
+        method_version: { type: integer }
+        input_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        status: { type: string, enum: [computed, failed] }
+        currency: { type: string }
+        value: { $ref: '#/components/schemas/Decimal' }
+        result_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        result: { $ref: '#/components/schemas/Result' }
+        warnings:
+          type: array
+          items: { type: string, description: 'формат: code: message' }
+        error_code: { type: string }
+        duration_ms: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        steps:
+          type: array
+          items: { $ref: '#/components/schemas/CalculationStep' }
+
+    CalculationStep:
+      type: object
+      required: [step_no, code, label, formula, unit]
+      properties:
+        step_no: { type: integer, minimum: 1 }
+        code: { type: string, example: comp.value }
+        label: { type: string }
+        formula: { type: string, example: 'round(Σ × S)' }
+        inputs:
+          type: object
+          additionalProperties: { type: string }
+        output: { $ref: '#/components/schemas/Decimal' }
+        unit: { type: string, enum: [RUB, 'RUB/m2', 'RUB/year', 'RUB/m2/month', 'RUB·%', '%', ratio, rows, m2, code] }
+        note: { type: string }
+
+    Result:
+      type: object
+      required: [approach, method_code, method_version, currency, value, rounding, warnings]
+      properties:
+        approach: { type: string, enum: [comparative, income, cost, combined] }
+        method_code: { type: string }
+        method_version: { type: integer }
+        currency: { type: string }
+        value: { $ref: '#/components/schemas/Decimal' }
+        value_per_m2: { $ref: '#/components/schemas/Decimal' }
+        weighted_price_per_m2: { $ref: '#/components/schemas/Decimal' }
+        weight_sum: { $ref: '#/components/schemas/Decimal' }
+        rows_used: { type: integer }
+        rows_excluded: { type: integer }
+        rate_code: { type: string }
+        components:
+          type: array
+          items: { $ref: '#/components/schemas/ResultComponent' }
+        intermediates:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Decimal' }
+        display_legacy:
+          type: object
+          additionalProperties: { $ref: '#/components/schemas/Decimal' }
+          description: Промежуточные округления экрана legacy (только для сверки витрины)
+        rounding: { $ref: '#/components/schemas/Rounding' }
+        range_note: { type: string, description: Объяснение, почему диапазон не вычисляется }
+        warnings:
+          type: array
+          items: { type: string }
+        result_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+
+    ResultComponent:
+      type: object
+      required: [key, method_code, method_version, applied]
+      properties:
+        key: { type: string, enum: [comp, income, cost] }
+        method_code: { type: string }
+        method_version: { type: integer }
+        applied: { type: boolean }
+        value: { $ref: '#/components/schemas/Decimal' }
+        weight: { $ref: '#/components/schemas/Decimal' }
+        weight_share_pct: { $ref: '#/components/schemas/Decimal' }
+        warnings:
+          type: array
+          items: { type: string }
+
+    VerifyRequest:
+      type: object
+      additionalProperties: false
+      required: [calculation_id]
+      properties:
+        calculation_id: { type: string, format: uuid }
+
+    VerifyResponse:
+      type: object
+      required: [calculation_id, match, method_code, method_version, input_hash, stored_status, recomputed_status, differences]
+      properties:
+        calculation_id: { type: string, format: uuid }
+        match: { type: boolean }
+        method_code: { type: string }
+        method_version: { type: integer }
+        input_hash: { type: string, pattern: '^[a-f0-9]{64}$' }
+        stored_status: { type: string, enum: [computed, failed] }
+        recomputed_status: { type: string, enum: [computed, failed] }
+        stored_result_hash: { type: string }
+        recomputed_result_hash: { type: string }
+        stored_value: { $ref: '#/components/schemas/Decimal' }
+        recomputed_value: { $ref: '#/components/schemas/Decimal' }
+        error_code: { type: string }
+        recomputed_error_code: { type: string }
+        differences:
+          type: array
+          items: { $ref: '#/components/schemas/Difference' }
+
+    Difference:
+      type: object
+      required: [field, stored, recomputed]
+      properties:
+        field: { type: string, example: result_hash }
+        stored: { type: string }
+        recomputed: { type: string }
+
+    NcsTablesResponse:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/NcsTableMeta' }
+
+    NcsTableMeta:
+      type: object
+      required: [key, title, target_field, columns, row_count, value_column, value_multiplier, row_key_column]
+      properties:
+        key: { type: string, example: ncsBaseRates2025 }
+        id: { type: string }
+        title: { type: string }
+        short_title: { type: string }
+        target_field: { type: string, enum: [n, kPer, kZon, kReg, kSeis, kF] }
+        source: { type: string }
+        columns:
+          type: array
+          items: { type: string }
+        row_count: { type: integer }
+        value_column: { type: integer }
+        value_multiplier: { $ref: '#/components/schemas/Decimal' }
+        rate_code_column: { type: integer }
+        power_column: { type: integer }
+        row_key_column: { type: integer }
+        has_explicit_value_column: { type: boolean }
+
+    NcsTable:
+      allOf:
+        - $ref: '#/components/schemas/NcsTableMeta'
+        - type: object
+          required: [rows]
+          properties:
+            rows:
+              type: array
+              description: Строки как в ncs-tables.json; числа — строками с запятой-разделителем
+              items:
+                type: array
+                items: { type: string }

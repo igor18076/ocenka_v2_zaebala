@@ -1,0 +1,17 @@
+{
+  "name": "ocenka",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Ocenka — B2B SaaS платформа оценки недвижимости: шесть сервисов (core, control, market, valuation, intelligence, report)",
+  "type": "commonjs",
+  "scripts": {
+    "ui:check": "node apps/web/tools/browser-check.mjs",
+    "ui:sweep": "node apps/web/tools/route-sweep.mjs"
+  },
+  "engines": {
+    "node": ">=22.5.0"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^23.11.1"
+  }
+}

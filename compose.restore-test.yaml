@@ -1,0 +1,80 @@
+# Отдельное окружение для проверки восстановления (AC17).
+# Поднимается скриптом scripts/restore-test.sh с проектом `ocenka-restore-test`,
+# поэтому тома и контейнеры не пересекаются с dev-окружением.
+# Здесь только PostgreSQL: восстановление ClickHouse проверяется replay из
+# Parquet (см. docs/runbooks/BACKUP_RESTORE.md), а S3 — копированием объектов.
+
+name: ocenka-restore-test
+
+services:
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: ocenka-restore-test-postgres
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-ocenka_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD:?}
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?}
+      MARKET_DB_PASSWORD: ${MARKET_DB_PASSWORD:?}
+      VALUATION_DB_PASSWORD: ${VALUATION_DB_PASSWORD:?}
+      INTELLIGENCE_DB_PASSWORD: ${INTELLIGENCE_DB_PASSWORD:?}
+      REPORT_DB_PASSWORD: ${REPORT_DB_PASSWORD:?}
+      CONTROL_DB_OWNER_PASSWORD: ${CONTROL_DB_OWNER_PASSWORD:?}
+      CORE_DB_OWNER_PASSWORD: ${CORE_DB_OWNER_PASSWORD:?}
+      MARKET_DB_OWNER_PASSWORD: ${MARKET_DB_OWNER_PASSWORD:?}
+      VALUATION_DB_OWNER_PASSWORD: ${VALUATION_DB_OWNER_PASSWORD:?}
+      INTELLIGENCE_DB_OWNER_PASSWORD: ${INTELLIGENCE_DB_OWNER_PASSWORD:?}
+      REPORT_DB_OWNER_PASSWORD: ${REPORT_DB_OWNER_PASSWORD:?}
+    volumes:
+      - restore-pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:25432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-ocenka_admin} -d postgres"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # Восстановление рыночных данных: свежий ClickHouse + бэкапы только для чтения.
+  clickhouse-restore:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: ocenka-restore-test-clickhouse
+    volumes:
+      - restore-chdata:/var/lib/clickhouse
+      - ./backups/clickhouse:/backups:ro
+      - ./infrastructure/clickhouse/config:/etc/clickhouse-server/config.d:ro
+    environment:
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+    ports:
+      - "127.0.0.1:28123:8123"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+  # Восстановление объектов S3: свежий MinIO + каталог бэкапа только для чтения.
+  minio-restore:
+    image: bitnamilegacy/minio:latest
+    container_name: ocenka-restore-test-minio
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      MINIO_BROWSER: "off"
+    volumes:
+      - restore-miniodata:/bitnami/minio/data
+      - ./backups/s3:/backup:ro
+    ports:
+      - "127.0.0.1:29100:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 3s
+      timeout: 5s
+      retries: 30
+
+volumes:
+  restore-pgdata:
+  restore-chdata:
+  restore-miniodata:

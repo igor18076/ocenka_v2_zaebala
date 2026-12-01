@@ -1,0 +1,2636 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Platform — внешний API (через core)
+  version: 1.0.0
+  description: |
+    Единственный внешний API платформы. Frontend обращается только сюда.
+    Внутренние сервисы доступны по /internal/v1 и наружу не публикуются.
+    Деньги и decimal передаются строкой, время — UTC ISO 8601, UUID — строкой.
+    Ошибки — RFC 9457 Problem Details.
+  contact:
+    name: Ocenka Platform
+
+servers:
+  - url: /api/v1
+    description: Через Caddy (http://localhost:8080 в dev)
+
+security:
+  - sessionCookie: []
+
+tags:
+  - name: auth
+  - name: me
+  - name: organizations
+  - name: projects
+  - name: documents
+  - name: evidence
+  - name: market
+  - name: comparables
+  - name: calculations
+  - name: drafts
+  - name: validations
+  - name: reviews
+  - name: reports
+  - name: jobs
+  - name: knowledge
+  - name: audit
+
+paths:
+  /auth/login:
+    get:
+      tags: [auth]
+      summary: Начать вход через OIDC (Authorization Code + PKCE)
+      security: []
+      responses:
+        '302':
+          description: Redirect на OIDC провайдера
+          headers:
+            Location: { schema: { type: string } }
+  /auth/callback:
+    get:
+      tags: [auth]
+      summary: Callback OIDC
+      security: []
+      parameters:
+        - { name: code, in: query, required: true, schema: { type: string } }
+        - { name: state, in: query, required: true, schema: { type: string } }
+      responses:
+        '302':
+          description: Redirect в приложение, cookie сессии
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /auth/logout:
+    post:
+      tags: [auth]
+      summary: Выход и отзыв сессии
+      responses:
+        '204': { description: Сессия отозвана }
+
+  /me:
+    get:
+      tags: [me]
+      summary: Текущий пользователь, активная организация, роли и разрешения
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+  /me/organizations:
+    get:
+      tags: [me]
+      summary: Организации пользователя (членство)
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Organization' }
+  /me/active-organization:
+    post:
+      tags: [me]
+      summary: Переключить активную организацию
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [tenant_id]
+              additionalProperties: false
+              properties:
+                tenant_id: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Активная организация
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Me' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /me/profile:
+    get:
+      tags: [me]
+      summary: Персональные настройки (ФИО, СРО, формат отчёта по умолчанию)
+      responses:
+        '200':
+          description: Профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    put:
+      tags: [me]
+      summary: Сохранить персональные настройки
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProfileInput' }
+      responses:
+        '200':
+          description: Сохранённый профиль
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Profile' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /clients:
+    get:
+      tags: [clients]
+      summary: Справочник клиентов организации
+      parameters:
+        - { name: q, in: query, schema: { type: string }, description: 'Поиск по наименованию, ИНН, контакту' }
+        - { name: archived, in: query, schema: { type: boolean, default: false } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+      responses:
+        '200':
+          description: Список клиентов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Client' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+    post:
+      tags: [clients]
+      summary: Создать клиента
+      parameters:
+        - { name: X-Idempotency-Key, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientInput' }
+      responses:
+        '201':
+          description: Клиент создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /clients/{id}:
+    get:
+      tags: [clients]
+      summary: Карточка клиента
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Клиент
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [clients]
+      summary: Изменить клиента (в т.ч. archived)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: X-Idempotency-Key, in: header, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ClientInput' }
+      responses:
+        '200':
+          description: Обновлённый клиент
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Client' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    delete:
+      tags: [clients]
+      summary: Архивировать клиента (мягкое удаление)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '204': { description: Клиент архивирован }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /organizations:
+    get:
+      tags: [organizations]
+      summary: Организации (platform_admin) или своя организация (org_admin)
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Organization' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+    post:
+      tags: [organizations]
+      summary: Создать организацию (platform_admin)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string, minLength: 1, maxLength: 200 }
+                slug: { type: string, pattern: '^[a-z0-9][a-z0-9-]{1,62}$' }
+                plan_code: { type: string }
+      responses:
+        '201':
+          description: Создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Organization' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /organizations/{id}/members:
+    parameters: [ { $ref: '#/components/parameters/OrgId' } ]
+    get:
+      tags: [organizations]
+      summary: Сотрудники организации
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Member' }
+    post:
+      tags: [organizations]
+      summary: Пригласить сотрудника / изменить роли
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [email, roles]
+              additionalProperties: false
+              properties:
+                email: { type: string, format: email }
+                display_name: { type: string }
+                roles:
+                  type: array
+                  items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+      responses:
+        '201':
+          description: Приглашение создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /organizations/{id}/licenses:
+    parameters: [ { $ref: '#/components/parameters/OrgId' } ]
+    get:
+      tags: [organizations]
+      summary: Лицензии (именованные рабочие места)
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/License' }
+    post:
+      tags: [organizations]
+      summary: Назначить лицензию пользователю (org_admin)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [user_id]
+              additionalProperties: false
+              properties:
+                user_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Назначена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /organizations/{id}/licenses/{license_id}:
+    parameters:
+      - { $ref: '#/components/parameters/OrgId' }
+      - { name: license_id, in: path, required: true, schema: { type: string, format: uuid } }
+    delete:
+      tags: [organizations]
+      summary: Отозвать лицензию
+      responses:
+        '204': { description: Отозвана }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /organizations/{id}/subscription:
+    parameters: [ { $ref: '#/components/parameters/OrgId' } ]
+    get:
+      tags: [organizations]
+      summary: Подписка и тариф
+      responses:
+        '200':
+          description: Подписка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+    patch:
+      tags: [organizations]
+      summary: Изменить тариф/срок вручную (platform_admin, с аудитом)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                plan_code: { type: string }
+                status: { enum: [trial, active, past_due, cancelled] }
+                period_end: { type: string, format: date-time }
+      responses:
+        '200':
+          description: Обновлена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+  /organizations/{id}/usage:
+    parameters: [ { $ref: '#/components/parameters/OrgId' } ]
+    get:
+      tags: [organizations]
+      summary: Учёт потребления и квоты
+      responses:
+        '200':
+          description: Использование
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Usage' }
+
+  /projects:
+    get:
+      tags: [projects]
+      summary: Список проектов
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: cursor, in: query, schema: { type: string } }
+        - { name: status, in: query, schema: { type: string } }
+        - { name: q, in: query, schema: { type: string, maxLength: 200 } }
+      responses:
+        '200':
+          description: Страница
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ProjectPage' }
+    post:
+      tags: [projects]
+      summary: Создать проект
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /projects/{id}:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [projects]
+      summary: Проект с ревизией и этапом
+      responses:
+        '200':
+          description: Проект
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '404': { $ref: '#/components/responses/NotFound' }
+    patch:
+      tags: [projects]
+      summary: Изменить проект (конфликт ревизий → 409)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ProjectPatch' }
+      responses:
+        '200':
+          description: Обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Project' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '412': { $ref: '#/components/responses/PreconditionFailed' }
+  /projects/{id}/assets:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [projects]
+      summary: Объекты оценки проекта
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Asset' }
+    post:
+      tags: [projects]
+      summary: Добавить объект
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+  /projects/{id}/assets/{asset_id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: asset_id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [projects]
+      summary: Изменить объект оценки (конфликт ревизий → 409)
+      parameters:
+        - { name: If-Match, in: header, schema: { type: string }, description: 'Ожидаемая ревизия проекта (число)' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssetPatch' }
+      responses:
+        '200':
+          description: Обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Asset' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /projects/{id}/assignment:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [projects]
+      summary: Задание на оценку
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assignment' }
+    put:
+      tags: [projects]
+      summary: Создать/заменить задание на оценку
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignmentUpsert' }
+      responses:
+        '200':
+          description: Сохранено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Assignment' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /projects/{id}/documents:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [documents]
+      summary: Документы проекта
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Document' }
+    post:
+      tags: [documents]
+      summary: Загрузить документ (multipart/form-data, поле file)
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                kind: { type: string, maxLength: 50 }
+      responses:
+        '201':
+          description: Документ принят (status=pending → available)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '413': { description: Файл слишком большой }
+        '415': { description: Недопустимый тип файла }
+  /projects/{id}/documents/{document_id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [documents]
+      summary: Метаданные документа
+      responses:
+        '200':
+          description: Документ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Document' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/documents/{document_id}/content:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      tags: [documents]
+      summary: Скачать оригинал по правам (проверка до выдачи)
+      responses:
+        '200':
+          description: Файл
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /projects/{id}/documents/{document_id}/extract:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: document_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [documents]
+      summary: Запустить извлечение (202)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+
+  /projects/{id}/evidence:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [evidence]
+      summary: Факты проекта
+      parameters:
+        - { name: review_status, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Evidence' }
+    post:
+      tags: [evidence]
+      summary: Добавить факт вручную или из документа
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EvidenceCreate' }
+      responses:
+        '201':
+          description: Создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Evidence' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /projects/{id}/evidence/conflicts:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [evidence]
+      summary: Конфликты фактов (разрешение обязательно экспертом)
+      responses:
+        '200':
+          description: Список конфликтов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/EvidenceConflict' }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/evidence/{evidence_id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: evidence_id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [evidence]
+      summary: Утвердить/отклонить факт (required permission evidence.approve)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [review_status, expected_revision]
+              additionalProperties: false
+              properties:
+                review_status: { enum: [approved, rejected] }
+                note: { type: string, maxLength: 2000 }
+                expected_revision: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Evidence' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /market/imports:
+    get:
+      tags: [market]
+      summary: Партии импорта рынка
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ImportBatch' }
+    post:
+      tags: [market]
+      summary: Создать партию импорта и загрузить файл (202)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [file, source_code, domain]
+              properties:
+                file: { type: string, format: binary }
+                source_code: { type: string }
+                domain: { enum: [real_estate, vehicle, equipment, machinery] }
+                schema_version: { type: integer, minimum: 1 }
+                dry_run: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Партия создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+  /market/imports/{id}:
+    parameters: [ { $ref: '#/components/parameters/ImportId' } ]
+    get:
+      tags: [market]
+      summary: Состояние партии и счётчики сверки
+      responses:
+        '200':
+          description: Партия
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ImportBatch' }
+  /market/imports/{id}/errors:
+    parameters: [ { $ref: '#/components/parameters/ImportId' } ]
+    get:
+      tags: [market]
+      summary: Ограниченная выдача ошибок по строкам
+      responses:
+        '200':
+          description: Ошибки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/ImportError' }
+  /market/imports/{id}/cancel:
+    parameters: [ { $ref: '#/components/parameters/ImportId' } ]
+    post:
+      tags: [market]
+      summary: Отменить партию
+      responses:
+        '202': { description: Отмена запрошена }
+  /market/imports/{id}/resume:
+    parameters: [ { $ref: '#/components/parameters/ImportId' } ]
+    post:
+      tags: [market]
+      summary: Продолжить партию с checkpoint
+      responses:
+        '202': { description: Возобновление запрошено }
+  /market/search:
+    post:
+      tags: [market]
+      summary: Поиск рыночных наблюдений
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketSearchRequest' }
+      responses:
+        '200':
+          description: Результаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketSearchResponse' }
+  /market/analytics/aggregated:
+    post:
+      tags: [market]
+      summary: Быстрая аналитика по месячной витрине (крупные фильтры; тонкие → 422)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketAnalyticsRequest' }
+      responses:
+        '200':
+          description: Агрегаты витрины
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [count, method]
+                properties:
+                  count: { type: integer }
+                  unique_listings: { type: integer }
+                  median_price: { type: string, nullable: true }
+                  median_price_per_m2: { type: string, nullable: true }
+                  p25: { type: string, nullable: true }
+                  p75: { type: string, nullable: true }
+                  avg_price: { type: string, nullable: true }
+                  avg_price_per_m2: { type: string, nullable: true }
+                  currency: { type: string, nullable: true }
+                  months: { type: integer }
+                  method: { type: string, enum: [aggregates-v1] }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/series:
+    post:
+      tags: [market]
+      summary: "Ряды по месяцам и срез по типу объекта (графики MKT-10)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketAnalyticsRequest' }
+      responses:
+        '200':
+          description: Ряды из витрины
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [months, property_types, method]
+                properties:
+                  months:
+                    type: array
+                    items:
+                      type: object
+                      required: [month, count, median_price_per_m2]
+                      properties:
+                        month: { type: string }
+                        count: { type: integer }
+                        median_price_per_m2: { type: number }
+                  property_types:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, count, median_price_per_m2]
+                      properties:
+                        key: { type: string }
+                        count: { type: integer }
+                        median_price_per_m2: { type: number }
+                  method: { type: string, enum: [aggregates-v1] }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/dimensions:
+    post:
+      tags: [market]
+      summary: "Срез по качеству предложения: стены/состояние/эпоха/комнаты (MKT-10)"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [domain, dimension]
+              properties:
+                domain: { type: string }
+                dimension: { type: string, enum: [walls, condition, era, rooms] }
+                scope: { type: object, additionalProperties: true }
+                filters: { type: object, additionalProperties: true }
+      responses:
+        '200':
+          description: Значения среза с медианой и средней ₽/м²
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [dimension, items, method]
+                properties:
+                  dimension: { type: string }
+                  method: { type: string, enum: [aggregates-v1] }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, count, median_price_per_m2]
+                      properties:
+                        key: { type: string }
+                        count: { type: integer }
+                        median_price_per_m2: { type: number }
+                        avg_price_per_m2: { type: number }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/districts:
+    post:
+      tags: [market]
+      summary: Диапазоны цен за м² по районам (количество, min, медиана, max)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketAnalyticsRequest' }
+      responses:
+        '200':
+          description: Строки по районам
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [district, count]
+                      properties:
+                        district: { type: string }
+                        count: { type: integer }
+                        min_price_per_m2: { type: string, nullable: true }
+                        median_price_per_m2: { type: string, nullable: true }
+                        max_price_per_m2: { type: string, nullable: true }
+                  currency: { type: string, nullable: true }
+                  quantile_method: { type: string, enum: [exact, approximate] }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /market/analytics/export:
+    post:
+      tags: [market]
+      summary: Аналитика рынка в CSV (`;`, UTF-8 BOM) — как legacy-экспорт
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketAnalyticsRequest' }
+      responses:
+        '200':
+          description: CSV-файл аналитики
+          content:
+            text/csv:
+              schema: { type: string }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics:
+    post:
+      tags: [market]
+      summary: Аналитика рынка
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MarketAnalyticsRequest' }
+      responses:
+        '200':
+          description: Агрегаты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/MarketAnalyticsResponse' }
+
+  /projects/{id}/comparables/search:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    post:
+      tags: [comparables]
+      summary: Запустить поиск аналогов (202, результат через job)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComparablesSearchRequest' }
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+  /projects/{id}/comparables:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [comparables]
+      summary: Кандидаты и утверждённые аналоги проекта
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Comparable' }
+    post:
+      tags: [comparables]
+      summary: Добавить аналог вручную
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ComparableCreate' }
+      responses:
+        '201':
+          description: Добавлен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comparable' }
+  /projects/{id}/comparables/{comparable_id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: comparable_id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [comparables]
+      summary: Утвердить/отклонить аналог (снимок фиксируется при утверждении)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status, expected_revision]
+              additionalProperties: false
+              properties:
+                status: { enum: [approved, rejected] }
+                selection_reason: { type: string, maxLength: 2000 }
+                expected_revision: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Comparable' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /projects/{id}/calculations:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [calculations]
+      summary: История расчётов
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Calculation' }
+    post:
+      tags: [calculations]
+      summary: Запустить расчёт (202, результат через job)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CalculationRequest' }
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /projects/{id}/calculations/{calculation_id}/approve:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: calculation_id, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      tags: [calculations]
+      summary: Утвердить расчёт (permission calculation.approve)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDecision' }
+      responses:
+        '200':
+          description: Утверждён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Calculation' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /projects/{id}/drafts:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [drafts]
+      summary: Черновики проекта
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Draft' }
+    post:
+      tags: [drafts]
+      summary: Сгенерировать черновик (202)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                template_code: { type: string }
+                allow_llm: { type: boolean, default: false }
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+  /projects/{id}/drafts/{draft_id}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: draft_id, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      tags: [drafts]
+      summary: Ручная правка раздела с указанием причины
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [sections, expected_revision]
+              additionalProperties: false
+              properties:
+                sections:
+                  type: array
+                  items: { $ref: '#/components/schemas/DraftSection' }
+                reason: { type: string, maxLength: 2000 }
+                expected_revision: { type: integer, minimum: 1 }
+      responses:
+        '200':
+          description: Обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Draft' }
+        '409': { $ref: '#/components/responses/Conflict' }
+
+  /legacy/import/preview:
+    post:
+      tags: [legacy]
+      summary: Предпросмотр импорта данных старого приложения (AC16)
+      description: Проверяет JSON-экспорт, показывает количество проектов, конфликты кодов и неподдерживаемые сущности. Ничего не записывает.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: JSON-экспорт старого приложения (schema=ocenka.legacy.v1)
+      responses:
+        '200':
+          description: Результат проверки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyPreviewResponse' }
+        '422':
+          description: Некорректный файл
+
+  /legacy/import:
+    post:
+      tags: [legacy]
+      summary: Импорт данных старого приложения (AC16)
+      description: Создаёт проекты и объекты; повторная загрузка того же файла возвращает прежний отчёт без дубликатов (идемпотентность по sha256).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+      responses:
+        '201':
+          description: Отчёт об импорте
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyImportReport' }
+        '200':
+          description: Файл уже импортирован — возвращён прежний отчёт
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/LegacyImportReport' }
+        '422':
+          description: Некорректный файл
+
+  /legacy/imports:
+    get:
+      tags: [legacy]
+      summary: История импортов старого приложения
+      responses:
+        '200':
+          description: Список импортов организации
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/LegacyImportRecord' }
+  /projects/stats:
+    get:
+      tags: [projects]
+      summary: KPI дашборда и последние 5 проектов (CTL-13)
+      responses:
+        '200':
+          description: Счётчики по статусам и последние проекты
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [total, active, in_review, finalized, archived, by_status, recent]
+                properties:
+                  total: { type: integer, minimum: 0 }
+                  active: { type: integer, minimum: 0 }
+                  in_review: { type: integer, minimum: 0 }
+                  finalized: { type: integer, minimum: 0 }
+                  archived: { type: integer, minimum: 0 }
+                  by_status:
+                    type: object
+                    additionalProperties: { type: integer }
+                  recent:
+                    type: array
+                    items: { $ref: '#/components/schemas/Project' }
+  /projects/board:
+    get:
+      tags: [projects]
+      summary: "Канбан-доска — 6 колонок по этапам (CTL-01)"
+      parameters:
+        - name: per_column
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        '200':
+          description: Колонки с карточками проектов
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [columns]
+                properties:
+                  columns:
+                    type: array
+                    items:
+                      type: object
+                      required: [key, title, total, items]
+                      properties:
+                        key: { type: string }
+                        title: { type: string }
+                        statuses:
+                          type: array
+                          items: { type: string }
+                        total: { type: integer }
+                        items:
+                          type: array
+                          items: { $ref: '#/components/schemas/Project' }
+  /projects/{id}/checklist:
+    get:
+      tags: [projects]
+      summary: Готовность проекта к отчёту (вычисляемый чек-лист CTL-09/INT-01)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Чек-лист с процентом готовности
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [project_id, revision, percent, done, total, ready_for_finalize, items]
+                properties:
+                  project_id: { type: string, format: uuid }
+                  revision: { type: integer, minimum: 1 }
+                  status: { type: string }
+                  percent: { type: integer, minimum: 0, maximum: 100 }
+                  done: { type: integer }
+                  total: { type: integer }
+                  ready_for_finalize: { type: boolean }
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      required: [code, title, done, required]
+                      properties:
+                        code: { type: string }
+                        title: { type: string }
+                        done: { type: boolean }
+                        required: { type: boolean }
+                        hint: { type: string }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/validations:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [validations]
+      summary: Протоколы проверки
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Validation' }
+    post:
+      tags: [validations]
+      summary: Запустить проверку (202)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                draft_id: { type: string, format: uuid }
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+
+  /projects/{id}/reviews:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [reviews]
+      summary: Экспертные решения
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Review' }
+    post:
+      tags: [reviews]
+      summary: Зафиксировать экспертное решение по объекту проекта
+      description: |
+        Требуемое разрешение зависит от subject_type: evidence → evidence.approve,
+        comparable → comparable.approve, calculation → calculation.approve,
+        draft/report → report.finalize. Утверждение текста (draft) требует
+        успешной проверки именно этого черновика и переводит этап VALIDATING →
+        REPORT_REVIEW; отклонение возвращает в DRAFTING.
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKey' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewCreate' }
+      responses:
+        '201':
+          description: Решение зафиксировано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+  /projects/{id}/reviews/finalize:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    post:
+      tags: [reviews]
+      summary: Утвердить ревизию проекта (требует успешной проверки и утверждённых этапов)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDecision' }
+      responses:
+        '202':
+          description: |
+            Задание формирования финального отчёта создано (решение approved).
+            Для решения rejected возвращается 200 с зафиксированным Review.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+        '200':
+          description: Ревизия отклонена (decision=rejected)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Review' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/ValidationError' }
+
+  /projects/{id}/reports:
+    parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
+    get:
+      tags: [reports]
+      summary: Версии отчётов и артефакты
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Report' }
+    post:
+      tags: [reports]
+      summary: Запустить формирование отчёта (202)
+      parameters: [ { $ref: '#/components/parameters/IdempotencyKeyRequired' } ]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                formats:
+                  type: array
+                  items: { enum: [docx, pdf, xlsx] }
+                stage: { enum: [draft, final], default: draft }
+      responses:
+        '202':
+          description: Задание создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/JobAccepted' }
+  /projects/{id}/reports/{report_id}/artifacts/default:
+    get:
+      tags: [reports]
+      summary: Артефакт в формате по умолчанию из профиля (REP-04)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Файл отчёта (docx или pdf)
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/reports/{report_id}/artifacts/{format}:
+    parameters:
+      - { $ref: '#/components/parameters/ProjectId' }
+      - { name: report_id, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: format, in: path, required: true, schema: { enum: [docx, pdf, xlsx] } }
+    get:
+      tags: [reports]
+      summary: Авторизованная выдача артефакта
+      responses:
+        '200':
+          description: Файл
+          headers:
+            ETag: { schema: { type: string } }
+          content:
+            application/octet-stream:
+              schema: { type: string, format: binary }
+        '403': { $ref: '#/components/responses/Forbidden' }
+
+  /jobs:
+    get:
+      tags: [jobs]
+      summary: Задания проекта/организации
+      parameters:
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, default: 25, maximum: 100 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Страница заданий
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Job' }
+                  next_cursor: { type: string, nullable: true }
+  /jobs/{id}:
+    parameters: [ { $ref: '#/components/parameters/JobId' } ]
+    get:
+      tags: [jobs]
+      summary: Состояние задания
+      responses:
+        '200':
+          description: Задание
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+  /jobs/{id}/retry:
+    parameters: [ { $ref: '#/components/parameters/JobId' } ]
+    post:
+      tags: [jobs]
+      summary: Повторить задание
+      responses:
+        '202':
+          description: Повтор запрошен
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+        '409': { $ref: '#/components/responses/Conflict' }
+  /jobs/{id}/cancel:
+    parameters: [ { $ref: '#/components/parameters/JobId' } ]
+    post:
+      tags: [jobs]
+      summary: Отменить задание
+      responses:
+        '202':
+          description: Отмена запрошена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Job' }
+
+  /knowledge/documents:
+    get:
+      tags: [knowledge]
+      summary: Документы базы знаний
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/KnowledgeDocument' }
+  /knowledge/rules:
+    get:
+      tags: [knowledge]
+      summary: Правила проверки (версии)
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/KnowledgeRule' }
+  /knowledge/methods:
+    get:
+      tags: [knowledge]
+      summary: Каталог методик оценки (из valuation)
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Method' }
+
+  /audit:
+    get:
+      tags: [audit]
+      summary: Журнал действий (permission audit.read)
+      parameters:
+        - { name: project_id, in: query, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, default: 50, maximum: 200 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        '200':
+          description: Страница
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/AuditEvent' }
+                  next_cursor: { type: string, nullable: true }
+  /notifications:
+    get:
+      tags: [audit]
+      summary: Уведомления пользователя
+      responses:
+        '200':
+          description: Список
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: '#/components/schemas/Notification' }
+
+components:
+  securitySchemes:
+    sessionCookie:
+      type: apiKey
+      in: cookie
+      name: ocenka_session
+
+  parameters:
+    IdempotencyKey:
+      name: X-Idempotency-Key
+      in: header
+      required: false
+      schema: { type: string, minLength: 8, maxLength: 200 }
+    IdempotencyKeyRequired:
+      name: X-Idempotency-Key
+      in: header
+      required: true
+      description: 'Обязателен для дорогих операций: повтор с тем же ключом возвращает тот же ответ'
+      schema: { type: string, minLength: 8, maxLength: 200 }
+    ProjectId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    OrgId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    ImportId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    JobId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос (в т.ч. отсутствует X-Idempotency-Key)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Не аутентифицирован
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Нет прав
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Не найдено (в т.ч. чужая организация)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Конфликт ревизии/состояния/идемпотентности
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PreconditionFailed:
+      description: If-Match не совпал
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ValidationError:
+      description: Ошибка валидации
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    TooLarge:
+      description: Тело запроса или файл слишком велики
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UnsupportedMedia:
+      description: Недопустимый тип файла (проверяются магические байты)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    UpstreamError:
+      description: Внутренний сервис недоступен или вернул ошибку
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    InternalError:
+      description: Внутренняя ошибка (без stack trace и секретов)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    LegacyPreviewResponse:
+      type: object
+      properties:
+        valid: { type: boolean }
+        schema: { type: string }
+        sha256: { type: string }
+        errors: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        project_count: { type: integer }
+        conflicts: { type: array, items: { type: string } }
+        unsupported: { type: object, additionalProperties: { type: integer } }
+        missing_fields: { type: object, additionalProperties: { type: integer } }
+        documents_count: { type: integer }
+        note: { type: string }
+
+    LegacyImportReport:
+      type: object
+      properties:
+        applied: { type: boolean }
+        schema: { type: string }
+        sha256: { type: string }
+        created: { type: integer }
+        skipped: { type: integer }
+        errors: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        conflicts: { type: array, items: { type: string } }
+        unsupported: { type: object, additionalProperties: { type: integer } }
+        documents_count: { type: integer }
+        source_key: { type: string }
+        imported_at: { type: string }
+        note: { type: string }
+        projects:
+          type: array
+          items:
+            type: object
+            properties:
+              code: { type: string }
+              title: { type: string }
+              status: { type: string }
+              asset_id: { type: string }
+              reason: { type: string }
+
+    LegacyImportRecord:
+      type: object
+      properties:
+        id: { type: string, format: uuid }
+        source_sha256: { type: string }
+        schema: { type: string }
+        source_key: { type: string }
+        created_at: { type: string, format: date-time }
+    Profile:
+      type: object
+      required: [default_report_format]
+      properties:
+        full_name: { type: string, maxLength: 300 }
+        sro_registry: { type: string, maxLength: 200 }
+        sro_number: { type: string, maxLength: 100 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string }
+        default_report_format: { type: string, enum: [docx, pdf] }
+        sidebar_collapsed: { type: boolean }
+        updated_at: { type: string, format: date-time }
+    ProfileInput:
+      type: object
+      additionalProperties: false
+      properties:
+        full_name: { type: string, maxLength: 300 }
+        sro_registry: { type: string, maxLength: 200 }
+        sro_number: { type: string, maxLength: 100 }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string }
+        default_report_format: { type: string, enum: [docx, pdf], default: docx }
+        sidebar_collapsed: { type: boolean }
+    Client:
+      type: object
+      required: [id, name, kind, created_at, updated_at]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, maxLength: 300 }
+        kind: { type: string, enum: [company, individual] }
+        inn: { type: string, pattern: '^([0-9]{10}|[0-9]{12})?$' }
+        legal_address: { type: string }
+        contact_name: { type: string }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string }
+        notes: { type: string }
+        archived_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    ClientInput:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 300 }
+        kind: { type: string, enum: [company, individual], default: company }
+        inn: { type: string, description: '10 или 12 цифр; пусто — не проверяется' }
+        legal_address: { type: string }
+        contact_name: { type: string }
+        email: { type: string, maxLength: 254 }
+        phone: { type: string }
+        notes: { type: string }
+        archived: { type: boolean, description: 'true — архивировать, false — восстановить' }
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        trace_id: { type: string }
+        field_errors:
+          type: array
+          items:
+            type: object
+            required: [field, code, message]
+            properties:
+              field: { type: string }
+              code: { type: string }
+              message: { type: string }
+      example:
+        type: about:blank
+        title: Conflict
+        status: 409
+        detail: 'Проект уже изменён: текущая ревизия 5, ожидалась 4'
+        code: revision_conflict
+        trace_id: 5f2e1c9a-6b1d-4c3e-9f0a-1b2c3d4e5f60
+        field_errors:
+          - field: expected_revision
+            code: revision_conflict
+            message: 'Актуальная ревизия 5. Обновите данные и повторите'
+
+    Me:
+      type: object
+      required: [user, active_organization, memberships]
+      properties:
+        user:
+          type: object
+          required: [id, email, display_name]
+          properties:
+            id: { type: string, format: uuid }
+            email: { type: string }
+            display_name: { type: string }
+        active_organization:
+          oneOf:
+            - { $ref: '#/components/schemas/Organization' }
+            - { type: 'null' }
+        memberships:
+          type: array
+          items:
+            type: object
+            required: [organization, roles]
+            properties:
+              organization: { $ref: '#/components/schemas/Organization' }
+              roles:
+                type: array
+                items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+        permissions:
+          type: array
+          items: { type: string }
+        license:
+          type: object
+          nullable: true
+          properties:
+            status: { enum: [assigned, revoked, none] }
+
+    Organization:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        status: { enum: [active, suspended] }
+        created_at: { type: string, format: date-time }
+        plan_code: { type: string }
+        seats: { type: integer }
+
+    Member:
+      type: object
+      required: [id, email, display_name, roles, status]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        display_name: { type: string }
+        roles:
+          type: array
+          items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+        status: { enum: [invited, active, disabled] }
+        license_status: { enum: [assigned, revoked, none] }
+        created_at: { type: string, format: date-time }
+
+    License:
+      type: object
+      required: [id, user_id, status]
+      properties:
+        id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        status: { enum: [assigned, revoked] }
+        assigned_at: { type: string, format: date-time }
+        revoked_at: { type: string, format: date-time, nullable: true }
+
+    Subscription:
+      type: object
+      required: [tenant_id, plan_code, status]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        plan_code: { type: string }
+        status: { enum: [trial, active, past_due, cancelled] }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+        seats: { type: integer }
+
+    Usage:
+      type: object
+      required: [quotas]
+      properties:
+        quotas:
+          type: array
+          items:
+            type: object
+            required: [operation, limit, used]
+            properties:
+              operation: { type: string }
+              limit: { type: number }
+              used: { type: number }
+              reserved: { type: number }
+
+    Project:
+      type: object
+      required: [id, title, status, stage, revision]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        title: { type: string }
+        status: { type: string, enum: [DRAFT, EVIDENCE_REVIEW, COMPARABLE_REVIEW, CALCULATING, CALCULATION_REVIEW, DRAFTING, VALIDATING, REPORT_REVIEW, FINALIZING, FINALIZED, ARCHIVED] }
+        stage: { type: string }
+        revision: { type: integer }
+        assignee_id: { type: string, format: uuid, nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+      example:
+        id: 6f1a9d2c-8c3e-4a51-9b7e-1d2f3a4b5c60
+        code: PRJ-0001
+        title: Оценка жилого дома
+        status: EVIDENCE_REVIEW
+        stage: evidence
+        revision: 3
+        assignee_id: null
+        created_at: '2026-01-10T09:00:00Z'
+        updated_at: '2026-01-10T12:30:00Z'
+    ProjectCreate:
+      type: object
+      required: [title]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 300 }
+        code: { type: string, maxLength: 40 }
+        assignee_id: { type: string, format: uuid }
+    ProjectPatch:
+      type: object
+      required: [expected_revision]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 300 }
+        assignee_id: { type: string, format: uuid }
+        archived: { type: boolean }
+        expected_revision: { type: integer, minimum: 1 }
+    ProjectPage:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Project' }
+        next_cursor: { type: string, nullable: true }
+
+    Asset:
+      type: object
+      required: [id, project_id, kind]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        kind: { enum: [residential_house, apartment, commercial, land, other] }
+        address: { type: string }
+        region: { type: string }
+        city: { type: string }
+        cadastral_no: { type: string }
+        area_m2: { type: string }
+        floors: { type: integer }
+        year_built: { type: integer }
+        walls: { type: string }
+        condition: { type: string }
+        lat: { type: number, nullable: true }
+        lon: { type: number, nullable: true }
+        attributes: { type: object }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    AssetCreate:
+      type: object
+      required: [kind]
+      additionalProperties: false
+      properties:
+        kind: { enum: [residential_house, apartment, commercial, land, other] }
+        address: { type: string, maxLength: 500 }
+        region: { type: string, maxLength: 200 }
+        city: { type: string, maxLength: 200 }
+        cadastral_no: { type: string, maxLength: 50 }
+        area_m2: { type: string, pattern: '^[0-9]+(\.[0-9]{1,2})?$' }
+        floors: { type: integer, minimum: 0, maximum: 200 }
+        year_built: { type: integer, minimum: 1800, maximum: 2100 }
+        walls: { type: string, maxLength: 100 }
+        condition: { type: string, maxLength: 100 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+        attributes: { type: object }
+        expected_revision: { type: integer, minimum: 1 }
+
+    AssetPatch:
+      type: object
+      additionalProperties: false
+      properties:
+        kind: { enum: [residential_house, apartment, commercial, land, other] }
+        address: { type: string, maxLength: 500 }
+        region: { type: string, maxLength: 200 }
+        city: { type: string, maxLength: 200 }
+        cadastral_no: { type: string, maxLength: 50 }
+        area_m2: { type: string, pattern: '^[0-9]+(\.[0-9]{1,2})?$' }
+        floors: { type: integer, minimum: 0, maximum: 200 }
+        year_built: { type: integer, minimum: 1800, maximum: 2100 }
+        walls: { type: string, maxLength: 100 }
+        condition: { type: string, maxLength: 100 }
+        lat: { type: number, minimum: -90, maximum: 90 }
+        lon: { type: number, minimum: -180, maximum: 180 }
+        attributes: { type: object }
+        expected_revision: { type: integer, minimum: 1 }
+
+    Assignment:
+      type: object
+      required: [project_id]
+      properties:
+        project_id: { type: string, format: uuid }
+        purpose: { type: string }
+        value_type: { type: string }
+        valuation_date: { type: string, format: date }
+        customer: { type: string }
+        restrictions: { type: string }
+        basis: { type: string }
+        updated_at: { type: string, format: date-time }
+    AssignmentUpsert:
+      type: object
+      required: [purpose, value_type, valuation_date]
+      additionalProperties: false
+      properties:
+        purpose: { type: string, maxLength: 500 }
+        value_type: { type: string, maxLength: 100 }
+        valuation_date: { type: string, format: date }
+        customer: { type: string, maxLength: 500 }
+        restrictions: { type: string, maxLength: 2000 }
+        basis: { type: string, maxLength: 2000 }
+        expected_revision: { type: integer, minimum: 1 }
+
+    Document:
+      type: object
+      required: [id, project_id, filename, status, sha256]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        filename: { type: string }
+        mime: { type: string }
+        size_bytes: { type: integer }
+        sha256: { type: string }
+        kind: { type: string }
+        status: { enum: [pending, available, rejected] }
+        rejection_reason: { type: string, nullable: true }
+        version: { type: integer }
+        uploaded_at: { type: string, format: date-time }
+        verified_at: { type: string, format: date-time, nullable: true }
+
+    Evidence:
+      type: object
+      required: [id, project_id, field_key, review_status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        field_key: { type: string }
+        label: { type: string }
+        value_type: { enum: [string, number, money, date, bool, enum] }
+        value_text: { type: string, nullable: true }
+        value_num: { type: string, nullable: true }
+        value_date: { type: string, format: date, nullable: true }
+        value_bool: { type: boolean, nullable: true }
+        unit: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        source_type: { enum: [document, manual, market, calculation] }
+        source_document_id: { type: string, format: uuid, nullable: true }
+        source_page: { type: integer, nullable: true }
+        source_fragment: { type: string, nullable: true }
+        source_observation_id: { type: string, nullable: true }
+        confidence: { type: number, nullable: true }
+        review_status: { enum: [proposed, approved, rejected, conflict] }
+        reviewed_by: { type: string, format: uuid, nullable: true }
+        reviewed_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+      example:
+        id: 9b2c3d4e-5f60-4718-8a9b-0c1d2e3f4a5b
+        project_id: 6f1a9d2c-8c3e-4a51-9b7e-1d2f3a4b5c60
+        field_key: object.area
+        label: Площадь объекта
+        value_type: number
+        value_num: '214.60'
+        value_text: null
+        value_date: null
+        value_bool: null
+        unit: м²
+        currency: null
+        source_type: document
+        source_document_id: 3f6c1b2e-8b1a-4a51-9a0a-2f7d1c6e9b10
+        source_page: 2
+        source_fragment: 'Площадь 214,6 кв.м'
+        source_observation_id: null
+        confidence: 0.93
+        review_status: proposed
+        reviewed_by: null
+        reviewed_at: null
+        created_at: '2026-01-10T10:15:00Z'
+    EvidenceCreate:
+      type: object
+      required: [field_key, value_type]
+      additionalProperties: false
+      properties:
+        field_key: { type: string, pattern: '^[a-z][a-z0-9_.]{1,63}$' }
+        label: { type: string, maxLength: 200 }
+        value_type: { enum: [string, number, money, date, bool, enum] }
+        value_text: { type: string, maxLength: 5000 }
+        value_num: { type: string }
+        value_date: { type: string, format: date }
+        value_bool: { type: boolean }
+        unit: { type: string, maxLength: 30 }
+        currency: { type: string, maxLength: 3 }
+        source_type: { enum: [document, manual, market, calculation] }
+        source_document_id: { type: string, format: uuid }
+        source_page: { type: integer, minimum: 1 }
+        source_fragment: { type: string, maxLength: 2000 }
+        source_observation_id: { type: string }
+        confidence: { type: number, minimum: 0, maximum: 1 }
+
+    ImportBatch:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: string, format: uuid }
+        source_code: { type: string }
+        domain: { type: string }
+        status: { enum: [queued, running, normalizing, writing, published, failed, cancelled, quarantined] }
+        rows_read: { type: integer }
+        rows_accepted: { type: integer }
+        rows_rejected: { type: integer }
+        rows_duplicate: { type: integer }
+        raw_sha256: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time, nullable: true }
+        dry_run: { type: boolean }
+    ImportError:
+      type: object
+      required: [error_code, count]
+      properties:
+        error_code: { type: string }
+        count: { type: integer }
+        sample_row: { type: integer }
+        sample_reason: { type: string }
+        quarantine_key: { type: string }
+
+    MarketSearchRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        scope: { enum: [system, tenant, all], default: all }
+        filters:
+          type: object
+          additionalProperties: false
+          properties:
+            property_type: { type: string }
+            deal_type: { enum: [offer, transaction] }
+            region_code: { type: string }
+            city: { type: string }
+            observed_from: { type: string, format: date-time }
+            observed_to: { type: string, format: date-time }
+            price_min: { type: string }
+            price_max: { type: string }
+            area_min: { type: string }
+            area_max: { type: string }
+            lat: { type: number }
+            lon: { type: number }
+            radius_m: { type: integer, minimum: 0, maximum: 100000 }
+            as_of: { type: string, format: date-time, description: 'Отсечение будущих наблюдений (по умолчанию — дата оценки)' }
+        sort:
+          type: array
+          items: { enum: [observed_at_desc, observed_at_asc, price_per_m2_asc, price_per_m2_desc] }
+        limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        cursor: { type: string }
+    MarketSearchResponse:
+      type: object
+      required: [items, watermark_at, algorithm_version]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/MarketObservation' }
+        next_cursor: { type: string, nullable: true }
+        watermark_at: { type: string, format: date-time }
+        algorithm_version: { type: string }
+        truncated: { type: boolean }
+    MarketObservation:
+      type: object
+      required: [observation_id, source, observed_at]
+      properties:
+        observation_id: { type: string }
+        listing_id: { type: string }
+        source: { type: string }
+        source_url: { type: string, nullable: true }
+        observed_at: { type: string, format: date-time }
+        price: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        price_kind: { enum: [offer, transaction], nullable: true }
+        area_m2: { type: string, nullable: true }
+        price_per_m2: { type: string, nullable: true }
+        address: { type: string, nullable: true }
+        region_code: { type: string, nullable: true }
+        city: { type: string, nullable: true }
+        distance_m: { type: number, nullable: true }
+        score: { type: number, nullable: true }
+        explanation: { type: object, nullable: true }
+    MarketAnalyticsRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        filters: { type: object, additionalProperties: true }
+        metrics:
+          type: array
+          items: { enum: [count, median_price, median_price_per_m2, p25, p75, unique_listings] }
+        quantile_method: { enum: [exact, approximate], default: approximate }
+    MarketAnalyticsResponse:
+      type: object
+      required: [count, watermark_at]
+      properties:
+        count: { type: integer }
+        unique_listings: { type: integer }
+        median_price: { type: string, nullable: true }
+        median_price_per_m2: { type: string, nullable: true }
+        p25: { type: string, nullable: true }
+        p75: { type: string, nullable: true }
+        currency: { type: string, nullable: true }
+        period: { type: object, nullable: true }
+        quantile_method: { type: string }
+        watermark_at: { type: string, format: date-time }
+        empty: { type: boolean }
+
+    Comparable:
+      type: object
+      required: [id, project_id, status, snapshot]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        status: { enum: [proposed, approved, rejected] }
+        rank: { type: integer, nullable: true }
+        score: { type: number, nullable: true }
+        score_explanation: { type: object, nullable: true }
+        observation_id: { type: string, nullable: true }
+        source: { type: string, nullable: true }
+        source_url: { type: string, nullable: true }
+        observed_at: { type: string, format: date-time, nullable: true }
+        snapshot: { type: object }
+        selection_reason: { type: string, nullable: true }
+        approved_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }
+      example:
+        id: 1a2b3c4d-5e6f-4a70-8b91-2c3d4e5f6a7b
+        project_id: 6f1a9d2c-8c3e-4a51-9b7e-1d2f3a4b5c60
+        status: approved
+        rank: 1
+        score: 0.87
+        observation_id: mkt-000123
+        source: cian
+        source_url: 'https://example.invalid/listing/123'
+        observed_at: '2025-12-20T00:00:00Z'
+        snapshot:
+          price: '23800000.00'
+          area_m2: '210.00'
+          address: 'Химки, ул. Победы, д. 10'
+          adjustments:
+            - code: torg
+              percent: '-4.0'
+        selection_reason: Сопоставимый объект в том же районе
+        approved_at: '2026-01-10T11:00:00Z'
+        created_at: '2026-01-10T10:40:00Z'
+    ComparableCreate:
+      type: object
+      required: [snapshot]
+      additionalProperties: false
+      properties:
+        observation_id: { type: string }
+        selection_reason: { type: string, maxLength: 2000 }
+        snapshot: { type: object }
+    ComparablesSearchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        as_of: { type: string, format: date }
+        radius_m: { type: integer, minimum: 0, maximum: 100000 }
+        limit: { type: integer, minimum: 1, maximum: 200 }
+        filters: { type: object, additionalProperties: true }
+
+    Calculation:
+      type: object
+      required: [id, project_id, method_code, status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer }
+        method_code: { type: string }
+        method_version: { type: integer }
+        input_hash: { type: string }
+        status: { enum: [computed, approved, superseded] }
+        result:
+          type: object
+          nullable: true
+          properties:
+            value: { type: string }
+            currency: { type: string }
+            approaches: { type: array, items: { type: object, additionalProperties: true } }
+            steps: { type: array, items: { type: object, additionalProperties: true } }
+            warnings: { type: array, items: { type: string } }
+        created_at: { type: string, format: date-time }
+        approved_at: { type: string, format: date-time, nullable: true }
+      example:
+        id: 4c5d6e7f-8a90-4b1c-8d2e-3f4a5b6c7d8e
+        project_id: 6f1a9d2c-8c3e-4a51-9b7e-1d2f3a4b5c60
+        revision: 5
+        method_code: comparative_market
+        method_version: 1
+        input_hash: 3f2c1b0a9d8e7f607162534435465768798a9b0c1d2e3f405162738495061728
+        status: approved
+        result:
+          value: '25267216.00'
+          currency: RUB
+          approaches: []
+          steps: []
+          warnings: []
+        created_at: '2026-01-10T12:00:00Z'
+        approved_at: '2026-01-10T12:30:00Z'
+    CalculationRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        method_code: { type: string }
+        method_version: { type: integer, minimum: 1 }
+        expected_revision: { type: integer, minimum: 1 }
+        overrides: { type: object, additionalProperties: true }
+
+    Draft:
+      type: object
+      required: [id, project_id, status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer }
+        status: { enum: [draft, approved] }
+        generator: { enum: [deterministic, llm] }
+        model_version: { type: string, nullable: true }
+        sections:
+          type: array
+          items: { $ref: '#/components/schemas/DraftSection' }
+        created_at: { type: string, format: date-time }
+    DraftSection:
+      type: object
+      required: [code, title, body]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        title: { type: string }
+        body: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string, format: uuid }
+        numbers:
+          type: array
+          items: { type: object, additionalProperties: true }
+
+    Validation:
+      type: object
+      required: [id, project_id, status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer }
+        status: { enum: [passed, failed, warnings] }
+        findings:
+          type: array
+          items:
+            type: object
+            required: [code, severity, message]
+            properties:
+              code: { type: string }
+              severity: { enum: [error, warning, info] }
+              message: { type: string }
+              location: { type: string, nullable: true }
+              evidence_ids: { type: array, items: { type: string, format: uuid } }
+        created_at: { type: string, format: date-time }
+
+    Review:
+      type: object
+      required: [id, subject_type, subject_id, decision]
+      properties:
+        id: { type: string, format: uuid }
+        revision: { type: integer }
+        subject_type: { enum: [evidence, comparable, calculation, draft, report] }
+        subject_id: { type: string, format: uuid }
+        decision: { enum: [approved, rejected] }
+        comment: { type: string, nullable: true }
+        reviewer_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+    ReviewDecision:
+      type: object
+      required: [expected_revision]
+      additionalProperties: false
+      properties:
+        expected_revision: { type: integer, minimum: 1 }
+        comment: { type: string, maxLength: 2000 }
+        decision:
+          enum: [approved, rejected]
+          default: approved
+          description: Для finalize; по умолчанию approved
+        acknowledged_findings:
+          type: array
+          description: Коды предупреждений проверки, которые эксперт подтвердил явно
+          items: { type: string }
+      example:
+        expected_revision: 7
+        comment: Проверено, замечаний нет
+        decision: approved
+        acknowledged_findings: []
+
+    ReviewCreate:
+      type: object
+      required: [subject_type, subject_id, decision]
+      additionalProperties: false
+      properties:
+        subject_type: { enum: [evidence, comparable, calculation, draft, report] }
+        subject_id: { type: string, format: uuid }
+        decision: { enum: [approved, rejected] }
+        comment: { type: string, maxLength: 2000 }
+      example:
+        subject_type: draft
+        subject_id: 3f6c1b2e-8b1a-4a51-9a0a-2f7d1c6e9b10
+        decision: approved
+        comment: Текст соответствует расчёту
+
+    EvidenceConflict:
+      type: object
+      required: [id, field_key, evidence_ids, resolution]
+      properties:
+        id: { type: string, format: uuid }
+        field_key: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string, format: uuid }
+        resolution: { enum: [pending, chosen] }
+        chosen_evidence_id: { type: string, format: uuid, nullable: true }
+        resolved_by: { type: string, format: uuid, nullable: true }
+        resolved_at: { type: string, format: date-time, nullable: true }
+        note: { type: string }
+        created_at: { type: string, format: date-time }
+
+    Report:
+      type: object
+      required: [id, project_id, revision, status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid }
+        revision: { type: integer }
+        status: { enum: [queued, rendering, ready, failed] }
+        stage: { enum: [draft, final] }
+        snapshot:
+          type: object
+          nullable: true
+          description: Снапшот финализации (project/asset/assignment/calculation) для превью отчёта
+          additionalProperties: true
+        template_version: { type: integer, nullable: true }
+        artifacts:
+          type: array
+          items:
+            type: object
+            required: [format, sha256, size_bytes]
+            properties:
+              format: { enum: [docx, pdf, xlsx] }
+              sha256: { type: string }
+              size_bytes: { type: integer }
+              created_at: { type: string, format: date-time }
+        created_at: { type: string, format: date-time }
+
+    Job:
+      type: object
+      required: [id, type, status]
+      properties:
+        id: { type: string, format: uuid }
+        project_id: { type: string, format: uuid, nullable: true }
+        type: { type: string }
+        status: { enum: [queued, running, succeeded, failed, cancel_requested, cancelled] }
+        progress: { type: integer, minimum: 0, maximum: 100 }
+        input_revision: { type: integer }
+        result_ref: { type: string, nullable: true }
+        error_code: { type: string, nullable: true }
+        error_detail: { type: string, nullable: true }
+        attempts: { type: integer }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+      example:
+        id: 0f2f7e0a-3f0c-4b6f-9a5f-8f2c1f9d7b21
+        project_id: 6f1a9d2c-8c3e-4a51-9b7e-1d2f3a4b5c60
+        type: valuation
+        status: queued
+        progress: 0
+        input_revision: 5
+        result_ref: null
+        error_code: null
+        error_detail: null
+        attempts: 0
+        created_at: '2026-01-10T12:00:00Z'
+        updated_at: '2026-01-10T12:00:00Z'
+    JobAccepted:
+      type: object
+      required: [job_id]
+      properties:
+        job_id: { type: string, format: uuid }
+        status: { enum: [queued, running] }
+        calculation_id: { type: string, format: uuid, description: 'для POST /calculations' }
+        draft_id: { type: string, format: uuid, description: 'для POST /drafts' }
+        validation_id: { type: string, format: uuid, description: 'для POST /validations' }
+        report_id: { type: string, format: uuid, description: 'для POST /reports и finalize' }
+      example:
+        job_id: 0f2f7e0a-3f0c-4b6f-9a5f-8f2c1f9d7b21
+        status: queued
+
+    KnowledgeDocument:
+      type: object
+      required: [id, title, status]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        kind: { type: string }
+        jurisdiction: { type: string }
+        scope: { enum: [system, tenant] }
+        status: { enum: [draft, published, archived] }
+        latest_version: { type: integer, nullable: true }
+        approval_status: { enum: [pending, approved, rejected], nullable: true }
+    KnowledgeRule:
+      type: object
+      required: [code, version, severity]
+      properties:
+        code: { type: string }
+        version: { type: integer }
+        severity: { enum: [error, warning, info] }
+        approved: { type: boolean }
+        effective_from: { type: string, format: date, nullable: true }
+    Method:
+      type: object
+      required: [code, name, version]
+      properties:
+        code: { type: string }
+        name: { type: string }
+        approach: { enum: [comparative, income, cost] }
+        version: { type: integer }
+        status: { enum: [active, deprecated] }
+        limitations: { type: string, nullable: true }
+
+    AuditEvent:
+      type: object
+      required: [id, action, created_at]
+      properties:
+        id: { type: string }
+        actor_id: { type: string, format: uuid, nullable: true }
+        project_id: { type: string, format: uuid, nullable: true }
+        action: { type: string }
+        target_type: { type: string, nullable: true }
+        target_id: { type: string, nullable: true }
+        result: { type: string }
+        correlation_id: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+    Notification:
+      type: object
+      required: [id, type, title, created_at]
+      properties:
+        id: { type: string, format: uuid }
+        type: { type: string }
+        title: { type: string }
+        body: { type: string, nullable: true }
+        project_id: { type: string, format: uuid, nullable: true }
+        job_id: { type: string, format: uuid, nullable: true }
+        read_at: { type: string, format: date-time, nullable: true }
+        created_at: { type: string, format: date-time }

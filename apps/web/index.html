@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <title>Оценка PRO — рабочее пространство оценщика</title>
+  <link rel="icon" type="image/svg+xml" href="/assets/mark.svg">
+  <!-- Self-contained design-system copy (see css/tokens.css header) -->
+  <link rel="stylesheet" href="css/tokens.css">
+  <link rel="stylesheet" href="css/ds.css">
+  <link rel="stylesheet" href="css/layout.css">
+  <link rel="stylesheet" href="css/app.css">
+</head>
+<body>
+  <div id="app"></div>
+
+  <!-- Compatible with Caddy CSP: script-src 'self' 'unsafe-inline' 'unsafe-eval'.
+       No inline event handlers, no CDN, no data: scripts. -->
+  <script>
+    (function () {
+      'use strict';
+
+      function showBootError(error) {
+        var root = document.getElementById('app');
+        if (!root) return;
+        if (root.childElementCount) return;
+        var message = (error && error.message) || String(error || 'Неизвестная ошибка');
+        var shell = document.createElement('div');
+        shell.style.cssText = 'min-height:100vh;display:grid;place-items:center;padding:24px;background:#f4f7fb;color:#111827;font-family:system-ui,sans-serif;box-sizing:border-box';
+        var panel = document.createElement('div');
+        panel.style.cssText = 'width:min(100%,640px);background:#fff;border:1px solid #d7dde8;border-radius:12px;padding:24px;box-shadow:0 10px 30px rgba(15,23,42,.12)';
+        var title = document.createElement('h1');
+        title.style.cssText = 'margin:0 0 8px;font-size:20px';
+        title.textContent = 'Приложение не удалось запустить';
+        var note = document.createElement('p');
+        note.style.cssText = 'margin:0 0 14px;color:#5b6472;line-height:1.6';
+        note.textContent = 'Обновите страницу (Ctrl+F5). Если ошибка повторится, передайте текст ниже в поддержку вместе с временем и адресом страницы.';
+        var pre = document.createElement('pre');
+        pre.style.cssText = 'white-space:pre-wrap;overflow:auto;max-height:240px;background:#f8fafc;border:1px solid #e5e7eb;border-radius:8px;padding:12px;font-size:12px;color:#991b1b';
+        pre.textContent = message;
+        var foot = document.createElement('p');
+        foot.style.cssText = 'margin:14px 0 0;color:#5b6472;font-size:12px;line-height:1.6';
+        foot.textContent = 'Проверьте, что статические файлы /ui_kits/ocenka-app-v2/vendor/* доступны (Caddy монтирует /ui_kits и /assets отдельно от apps/web).';
+        panel.appendChild(title);
+        panel.appendChild(note);
+        panel.appendChild(pre);
+        panel.appendChild(foot);
+        shell.appendChild(panel);
+        root.replaceChildren(shell);
+      }
+
+      window.__ocenkaBootError = showBootError;
+
+      window.addEventListener('error', function (event) {
+        if (!event || !event.error) return; /* ignore failed resource loads */
+        window.setTimeout(function () { showBootError(event.error); }, 0);
+      });
+      window.addEventListener('unhandledrejection', function (event) {
+        window.setTimeout(function () { showBootError(event.reason); }, 0);
+      });
+    })();
+  </script>
+
+  <!-- Vendored runtime (same files the UI kit uses; no CDN). -->
+  <script src="/ui_kits/ocenka-app-v2/vendor/react.development.js"></script>
+  <script src="/ui_kits/ocenka-app-v2/vendor/react-dom.development.js"></script>
+  <script src="/ui_kits/ocenka-app-v2/vendor/babel.min.js"></script>
+  <script src="/ui_kits/ocenka-app-v2/vendor/lucide.min.js"></script>
+
+  <!-- Plain JS: helpers, API client, state. Checked with `node --check`. -->
+  <script src="js/util.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/state.js"></script>
+
+  <!-- JSX transformed in the browser by the vendored Babel (data-presets=react). -->
+  <script type="text/babel" data-presets="react" src="js/components/primitives.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/components/forms.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/components/jobs.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/components/onboarding.jsx"></script>
+    <script type="text/babel" data-presets="react" src="js/components/layout.jsx"></script>
+
+  <script type="text/babel" data-presets="react" src="js/screens/LoginScreen.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/DashboardScreen.jsx"></script>
+    <script type="text/babel" data-presets="react" src="js/screens/BoardScreen.jsx"></script>
+    <script type="text/babel" data-presets="react" src="js/screens/ProjectsScreen.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectScreen.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectOverview.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectDocuments.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectEvidence.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectComparables.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectCalculation.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectDraft.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectValidation.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectReports.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/ProjectJobs.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/AdminScreen.jsx"></script>
+  <script type="text/babel" data-presets="react" src="js/screens/AuditScreen.jsx"></script>
+    <script type="text/babel" data-presets="react" src="js/screens/AnalyticsScreen.jsx"></script>
+    <script type="text/babel" data-presets="react" src="js/screens/ProfileScreen.jsx"></script>
+
+  <script type="text/babel" data-presets="react" src="js/app.jsx"></script>
+
+  <noscript>
+    <div style="padding:24px;font-family:system-ui,sans-serif">
+      Для работы приложения нужен JavaScript. Включите его в браузере или обратитесь в поддержку.
+    </div>
+  </noscript>
+</body>
+</html>

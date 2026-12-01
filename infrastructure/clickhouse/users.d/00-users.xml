@@ -1,0 +1,74 @@
+<?xml version="1.0"?>
+<!--
+  Пользователи ClickHouse описываются декларативно, без записи в файловую
+  систему: entrypoint-скрипт образа отключён (CLICKHOUSE_SKIP_USER_SETUP=1).
+  Пароли приходят из окружения контейнера, поэтому секретов в файле нет.
+
+  Роли:
+    market_migrator — DDL, GRANT, обслуживание (только команда migrate);
+    market_app      — runtime Market Service: SELECT/INSERT, жёсткие лимиты.
+  default ограничен localhost и используется только для ping/healthcheck.
+-->
+<clickhouse>
+  <users>
+    <default>
+      <password></password>
+      <networks>
+        <ip>127.0.0.1</ip>
+        <ip>::1</ip>
+      </networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <access_management>0</access_management>
+    </default>
+
+    <market_migrator>
+      <password from_env="CLICKHOUSE_MIGRATOR_PASSWORD"/>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <access_management>1</access_management>
+      <default_database>market</default_database>
+    </market_migrator>
+
+    <market_app>
+      <password from_env="CLICKHOUSE_APP_PASSWORD"/>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+      <profile>market_app_profile</profile>
+      <quota>default</quota>
+      <access_management>0</access_management>
+      <default_database>market</default_database>
+      <!--
+        Пользователь описан в XML (read-only storage), поэтому SQL-команда
+        GRANT ... TO market_app невозможна. Права задаются здесь и эквивалентны
+        ролям market_reader + market_importer:
+          чтение рынка, вставка наблюдений, очистка staging-буфера партии.
+        История (listings_history) не может быть изменена или удалена.
+      -->
+      <grants>
+        <query>GRANT SELECT ON market.*</query>
+        <query>GRANT INSERT ON market.*</query>
+        <query>GRANT ALTER DELETE ON market.ingest_staging</query>
+      </grants>
+    </market_app>
+  </users>
+
+  <profiles>
+    <market_app_profile>
+      <!-- Защита от неограниченных выборок из внешнего API. -->
+      <max_memory_usage>6000000000</max_memory_usage>
+      <max_execution_time>120</max_execution_time>
+      <max_threads>8</max_threads>
+      <max_result_rows>5000000</max_result_rows>
+      <max_result_bytes>2000000000</max_result_bytes>
+      <max_rows_to_read>1000000000</max_rows_to_read>
+      <max_bytes_to_read>1000000000000</max_bytes_to_read>
+      <readonly>0</readonly>
+      <log_queries>1</log_queries>
+    </market_app_profile>
+  </profiles>
+</clickhouse>

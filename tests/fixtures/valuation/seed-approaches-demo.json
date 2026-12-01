@@ -1,0 +1,43 @@
+{
+  "source": "backend/seed/initial-data.json",
+  "source_refs": [
+    "backend/seed/initial-data.json:416-441 (approaches)",
+    "backend/seed/initial-data.json:444-445 (valuation_results)"
+  ],
+  "approaches": [
+    {
+      "key": "comp",
+      "name": "Сравнительный подход",
+      "applied": true,
+      "value": "23200000",
+      "value_raw": "23 200 000",
+      "weight": "60"
+    },
+    {
+      "key": "income",
+      "name": "Доходный подход",
+      "applied": false,
+      "value": null,
+      "value_raw": "—",
+      "weight": "0"
+    },
+    {
+      "key": "cost",
+      "name": "Затратный подход",
+      "applied": true,
+      "value": "28578000",
+      "value_raw": "28 578 000",
+      "weight": "40"
+    }
+  ],
+  "valuation_result": {
+    "value": "23840000",
+    "value_raw": "23 840 000",
+    "low": "22600000",
+    "low_raw": "22 600 000",
+    "high": "25100000",
+    "high_raw": "25 100 000",
+    "date": "23.06.2026"
+  },
+  "note": "Статические демонстрационные значения существующей системы. Формулой они не воспроизводятся (docs/audit/VALUATION_FORMULAS.md §9, §10.5). Числа перенесены как есть и НЕ подгоняются под расчёт."
+}

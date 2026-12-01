@@ -1,0 +1,74 @@
+# Caddy — единственная точка входа. Наружу опубликован только :8080.
+{
+	admin off
+	auto_https off
+	persist_config off
+}
+
+:8080 {
+	encode zstd gzip
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy same-origin
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		-Server
+	}
+
+	handle /healthz {
+		respond "ok" 200
+	}
+
+	# OIDC провайдер (Dex) — под тем же origin, чтобы cookie и redirect_uri
+	# были согласованы и не требовался CORS.
+	handle /dex/* {
+		reverse_proxy {$DEX_UPSTREAM}
+	}
+
+	# API ядра (BFF). Внутренние сервисы наружу не проксируются.
+	handle /api/* {
+		reverse_proxy {$CORE_UPSTREAM} {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Real-IP {remote_host}
+		}
+	}
+
+	# Исходный UI-кит (vendored React/Babel/lucide), используется новым frontend.
+	handle /ui_kits/* {
+		uri strip_prefix /ui_kits
+		root * /srv/ui_kits
+		file_server
+	}
+
+	# Статические ресурсы дизайн-системы.
+	handle /assets/* {
+		uri strip_prefix /assets
+		root * /srv/assets
+		file_server
+	}
+
+	handle /styles.css {
+		root * /srv
+		file_server
+	}
+
+	# Метрики и отладочные интерфейсы наружу не отдаются: они доступны только
+	# внутри сети (Prometheus/pprof бьют в сервисы напрямую по devdebug).
+	handle /metrics* {
+		respond 404
+	}
+	handle /debug/* {
+		respond 404
+	}
+
+	# Сам frontend (apps/web): SPA-роутинг через index.html.
+	handle {
+		root * /srv/web
+		try_files {path} /index.html
+		file_server
+		header {
+			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
+		}
+	}
+}

@@ -1,0 +1,16 @@
+# Report Service — точные версии (lock-подобный список).
+# Обновлять только вместе с проверкой совместимости; версии зафиксированы намеренно.
+fastapi==0.138.1
+uvicorn[standard]==0.49.0
+pydantic==2.13.4
+SQLAlchemy==2.0.51
+psycopg[binary]==3.3.4
+alembic==1.18.5
+aio-pika==10.2.3
+boto3==1.44.11
+python-docx==1.2.0
+openpyxl==3.1.5
+python-multipart==0.0.32
+prometheus-client==0.26.0
+pytest==9.1.1
+httpx==0.28.1

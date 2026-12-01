@@ -1,0 +1,392 @@
+# Ocenka РІР‚вЂќ РЎв‚¬Р ВµРЎРѓРЎвЂљРЎРЉ Р С—РЎР‚Р С‘Р С”Р В»Р В°Р Т‘Р Р…РЎвЂ№РЎвЂ¦ РЎРѓР ВµРЎР‚Р Р†Р С‘РЎРѓР С•Р Р† + Р С‘Р Р…РЎвЂћРЎР‚Р В°РЎРѓРЎвЂљРЎР‚РЎС“Р С”РЎвЂљРЎС“РЎР‚Р В° (dev/prod-like).
+# Р СџРЎР‚Р С‘Р С”Р В»Р В°Р Т‘Р Р…РЎвЂ№Р Вµ РЎРѓР ВµРЎР‚Р Р†Р С‘РЎРѓРЎвЂ№: core, control, market, valuation, intelligence, report.
+# Р ВР Р…РЎвЂћРЎР‚Р В°РЎРѓРЎвЂљРЎР‚РЎС“Р С”РЎвЂљРЎС“РЎР‚Р В°: PostgreSQL(+PostGIS), ClickHouse, MinIO(S3), RabbitMQ, Dex(OIDC), Caddy.
+#
+# Р вЂ™РЎРѓР Вµ РЎРѓР В»РЎС“Р В¶Р ВµР В±Р Р…РЎвЂ№Р Вµ Р С—Р С•РЎР‚РЎвЂљРЎвЂ№ Р С•Р С—РЎС“Р В±Р В»Р С‘Р С”Р С•Р Р†Р В°Р Р…РЎвЂ№ РЎвЂљР С•Р В»РЎРЉР С”Р С• Р Р…Р В° 127.0.0.1. Р СњР В°РЎР‚РЎС“Р В¶РЎС“ РЎРѓР СР С•РЎвЂљРЎР‚Р С‘РЎвЂљ РЎвЂљР С•Р В»РЎРЉР С”Р С• Caddy (:8080).
+# Р РЋР ВµР С”РЎР‚Р ВµРЎвЂљР С•Р Р† Р Р† РЎвЂћР В°Р в„–Р В»Р Вµ Р Р…Р ВµРЎвЂљ: Р В·Р Р…Р В°РЎвЂЎР ВµР Р…Р С‘РЎРЏ Р С—РЎР‚Р С‘РЎвЂ¦Р С•Р Т‘РЎРЏРЎвЂљ Р С‘Р В· .env (РЎРѓР С•Р В·Р Т‘Р В°РЎвЂРЎвЂљРЎРѓРЎРЏ `make bootstrap`).
+
+name: ocenka
+
+x-service-env: &service-env
+  ENV: ${ENV:-dev}
+  LOG_LEVEL: ${LOG_LEVEL:-info}
+  INTERNAL_SERVICE_TOKEN: ${INTERNAL_SERVICE_TOKEN:?run make bootstrap to create .env}
+
+services:
+  # ---------------------------------------------------------------- Р С‘Р Р…РЎвЂћРЎР‚Р В°РЎРѓРЎвЂљРЎР‚РЎС“Р С”РЎвЂљРЎС“РЎР‚Р В°
+  postgres:
+    image: postgis/postgis:16-3.4
+    container_name: ocenka-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_SUPERUSER:-ocenka_admin}
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD}
+      POSTGRES_DB: postgres
+      CONTROL_DB_PASSWORD: ${CONTROL_DB_PASSWORD:?set CONTROL_DB_PASSWORD}
+      CORE_DB_PASSWORD: ${CORE_DB_PASSWORD:?set CORE_DB_PASSWORD}
+      MARKET_DB_PASSWORD: ${MARKET_DB_PASSWORD:?set MARKET_DB_PASSWORD}
+      VALUATION_DB_PASSWORD: ${VALUATION_DB_PASSWORD:?set VALUATION_DB_PASSWORD}
+      INTELLIGENCE_DB_PASSWORD: ${INTELLIGENCE_DB_PASSWORD:?set INTELLIGENCE_DB_PASSWORD}
+      REPORT_DB_PASSWORD: ${REPORT_DB_PASSWORD:?set REPORT_DB_PASSWORD}
+      CONTROL_DB_OWNER_PASSWORD: ${CONTROL_DB_OWNER_PASSWORD:?set CONTROL_DB_OWNER_PASSWORD}
+      CORE_DB_OWNER_PASSWORD: ${CORE_DB_OWNER_PASSWORD:?set CORE_DB_OWNER_PASSWORD}
+      MARKET_DB_OWNER_PASSWORD: ${MARKET_DB_OWNER_PASSWORD:?set MARKET_DB_OWNER_PASSWORD}
+      VALUATION_DB_OWNER_PASSWORD: ${VALUATION_DB_OWNER_PASSWORD:?set VALUATION_DB_OWNER_PASSWORD}
+      INTELLIGENCE_DB_OWNER_PASSWORD: ${INTELLIGENCE_DB_OWNER_PASSWORD:?set INTELLIGENCE_DB_OWNER_PASSWORD}
+      REPORT_DB_OWNER_PASSWORD: ${REPORT_DB_OWNER_PASSWORD:?set REPORT_DB_OWNER_PASSWORD}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./infrastructure/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:5432:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_SUPERUSER:-ocenka_admin} -d postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [data, devdebug]
+
+  clickhouse:
+    image: clickhouse/clickhouse-server:24.8-alpine
+    container_name: ocenka-clickhouse
+    restart: unless-stopped
+    environment:
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-market}
+      CLICKHOUSE_SKIP_USER_SETUP: "1"
+      CLICKHOUSE_APP_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_MIGRATOR_PASSWORD: ${CLICKHOUSE_MIGRATOR_PASSWORD:?set CLICKHOUSE_MIGRATOR_PASSWORD}
+    volumes:
+      - clickhouse-data:/var/lib/clickhouse
+      - ./backups/clickhouse:/backups
+      - ./infrastructure/clickhouse/config:/etc/clickhouse-server/config.d:ro
+      - ./infrastructure/clickhouse/users.d:/etc/clickhouse-server/users.d:ro
+    ulimits:
+      nofile: { soft: 262144, hard: 262144 }
+    ports:
+      - "127.0.0.1:8123:8123"
+      - "127.0.0.1:9001:9000"
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8123/ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [data, devdebug]
+
+  minio:
+    # Р СџРЎС“Р В±Р В»Р С‘РЎвЂЎР Р…РЎвЂ№Р Вµ Р С•Р В±РЎР‚Р В°Р В·РЎвЂ№ minio/minio РЎС“Р Т‘Р В°Р В»Р ВµР Р…РЎвЂ№ Р С‘Р В· Docker Hub Р С‘ quay.io; Р С‘РЎРѓР С—Р С•Р В»РЎРЉР В·РЎС“Р ВµРЎвЂљРЎРѓРЎРЏ
+    # Р В°РЎР‚РЎвЂ¦Р С‘Р Р†Р Р…РЎвЂ№Р в„– Р С•Р В±РЎР‚Р В°Р В· Bitnami РЎРѓ РЎвЂљР ВµР С Р В¶Р Вµ S3 API (ADR-0003).
+    image: bitnamilegacy/minio:latest
+    container_name: ocenka-minio
+    restart: unless-stopped
+    environment:
+      MINIO_ROOT_USER: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      MINIO_ROOT_PASSWORD: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      MINIO_BROWSER: "off"
+    volumes:
+      - minio-data:/bitnami/minio/data
+      - ./backups/s3:/backup
+    ports:
+      - "127.0.0.1:9100:9000"
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://127.0.0.1:9000/minio/health/live"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    networks: [data, devdebug]
+
+  rabbitmq:
+    image: rabbitmq:3.13-management-alpine
+    container_name: ocenka-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-ocenka}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}
+      RABBITMQ_DEFAULT_VHOST: ${RABBITMQ_VHOST:-/}
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    ports:
+      - "127.0.0.1:5672:5672"
+      - "127.0.0.1:15672:15672"
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 5s
+      timeout: 10s
+      retries: 30
+    networks: [data, devdebug]
+
+  dex:
+    image: ghcr.io/dexidp/dex:v2.41.1
+    container_name: ocenka-dex
+    restart: unless-stopped
+    command: ["dex", "serve", "/etc/dex/config.generated.yaml"]
+    volumes:
+      - ./infrastructure/identity/dex:/etc/dex:ro
+      - dex-data:/var/dex
+    ports:
+      - "127.0.0.1:5556:5556"
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/dex", "version"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [app, data]
+
+  # ---------------------------------------------------------------- Р С—РЎР‚Р С‘Р С”Р В»Р В°Р Т‘Р Р…РЎвЂ№Р Вµ РЎРѓР ВµРЎР‚Р Р†Р С‘РЎРѓРЎвЂ№
+  control:
+    build:
+      context: .
+      dockerfile: services/control/Dockerfile
+    image: ocenka/control:local
+    container_name: ocenka-control
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${CONTROL_HTTP_PORT:-8082}
+      DB_URL: postgres://ocenka_control:${CONTROL_DB_PASSWORD:?set CONTROL_DB_PASSWORD}@postgres:5432/ocenka_control?sslmode=disable
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/dex}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-ocenka-web}
+      SESSION_TTL: 8h
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${CONTROL_HTTP_PORT:-8082}:${CONTROL_HTTP_PORT:-8082}"
+    healthcheck:
+      test: ["CMD", "/app/control", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [app, data]
+
+  core:
+    build:
+      context: .
+      dockerfile: services/core/Dockerfile
+    image: ocenka/core:local
+    container_name: ocenka-core
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${CORE_HTTP_PORT:-8081}
+      DB_URL: postgres://ocenka_core:${CORE_DB_PASSWORD:?set CORE_DB_PASSWORD}@postgres:5432/ocenka_core?sslmode=disable
+      OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/dex}
+      # Р’РЅСѓС‚СЂРµРЅРЅРёР№ Р°РґСЂРµСЃ РґР»СЏ discovery/token/jwks (split-horizon OIDC):
+      # Р±СЂР°СѓР·РµСЂ РІРёРґРёС‚ РїСѓР±Р»РёС‡РЅС‹Р№ issuer, СЃРµСЂРІРёСЃ С…РѕРґРёС‚ РІ Caddy РїРѕ РёРјРµРЅРё web.
+      OIDC_INTERNAL_BASE: ${OIDC_INTERNAL_BASE:-http://web:8080}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-ocenka-web}
+      OIDC_CLIENT_SECRET: ${OIDC_CLIENT_SECRET:?set OIDC_CLIENT_SECRET}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:-http://localhost:8080/api/v1/auth/callback}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-http://localhost:8080}
+      SESSION_COOKIE_SECURE: ${SESSION_COOKIE_SECURE:-false}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+      CONTROL_URL: http://control:${CONTROL_HTTP_PORT:-8082}
+      MARKET_URL: http://market:${MARKET_HTTP_PORT:-8083}
+      VALUATION_URL: http://valuation:${VALUATION_HTTP_PORT:-8084}
+      INTELLIGENCE_URL: http://intelligence:${INTELLIGENCE_HTTP_PORT:-8085}
+      REPORT_URL: http://report:${REPORT_HTTP_PORT:-8086}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      S3_BUCKET_CORE: ${S3_BUCKET_CORE:-ocenka-core}
+      MAX_UPLOAD_BYTES: 104857600
+      # РћСЂРіР°РЅРёР·Р°С†РёСЏ РїРѕ СѓРјРѕР»С‡Р°РЅРёСЋ РґР»СЏ РІС…РѕРґР° Р±РµР· ?tenant= (dev): РћС†РµРЅРєР°-РЎС‚РѕР»РёС†Р°.
+      CORE_DEFAULT_TENANT_ID: ${CORE_DEFAULT_TENANT_ID:-}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${CORE_HTTP_PORT:-8081}:${CORE_HTTP_PORT:-8081}"
+    healthcheck:
+      test: ["CMD", "/app/core", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [app, data]
+
+  market:
+    build:
+      context: .
+      dockerfile: services/market/Dockerfile
+    image: ocenka/market:local
+    container_name: ocenka-market
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${MARKET_HTTP_PORT:-8083}
+      DB_URL: postgres://ocenka_market:${MARKET_DB_PASSWORD:?set MARKET_DB_PASSWORD}@postgres:5432/ocenka_market?sslmode=disable
+      CLICKHOUSE_ADDR: clickhouse:9000
+      CLICKHOUSE_DB: ${CLICKHOUSE_DB:-market}
+      CLICKHOUSE_USER: ${CLICKHOUSE_USER:-market_app}
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:?set CLICKHOUSE_PASSWORD}
+      CLICKHOUSE_MIGRATOR_USER: ${CLICKHOUSE_MIGRATOR_USER:-market_migrator}
+      CLICKHOUSE_MIGRATOR_PASSWORD: ${CLICKHOUSE_MIGRATOR_PASSWORD:?set CLICKHOUSE_MIGRATOR_PASSWORD}
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      S3_BUCKET_RAW: ${S3_BUCKET_MARKET_RAW:-ocenka-market-raw}
+      S3_BUCKET_PARQUET: ${S3_BUCKET_MARKET_PARQUET:-ocenka-market-parquet}
+      S3_BUCKET_QUARANTINE: ${S3_BUCKET_MARKET_QUARANTINE:-ocenka-market-quarantine}
+      MARKET_MAX_UPLOAD_BYTES: ${MARKET_MAX_UPLOAD_BYTES:-2147483648}
+      MARKET_IMPORT_WORKERS: ${MARKET_IMPORT_WORKERS:-2}
+      MARKET_CHUNK_TARGET_BYTES: ${MARKET_CHUNK_TARGET_BYTES:-268435456}
+      MARKET_CH_INSERT_BATCH_ROWS: ${MARKET_CH_INSERT_BATCH_ROWS:-50000}
+      MARKET_AGGREGATES_ENABLED: ${MARKET_AGGREGATES_ENABLED:-true}
+      MARKET_DIMENSIONS_ENABLED: ${MARKET_DIMENSIONS_ENABLED:-true}
+      MARKET_QUERY_TIMEOUT: ${MARKET_QUERY_TIMEOUT:-30s}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      clickhouse: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${MARKET_HTTP_PORT:-8083}:${MARKET_HTTP_PORT:-8083}"
+    healthcheck:
+      test: ["CMD", "/app/market", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [app, data]
+
+  valuation:
+    build:
+      context: .
+      dockerfile: services/valuation/Dockerfile
+    image: ocenka/valuation:local
+    container_name: ocenka-valuation
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${VALUATION_HTTP_PORT:-8084}
+      DB_URL: postgres://ocenka_valuation:${VALUATION_DB_PASSWORD:?set VALUATION_DB_PASSWORD}@postgres:5432/ocenka_valuation?sslmode=disable
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${VALUATION_HTTP_PORT:-8084}:${VALUATION_HTTP_PORT:-8084}"
+    healthcheck:
+      test: ["CMD", "/app/valuation", "healthcheck"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    networks: [app, data]
+
+  intelligence:
+    build:
+      context: .
+      dockerfile: services/intelligence/Dockerfile
+    image: ocenka/intelligence:local
+    container_name: ocenka-intelligence
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${INTELLIGENCE_HTTP_PORT:-8085}
+      DATABASE_URL: postgresql://ocenka_intelligence:${INTELLIGENCE_DB_PASSWORD:?set INTELLIGENCE_DB_PASSWORD}@postgres:5432/ocenka_intelligence
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      S3_BUCKET_INTELLIGENCE: ${S3_BUCKET_INTELLIGENCE:-ocenka-intelligence}
+      LLM_ENABLED: ${LLM_ENABLED:-false}
+      LLM_PROVIDER: ${LLM_PROVIDER:-}
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      OCR_ENABLED: ${OCR_ENABLED:-false}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${INTELLIGENCE_HTTP_PORT:-8085}:${INTELLIGENCE_HTTP_PORT:-8085}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8085/healthz', timeout=3).status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+    networks: [app, data]
+
+  report:
+    build:
+      context: .
+      dockerfile: services/report/Dockerfile
+    image: ocenka/report:local
+    container_name: ocenka-report
+    restart: unless-stopped
+    environment:
+      <<: *service-env
+      HTTP_PORT: ${REPORT_HTTP_PORT:-8086}
+      DATABASE_URL: postgresql://ocenka_report:${REPORT_DB_PASSWORD:?set REPORT_DB_PASSWORD}@postgres:5432/ocenka_report
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ocenka}:${RABBITMQ_PASSWORD:?set RABBITMQ_PASSWORD}@rabbitmq:5672${RABBITMQ_VHOST:-/}
+      S3_ENDPOINT: http://minio:9000
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+      S3_BUCKET_REPORT: ${S3_BUCKET_REPORT:-ocenka-report}
+      REPORT_RENDER_TIMEOUT_SECONDS: ${REPORT_RENDER_TIMEOUT_SECONDS:-120}
+    depends_on:
+      postgres: { condition: service_healthy }
+      rabbitmq: { condition: service_healthy }
+      minio: { condition: service_healthy }
+    ports:
+      - "127.0.0.1:${REPORT_HTTP_PORT:-8086}:${REPORT_HTTP_PORT:-8086}"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8086/healthz', timeout=3).status==200 else 1)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 40s
+    networks: [app, data]
+
+  web:
+    image: caddy:2.8-alpine
+    container_name: ocenka-web
+    restart: unless-stopped
+    volumes:
+      - ./infrastructure/caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      # РЎС‚Р°С‚РёРєР°: apps/web вЂ” РєРѕСЂРµРЅСЊ, ui_kits/assets/styles.css вЂ” РѕС‚РґРµР»СЊРЅС‹Рµ
+      # С‚РѕС‡РєРё РјРѕРЅС‚РёСЂРѕРІР°РЅРёСЏ (РІР»РѕР¶РµРЅРЅС‹Рµ mount РІ read-only РєР°С‚Р°Р»РѕРі РЅРµРІРѕР·РјРѕР¶РЅС‹).
+      - ./apps/web:/srv/web:ro
+      - ./ui_kits:/srv/ui_kits:ro
+      - ./assets:/srv/assets:ro
+      - ./styles.css:/srv/styles.css:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      CORE_UPSTREAM: core:${CORE_HTTP_PORT:-8081}
+      DEX_UPSTREAM: dex:5556
+    ports:
+      - "${OCENKA_HTTP_PORT:-8080}:8080"
+    depends_on:
+      core: { condition: service_started }
+      dex: { condition: service_started }
+    networks: [app, edge]
+    healthcheck:
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  edge:
+  app:
+  data:
+    internal: true
+  # РўРѕР»СЊРєРѕ РґР»СЏ dev: РїСѓР±Р»РёРєР°С†РёСЏ РїРѕСЂС‚РѕРІ Р‘Р”/РѕС‡РµСЂРµРґРё/С…СЂР°РЅРёР»РёС‰Р° РЅР° 127.0.0.1.
+  # Р’ production СЌС‚РѕС‚ РїСЂРѕС„РёР»СЊ РЅРµ РёСЃРїРѕР»СЊР·СѓРµС‚СЃСЏ.
+  devdebug:
+
+volumes:
+  pgdata:
+  clickhouse-data:
+  minio-data:
+  rabbitmq-data:
+  dex-data:
+  caddy-data:
+  caddy-config:

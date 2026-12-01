@@ -1,0 +1,346 @@
+{
+  "schema_version": 1,
+  "project": {
+    "id": "11111111-1111-4111-8111-111111111111",
+    "code": "SYN-0001",
+    "title": "Оценка жилого дома (синтетические данные)",
+    "status": "VALIDATING",
+    "stage": "VALIDATING",
+    "revision": 3,
+    "assignee": "Иванов И.И.",
+    "created_at": "2026-11-01T09:00:00Z"
+  },
+  "assignment": {
+    "purpose": "Определение рыночной стоимости для целей тестирования",
+    "value_type": "Рыночная стоимость",
+    "valuation_date": "2026-11-20",
+    "customer": "ООО «Синтетика»",
+    "restrictions": "Объект не осматривался; характеристики приняты по документам. Данные синтетические.",
+    "basis": "Договор № СИН-001 от 2026-11-01 (синтетический)"
+  },
+  "asset": {
+    "kind": "residential_house",
+    "address": "Тестовая область, г. Примерный, ул. Синтетическая, д. 1",
+    "region": "Тестовая область",
+    "city": "Примерный",
+    "cadastral_no": "00:00:0000000:0001",
+    "area_m2": "214.60",
+    "floors": 2,
+    "year_built": 2014,
+    "walls": "кирпич",
+    "condition": "хорошее",
+    "lat": 55.0,
+    "lon": 37.0,
+    "attributes": {
+      "Площадь участка, м²": "1200",
+      "Коммуникации": "центральные",
+      "Отделка": "черновая"
+    }
+  },
+  "comparables": [
+    {
+      "observation_id": "obs-syn-0001",
+      "rank": 1,
+      "source": "synthetic-market",
+      "source_url": "https://example.invalid/market/obs-syn-0001",
+      "observed_at": "2026-10-05T00:00:00Z",
+      "address": "Тестовая область, г. Примерный, ул. Синтетическая, д. 2",
+      "price": "23200000.00",
+      "currency": "RUB",
+      "price_kind": "offer",
+      "area_m2": "210.00",
+      "price_per_m2": "110476.19",
+      "score": 0.91,
+      "weight": "0.4000",
+      "included": true,
+      "selection_reason": "Ближайший аналог по площади и расположению (синтетический).",
+      "adjustments": [
+        {
+          "factor": "Торг",
+          "percent": "-3.0",
+          "amount": null,
+          "note": "Скидка на торг"
+        },
+        {
+          "factor": "Локация",
+          "percent": "3.0",
+          "amount": null,
+          "note": "Разница расположения"
+        }
+      ]
+    },
+    {
+      "observation_id": "obs-syn-0002",
+      "rank": 2,
+      "source": "synthetic-market",
+      "source_url": "https://example.invalid/market/obs-syn-0002",
+      "observed_at": "2026-10-07T00:00:00Z",
+      "address": "Тестовая область, г. Примерный, ул. Синтетическая, д. 3",
+      "price": "25100000.00",
+      "currency": "RUB",
+      "price_kind": "offer",
+      "area_m2": "230.00",
+      "price_per_m2": "109130.43",
+      "score": 0.87,
+      "weight": "0.3000",
+      "included": true,
+      "selection_reason": "Сопоставимая площадь и год постройки (синтетический).",
+      "adjustments": [
+        {
+          "factor": "Торг",
+          "percent": "-3.0",
+          "amount": null,
+          "note": "Скидка на торг"
+        },
+        {
+          "factor": "Состояние",
+          "percent": "5.0",
+          "amount": null,
+          "note": "Отделка лучше"
+        }
+      ]
+    },
+    {
+      "observation_id": "obs-syn-0003",
+      "rank": 3,
+      "source": "synthetic-market",
+      "source_url": "https://example.invalid/market/obs-syn-0003",
+      "observed_at": "2026-10-09T00:00:00Z",
+      "address": "Тестовая область, г. Примерный, ул. Тестовая, д. 4",
+      "price": "22800000.00",
+      "currency": "RUB",
+      "price_kind": "offer",
+      "area_m2": "205.00",
+      "price_per_m2": "111219.51",
+      "score": 0.83,
+      "weight": "0.2000",
+      "included": true,
+      "selection_reason": "Меньшая площадь, требует поправки (синтетический).",
+      "adjustments": [
+        {
+          "factor": "Торг",
+          "percent": "-3.0",
+          "amount": null,
+          "note": "Скидка на торг"
+        },
+        {
+          "factor": "Этажность",
+          "percent": "-2.0",
+          "amount": null,
+          "note": "Отличие этажности"
+        }
+      ]
+    },
+    {
+      "observation_id": "obs-syn-0004",
+      "rank": 4,
+      "source": "synthetic-market",
+      "source_url": "https://example.invalid/market/obs-syn-0004",
+      "observed_at": "2026-10-11T00:00:00Z",
+      "address": "Тестовая область, г. Примерный, ул. Тестовая, д. 5",
+      "price": "24500000.00",
+      "currency": "RUB",
+      "price_kind": "offer",
+      "area_m2": "225.00",
+      "price_per_m2": "108888.89",
+      "score": 0.78,
+      "weight": "0.1000",
+      "included": true,
+      "selection_reason": "Дальний аналог, используется с меньшим весом (синтетический).",
+      "adjustments": [
+        {
+          "factor": "Торг",
+          "percent": "-3.0",
+          "amount": null,
+          "note": "Скидка на торг"
+        }
+      ]
+    }
+  ],
+  "calculation": {
+    "calculation_id": "22222222-2222-4222-8222-222222222222",
+    "method_code": "comparative_real_estate",
+    "method_version": 2,
+    "input_hash": "a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3a3",
+    "value": "23840000.00",
+    "currency": "RUB",
+    "status": "approved",
+    "computed_at": "2026-11-24T12:00:00Z",
+    "approaches": [
+      {
+        "code": "comparative",
+        "name": "Сравнительный подход",
+        "value": "23200000.00",
+        "weight": "60",
+        "applied": true,
+        "note": "Основной подход"
+      },
+      {
+        "code": "income",
+        "name": "Доходный подход",
+        "value": null,
+        "weight": "0",
+        "applied": false,
+        "note": "Не применялся: объект не для аренды"
+      },
+      {
+        "code": "cost",
+        "name": "Затратный подход",
+        "value": "24800000.00",
+        "weight": "40",
+        "applied": true,
+        "note": "Проверочный расчёт"
+      }
+    ],
+    "steps": [
+      {
+        "step_no": 1,
+        "code": "comp.mean_price_per_m2",
+        "label": "Средняя цена за м² по аналогам",
+        "formula": "Σ(price_i / area_i) / N",
+        "output": "109928.76",
+        "unit": "RUB/m2",
+        "note": "Синтетический расчёт",
+        "source_refs": [
+          "obs-syn-0001",
+          "obs-syn-0002",
+          "obs-syn-0003",
+          "obs-syn-0004"
+        ]
+      },
+      {
+        "step_no": 2,
+        "code": "comp.adjusted_value",
+        "label": "Скорректированная стоимость объекта",
+        "formula": "price_per_m2 * area",
+        "output": "23591531.00",
+        "unit": "RUB",
+        "note": "Синтетический расчёт",
+        "source_refs": [
+          "obs-syn-0001"
+        ]
+      },
+      {
+        "step_no": 3,
+        "code": "agreement.weights",
+        "label": "Согласование подходов",
+        "formula": "Σ(value_i * weight_i / 100)",
+        "output": "23840000.00",
+        "unit": "RUB",
+        "note": "Веса 60/40",
+        "source_refs": []
+      }
+    ],
+    "warnings": [
+      "Расчёт выполнен на синтетических данных"
+    ]
+  },
+  "draft": {
+    "draft_id": "33333333-3333-4333-8333-333333333333",
+    "revision": 3,
+    "status": "approved",
+    "generator": "deterministic",
+    "model_version": null,
+    "sections": [
+      {
+        "code": "object",
+        "title": "Сведения об объекте",
+        "body": "Объект оценки — жилой дом площадью 214,60 м², расположенный в Тестовой области.\nХарактеристики приняты по синтетическим документам.",
+        "evidence_ids": [
+          "66666666-6666-4666-8666-666666666666"
+        ]
+      },
+      {
+        "code": "analysis",
+        "title": "Анализ рынка",
+        "body": "Для расчёта использованы четыре синтетических аналога. Рыночные данные не являются реальными.",
+        "evidence_ids": []
+      },
+      {
+        "code": "conclusion",
+        "title": "Заключение",
+        "body": "Итоговая стоимость по согласованию подходов составляет 23 840 000,00 ₽.",
+        "evidence_ids": []
+      }
+    ]
+  },
+  "validation": {
+    "validation_id": "44444444-4444-4444-8444-444444444444",
+    "status": "passed",
+    "rules_version": "validation-2026.1",
+    "created_at": "2026-11-24T13:00:00Z",
+    "findings": [
+      {
+        "code": "VAL-001",
+        "severity": "info",
+        "message": "Проверка выполнена на синтетическом наборе данных",
+        "location": "draft.sections[0]",
+        "evidence_ids": []
+      },
+      {
+        "code": "VAL-010",
+        "severity": "warning",
+        "message": "Один аналог имеет меньшую площадь, поправка обязательна",
+        "location": "comparables[2]",
+        "evidence_ids": []
+      }
+    ]
+  },
+  "sources": [
+    {
+      "kind": "market",
+      "title": "Синтетическая выгрузка рынка, наблюдение 1",
+      "url": "https://example.invalid/market/obs-syn-0001",
+      "observed_at": "2026-10-05",
+      "accessed_at": "2026-10-06",
+      "identifier": "obs-syn-0001",
+      "publisher": "synthetic-market",
+      "note": "Тестовые данные, не рыночная информация"
+    },
+    {
+      "kind": "market",
+      "title": "Синтетическая выгрузка рынка, наблюдение 2",
+      "url": "https://example.invalid/market/obs-syn-0002",
+      "observed_at": "2026-10-07",
+      "accessed_at": "2026-10-08",
+      "identifier": "obs-syn-0002",
+      "publisher": "synthetic-market",
+      "note": "Тестовые данные, не рыночная информация"
+    },
+    {
+      "kind": "document",
+      "title": "Синтетическая выписка ЕГРН",
+      "url": null,
+      "observed_at": null,
+      "accessed_at": "2026-11-02",
+      "identifier": "doc-syn-0001",
+      "publisher": null,
+      "note": "Сгенерированный документ для теста"
+    }
+  ],
+  "appendices": [
+    {
+      "title": "Протокол проверки",
+      "description": "Ссылка на протокол findings в разделе 8",
+      "source_refs": []
+    }
+  ],
+  "template": {
+    "code": "system.neutral",
+    "version": 1
+  },
+  "report": {
+    "version": "2",
+    "prepared_at": "2026-11-25T11:00:00Z",
+    "responsible": "Иванов И.И.",
+    "prepared_by": "Иванов И.И."
+  },
+  "finalization": {
+    "approved_revision": 3,
+    "validation_id": "44444444-4444-4444-8444-444444444444",
+    "approved_by": "55555555-5555-4555-8555-555555555555",
+    "approved_at": "2026-11-24T13:30:00Z",
+    "approved_by_name": "Петрова А.А.",
+    "comment": "Ревизия утверждена на синтетическом наборе"
+  }
+}

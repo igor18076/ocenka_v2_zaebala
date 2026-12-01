@@ -1,0 +1,39 @@
+<?xml version="1.0"?>
+<clickhouse>
+  <!-- Single-node dev/prod-like профиль. HA/шардирование — отдельный этап (см. ADR). -->
+  <listen_host>0.0.0.0</listen_host>
+  <max_server_memory_usage_to_ram_ratio>0.6</max_server_memory_usage_to_ram_ratio>
+  <max_concurrent_queries>100</max_concurrent_queries>
+  <mark_cache_size>1073741824</mark_cache_size>
+  <uncompressed_cache_size>536870912</uncompressed_cache_size>
+  <merge_tree>
+    <max_suspicious_broken_parts>10</max_suspicious_broken_parts>
+  </merge_tree>
+  <query_log>
+    <database>system</database>
+    <table>query_log</table>
+    <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+  </query_log>
+  <prometheus>
+    <endpoint>/metrics</endpoint>
+    <port>9363</port>
+    <metrics>true</metrics>
+    <events>true</events>
+    <asynchronous_metrics>true</asynchronous_metrics>
+  </prometheus>
+
+  <!-- Резервное копирование: диск, куда BACKUP DATABASE пишет в /backups.
+       Каталог монтируется с хоста (./backups/clickhouse). Восстановление —
+       RESTORE DATABASE ... FROM Disk('backups', '<name>') на отдельном инстансе. -->
+  <storage_configuration>
+    <disks>
+      <backups>
+        <type>local</type>
+        <path>/backups/</path>
+      </backups>
+    </disks>
+  </storage_configuration>
+  <backups>
+    <allowed_disk>backups</allowed_disk>
+  </backups>
+</clickhouse>

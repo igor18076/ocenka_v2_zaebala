@@ -1,0 +1,96 @@
+{
+  "subject_area_m2": "214.6",
+  "currency": "RUB",
+  "weights": { "comp": "60", "income": "10", "cost": "30" },
+  "applied": { "comp": true, "income": true, "cost": true },
+  "comparable_rows": [
+    {
+      "id": "1",
+      "name": "Аналог 1 · Барвиха, Озёрная",
+      "source": "ЦИАН",
+      "price": "24900000",
+      "area_m2": "198",
+      "weight": "0.4",
+      "adj_torg_pct": "-3",
+      "adj_loc_pct": "0",
+      "adj_rep_pct": "0",
+      "adj_flr_pct": "0"
+    },
+    {
+      "id": "2",
+      "name": "Аналог 2 · Жуковка, Полевая",
+      "source": "Авито",
+      "price": "21500000",
+      "area_m2": "186",
+      "weight": "0.25",
+      "adj_torg_pct": "-3",
+      "adj_loc_pct": "3",
+      "adj_rep_pct": "0",
+      "adj_flr_pct": "0"
+    },
+    {
+      "id": "3",
+      "name": "Аналог 3 · Усово, Речная",
+      "source": "ЦИАН",
+      "price": "19900000",
+      "area_m2": "170",
+      "weight": "0.35",
+      "adj_torg_pct": "-3",
+      "adj_loc_pct": "5",
+      "adj_rep_pct": "0",
+      "adj_flr_pct": "0"
+    }
+  ],
+  "income": {
+    "area_m2": "214.6",
+    "rent_per_m2_month": "800",
+    "vacancy_pct": "12",
+    "opex_pct": "35",
+    "cap_rate_pct": "9",
+    "rent_analogs": [
+      {
+        "id": "RA-001",
+        "address": "пос. Барвиха, ул. Сосновая, 9",
+        "source": "ЦИАН",
+        "rent_per_m2_month": "1250",
+        "area_m2": "205",
+        "adj_loc_pct": "0",
+        "adj_cond_pct": "-3",
+        "weight": "0.001"
+      },
+      {
+        "id": "RA-002",
+        "address": "пос. Жуковка, ул. Полевая, 12",
+        "source": "Авито",
+        "rent_per_m2_month": "1180",
+        "area_m2": "190",
+        "adj_loc_pct": "2",
+        "adj_cond_pct": "0",
+        "weight": "0.001"
+      },
+      {
+        "id": "RA-003",
+        "address": "пос. Усово, ул. Речная, 18",
+        "source": "Домклик",
+        "rent_per_m2_month": "1080",
+        "area_m2": "175",
+        "adj_loc_pct": "4",
+        "adj_cond_pct": "5",
+        "weight": "0.001"
+      }
+    ]
+  },
+  "cost": {
+    "rate_code": "01-02-001-01",
+    "n": "95000",
+    "m": "214.6",
+    "k_per": "1",
+    "k_reg": "1",
+    "k_zon": "1",
+    "k_seis": "1",
+    "k_f": "1.03",
+    "zd": "850000",
+    "k_ind": "1.09",
+    "vat_pct": "20"
+  }
+}

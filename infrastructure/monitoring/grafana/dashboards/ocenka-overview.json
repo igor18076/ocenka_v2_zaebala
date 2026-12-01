@@ -1,0 +1,143 @@
+{
+  "uid": "ocenka-overview",
+  "title": "Ocenka — платформа (обзор)",
+  "tags": ["ocenka", "stage2"],
+  "timezone": "browser",
+  "schemaVersion": 39,
+  "version": 1,
+  "refresh": "30s",
+  "time": { "from": "now-3h", "to": "now" },
+  "templating": {
+    "list": [
+      {
+        "name": "service",
+        "label": "Сервис",
+        "type": "query",
+        "datasource": { "type": "prometheus", "uid": "prometheus" },
+        "query": "label_values(up{job=~\"ocenka-.*\"}, job)",
+        "includeAll": true,
+        "multi": true,
+        "refresh": 2
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Сервисы: доступность",
+      "gridPos": { "h": 4, "w": 6, "x": 0, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(up{job=~\"ocenka-.*\", job=~\"$service\"})", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "red", "value": null }, { "color": "green", "value": 6 }] } }, "overrides": [] }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "RPS (все сервисы)",
+      "gridPos": { "h": 4, "w": 6, "x": 6, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(http_requests_total{job=~\"$service\"}[5m]))", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "reqps" }, "overrides": [] }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Доля 5xx",
+      "gridPos": { "h": 4, "w": 6, "x": 12, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "sum(rate(http_request_errors_total{job=~\"$service\"}[5m])) / clamp_min(sum(rate(http_requests_total{job=~\"$service\"}[5m])), 0.001)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "percentunit", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.02 }, { "color": "red", "value": 0.05 }] } }, "overrides": [] }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Очередь импорта",
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 0 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [{ "expr": "max(market_import_queue_depth)", "refId": "A" }],
+      "fieldConfig": { "defaults": { "unit": "none", "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 20 }, { "color": "red", "value": 50 }] } }, "overrides": [] }
+    },
+    {
+      "id": 10,
+      "type": "timeseries",
+      "title": "HTTP p50 / p95 / p99 по сервисам",
+      "gridPos": { "h": 9, "w": 12, "x": 0, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.50, sum by (le, service) (rate(http_request_duration_seconds_bucket{job=~\"$service\"}[5m])))", "legendFormat": "p50 {{service}}", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le, service) (rate(http_request_duration_seconds_bucket{job=~\"$service\"}[5m])))", "legendFormat": "p95 {{service}}", "refId": "B" },
+        { "expr": "histogram_quantile(0.99, sum by (le, service) (rate(http_request_duration_seconds_bucket{job=~\"$service\"}[5m])))", "legendFormat": "p99 {{service}}", "refId": "C" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] }
+    },
+    {
+      "id": 11,
+      "type": "timeseries",
+      "title": "Рынок: p95 поиска и аналитики (SLO 2 с / 5 с)",
+      "gridPos": { "h": 9, "w": 12, "x": 12, "y": 4 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(market_query_duration_seconds_bucket{operation=\"search\"}[5m])))", "legendFormat": "поиск p95", "refId": "A" },
+        { "expr": "histogram_quantile(0.95, sum by (le) (rate(market_query_duration_seconds_bucket{operation=\"analytics\"}[5m])))", "legendFormat": "аналитика p95", "refId": "B" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "s" }, "overrides": [] },
+      "thresholds": []
+    },
+    {
+      "id": 20,
+      "type": "timeseries",
+      "title": "Импорт: скорость (строк/с) и глубина очереди",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "avg(market_import_rows_per_second)", "legendFormat": "строк/с (avg батча)", "refId": "A" },
+        { "expr": "max(market_import_queue_depth)", "legendFormat": "очередь", "refId": "B" }
+      ]
+    },
+    {
+      "id": 21,
+      "type": "timeseries",
+      "title": "ClickHouse: активные парты и дисковые метрики",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 13 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "market_active_parts", "legendFormat": "активные парты (listings_history)", "refId": "A" },
+        { "expr": "ClickHouseMetrics_MaxPartCountForPartition", "legendFormat": "max parts в партиции", "refId": "B" }
+      ]
+    },
+    {
+      "id": 30,
+      "type": "timeseries",
+      "title": "Память процессов (RSS)",
+      "gridPos": { "h": 7, "w": 12, "x": 0, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "process_resident_memory_bytes{job=~\"$service\"}", "legendFormat": "{{service}}", "refId": "A" }
+      ],
+      "fieldConfig": { "defaults": { "unit": "bytes" }, "overrides": [] }
+    },
+    {
+      "id": 31,
+      "type": "timeseries",
+      "title": "RabbitMQ: сообщения и потребители",
+      "gridPos": { "h": 7, "w": 12, "x": 12, "y": 21 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "rabbitmq_queue_messages{queue=~\".*commands.*\"}", "legendFormat": "{{queue}} сообщений", "refId": "A" },
+        { "expr": "rabbitmq_queue_consumers{queue=~\".*commands$\"}", "legendFormat": "{{queue}} потребителей", "refId": "B" }
+      ]
+    },
+    {
+      "id": 40,
+      "type": "table",
+      "title": "Активные алерты",
+      "gridPos": { "h": 7, "w": 24, "x": 0, "y": 28 },
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "targets": [
+        { "expr": "ALERTS{alertstate=\"firing\"}", "legendFormat": "{{alertname}} ({{severity}})", "refId": "A" }
+      ],
+      "transformations": [{ "id": "labelsToFields", "options": { "mode": "columns" } }]
+    }
+  ]
+}

@@ -1,0 +1,1381 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Platform — внутренний API Control Service
+  version: 1.0.0
+  description: |
+    Внутренний API сервиса `control` (порт 8082). Публикуется только во
+    внутренней docker-сети; наружу выходит исключительно через `core`.
+
+    Единственный источник истины по организациям, пользователям, членству,
+    ролям, лицензиям, подпискам, квотам и сессиям.
+
+    Правила протокола (`docs/architecture/SERVICE_CONVENTIONS.md`):
+      * JSON UTF-8, UUID строкой, время UTC ISO 8601, decimal — строкой;
+      * ошибки — RFC 9457 Problem Details (`application/json`);
+      * каждый вызов требует `Authorization: Bearer $INTERNAL_SERVICE_TOKEN`;
+      * контекст исполнителя передаёт core в заголовках `X-Actor-Id`,
+        `X-Tenant-Id`, `X-Roles`, `X-Permissions`;
+      * `authorize` вызывается core на каждую защищённую операцию (deny by default);
+      * решения `authorize` и `sessions/validate` возвращаются с HTTP 200:
+        отказ доступа — это значение `allow=false` / `valid=false`, а не HTTP-ошибка.
+        HTTP-ошибки означают, что сам запрос некорректен.
+  contact:
+    name: Ocenka Platform — control
+servers:
+  - url: http://control:8082
+    description: Внутри docker-сети (dev — 127.0.0.1:8082)
+
+security:
+  - internalServiceToken: []
+
+tags:
+  - name: sessions
+  - name: authorization
+  - name: quotas
+  - name: organizations
+  - name: members
+  - name: licenses
+  - name: subscriptions
+  - name: entitlements
+  - name: audit
+
+paths:
+  # ------------------------------------------------------------------ сессии
+  /internal/v1/sessions:
+    post:
+      tags: [sessions]
+      summary: Создать серверную сессию по подтверждённому OIDC-контексту
+      description: |
+        Вызывается core после успешного OIDC Authorization Code + PKCE.
+        Core уже проверил подпись, issuer, audience и срок действия ID token;
+        control повторно сверяет issuer с настроенным `OIDC_ISSUER`, выполняет
+        upsert пользователя по `(issuer, subject)` (сопоставление по email при
+        первом входе), проверяет активное членство в выбранной организации и
+        создаёт сессию.
+
+        В БД хранится только `sha256(token)` (bytea). Открытый токен
+        возвращается **один раз** в поле `token`. TTL — env `SESSION_TTL`
+        (по умолчанию `8h`). Приглашённый сотрудник активирует членство первым
+        подтверждённым входом.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionCreateRequest' }
+            example:
+              issuer: http://localhost:8080/dex
+              subject: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+              email: appraiser@ocenka.local
+              name: Оценщик (демо)
+              tenant_id: 11111111-1111-4111-8111-111111111111
+              ip: 203.0.113.42
+              user_agent: Mozilla/5.0
+      responses:
+        '201':
+          description: Сессия создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionView' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '429': { $ref: '#/components/responses/RateLimited' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/sessions/validate:
+    post:
+      tags: [sessions]
+      summary: Проверить сессию по токену
+      description: |
+        Возвращает actor/user/tenant, роли, разрешения, license_status и список
+        членств (для `/me` и выбора организации). Обновляет `last_seen_at`.
+        Истёкшие и отозванные сессии отзываются автоматически. Отключённый
+        пользователь, неактивное членство или приостановленная организация
+        немедленно инвалидируют сессию (`valid=false`).
+
+        Ответ всегда 200; отказ — `valid=false` + `reason`
+        (`not_found|revoked|expired|invalid_token|user_disabled|user_not_found|membership_required|membership_disabled|tenant_suspended|tenant_not_found|no_roles`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionValidateRequest' }
+            example: { token: example-session-token-not-a-secret }
+      responses:
+        '200':
+          description: Результат проверки (валидна или нет)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionValidation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/sessions/revoke:
+    post:
+      tags: [sessions]
+      summary: Отозвать сессию (по токену, session_id или пользователю)
+      description: |
+        Ровно один селектор: `token`, `session_id` или `user_id`
+        (для `user_id` нужен `tenant_id`, либо `all_tenants=true`).
+        Идемпотентно: повторный отзыв возвращает `revoked: 0`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SessionRevokeRequest' }
+            examples:
+              byToken:
+                value: { token: example-session-token-not-a-secret, reason: logout }
+              byUser:
+                value:
+                  user_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                  tenant_id: 11111111-1111-4111-8111-111111111111
+                  reason: membership_disabled
+      responses:
+        '200':
+          description: Результат отзыва
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [revoked]
+                properties:
+                  revoked: { type: integer, format: int64, minimum: 0, example: 1 }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/sessions/default-tenant:
+    post:
+      tags: [sessions]
+      summary: Активная организация по умолчанию для пользователя
+      description: |
+        Возвращает активное членство для OIDC-входа: выбирает организацию, в
+        которой пользователь состоит, без ротации сессии (её создаёт вызывающий
+        сервис после проверки).
+      responses:
+        '200':
+          description: Активная организация
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  tenant_id: { type: string, format: uuid }
+                  tenant_name: { type: string }
+                  role: { type: string }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/sessions/active-tenant:
+    post:
+      tags: [sessions]
+      summary: Переключить активную организацию (ротация сессии)
+      description: |
+        Внутренний аналог `POST /api/v1/me/active-organization` в core.
+        Проверяет активное членство в выбранной организации. Сессия
+        **ротируется**: старая отзывается с причиной `tenant_switch`, создаётся
+        новая с новым токеном. Core обязан заменить cookie `ocenka_session`
+        значением `token` из ответа.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SwitchTenantRequest' }
+            example:
+              token: example-session-token-not-a-secret
+              tenant_id: 22222222-2222-4222-8222-222222222222
+      responses:
+        '200':
+          description: Новая сессия в выбранной организации
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SessionView' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ авторизация
+  /internal/v1/authorize:
+    post:
+      tags: [authorization]
+      summary: Проверить конкретное действие
+      description: |
+        Вызывается core **на каждую защищённую операцию**. Решение строится
+        по принципу deny by default:
+
+        1. разрешение должно быть в каталоге;
+        2. организация существует, пользователь активен;
+        3. платформенные действия (`platform.admin`, `org.manage`,
+           `license.manage`, `audit.read`) доступны администратору платформы в
+           любой организации; доступ к содержимому проектов так не выдаётся;
+        4. организация не приостановлена, членство активно;
+        5. эффективные разрешения ролей членства (из БД) содержат требуемое;
+        6. для защищённых операций нужна назначенная лицензия и действующая
+           подписка (`license_required` / `subscription_inactive`);
+        7. опциональная проверка `project_owner_id`: чужой проект могут
+           изменять только `org_admin` и `reviewer`.
+
+        Отказ пишется в append-only аудит (`authorize.deny`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AuthorizeRequest' }
+            examples:
+              allow:
+                value:
+                  actor_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                  tenant_id: 11111111-1111-4111-8111-111111111111
+                  permission: project.write
+                  project_owner_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000003
+                  correlation_id: 0b337dbf-df17-4fd4-a41a-3d13634e38eb
+              deny_license:
+                value:
+                  actor_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                  tenant_id: 11111111-1111-4111-8111-111111111111
+                  permission: report.finalize
+      responses:
+        '200':
+          description: Решение (allow или deny)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AuthorizeResult' }
+              examples:
+                allow:
+                  value:
+                    allow: true
+                    reason: ok
+                    actor_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                    user_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                    tenant_id: 11111111-1111-4111-8111-111111111111
+                    roles: [appraiser]
+                    permissions: [calculation.run, comparable.write, document.write, draft.write, evidence.write, market.read, project.read, project.write, report.read, validation.run]
+                    license_status: assigned
+                    permission: project.write
+                deny:
+                  value:
+                    allow: false
+                    reason: license_required
+                    detail: Не назначена лицензия (именованное рабочее место)
+                    actor_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                    user_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                    tenant_id: 11111111-1111-4111-8111-111111111111
+                    roles: [appraiser]
+                    permissions: [project.read, project.write]
+                    license_status: none
+                    permission: project.write
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '422':
+          description: Неизвестное разрешение (опечатка вызывающей стороны)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example:
+                type: about:blank
+                title: Unprocessable Entity
+                status: 422
+                code: unknown_permission
+                detail: Неизвестное разрешение
+                field_errors:
+                  - { field: permission, code: unknown, message: Разрешение отсутствует в каталоге }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ квоты
+  /internal/v1/quota/reservations:
+    post:
+      tags: [quotas]
+      summary: Атомарно зарезервировать квоту
+      description: |
+        Резервирование перед платной/дорогой задачей. Под `pg_advisory_xact_lock`
+        по `(tenant_id, operation)` проверяются лимит тарифа, подтверждённое
+        потребление за период подписки и активные резервы. Превышение —
+        атомарный отказ 409 `quota_exceeded` без побочных эффектов.
+
+        Повтор с тем же `idempotency_key` (уникален в рамках организации) не
+        списывает дважды: возвращается исходное резервирование с
+        `idempotent_replay=true` и HTTP 200. Каждое событие пишется в
+        append-only `usage_ledger` (`reserve|commit|release`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaReserveRequest' }
+            example:
+              tenant_id: 11111111-1111-4111-8111-111111111111
+              operation: market.import.rows
+              units: '150000'
+              idempotency_key: import-2026-11-25-batch-1
+              correlation_id: 0b337dbf-df17-4fd4-a41a-3d13634e38eb
+      responses:
+        '201':
+          description: Резервирование создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '200':
+          description: Идемпотентный повтор (тот же idempotency_key)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Превышение квоты или отсутствие подписки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                quota_exceeded:
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    code: quota_exceeded
+                    detail: 'Превышен лимит квоты market.import.rows: лимит 1500, использовано 1000, зарезервировано 400, запрошено 200'
+                subscription_required:
+                  value:
+                    type: about:blank
+                    title: Conflict
+                    status: 409
+                    code: subscription_required
+                    detail: У организации нет активной подписки
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/quota/commit:
+    post:
+      tags: [quotas]
+      summary: Подтвердить резервирование
+      description: |
+        Подтверждает резерв полностью (по умолчанию) или частично (`units` не
+        больше зарезервированного). Идемпотентно: повторный commit возвращает
+        `idempotent_replay=true` и не списывает второй раз. Освобождённое
+        резервирование подтвердить нельзя (409 `reservation_released`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaSettleRequest' }
+            example:
+              tenant_id: 11111111-1111-4111-8111-111111111111
+              reservation_id: 1a2b3c4d-1111-4222-8333-444444444444
+              units: '150000'
+      responses:
+        '200':
+          description: Резервирование подтверждено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Резервирование уже освобождено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example: { type: about:blank, title: Conflict, status: 409, code: reservation_released, detail: Резервирование уже освобождено }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/quota/release:
+    post:
+      tags: [quotas]
+      summary: Освободить резервирование
+      description: |
+        Вызывается при окончательной ошибке операции. Идемпотентно. Подтверждённое
+        резервирование освободить нельзя (409 `reservation_committed`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuotaSettleRequest' }
+            example:
+              tenant_id: 11111111-1111-4111-8111-111111111111
+              reservation_id: 1a2b3c4d-1111-4222-8333-444444444444
+      responses:
+        '200':
+          description: Резервирование освобождено
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Reservation' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Резерв уже подтверждён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example: { type: about:blank, title: Conflict, status: 409, code: reservation_committed, detail: Резервирование уже подтверждено и не может быть освобождено }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ организации
+  /internal/v1/tenants:
+    get:
+      tags: [organizations]
+      summary: Список организаций (platform_admin)
+      parameters:
+        - { name: include_system, in: query, schema: { type: boolean, default: false } }
+      responses:
+        '200':
+          description: Список (системная организация скрыта по умолчанию)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Organization' } }
+              example:
+                items:
+                  - id: 11111111-1111-4111-8111-111111111111
+                    slug: ocenka-stolica
+                    name: Оценка-Столица
+                    status: active
+                    created_at: '2026-11-25T12:00:00Z'
+                    plan_code: standard
+                    seats: 5
+                  - id: 22222222-2222-4222-8222-222222222222
+                    slug: baltexpert
+                    name: БалтЭксперт
+                    status: active
+                    created_at: '2026-11-25T12:00:00Z'
+                    plan_code: enterprise
+                    seats: 25
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [organizations]
+      summary: Создать организацию (platform_admin)
+      description: Создаёт организацию с пробной подпиской (14 дней, тариф `trial` по умолчанию). Администратор платформы не получает членства в новой организации.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/TenantCreateRequest' }
+            example: { name: Оценка-Регион, plan_code: standard }
+      responses:
+        '201':
+          description: Организация создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Organization' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409':
+          description: Организация с таким slug уже существует
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example: { type: about:blank, title: Conflict, status: 409, code: organization_exists, detail: Организация с таким slug уже существует }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/tenants/{id}:
+    parameters: [ { $ref: '#/components/parameters/TenantId' } ]
+    get:
+      tags: [organizations]
+      summary: Организация с подпиской, местами, членством и квотами
+      responses:
+        '200':
+          description: Организация
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TenantDetail' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ членство
+  /internal/v1/tenants/{id}/members:
+    parameters: [ { $ref: '#/components/parameters/TenantId' } ]
+    get:
+      tags: [members]
+      summary: Сотрудники организации
+      description: Требуется `org.manage`; `X-Tenant-Id` должен совпадать с `id` (защита от подстановки чужого tenant).
+      responses:
+        '200':
+          description: Список сотрудников
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/Member' } }
+              example:
+                items:
+                  - id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001
+                    email: appraiser@ocenka.local
+                    display_name: Оценщик (демо)
+                    roles: [appraiser]
+                    status: active
+                    license_status: assigned
+                    created_at: '2026-11-25T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [members]
+      summary: Пригласить сотрудника / изменить его роли
+      description: |
+        Ищет пользователя по email, создаёт приглашение (`status=invited`) или
+        заменяет роли существующего членства. Повторный вызов с тем же email
+        возвращает 200 (идемпотентно). Членство активируется первым
+        подтверждённым OIDC-входом. Роль `platform_admin` может выдавать только
+        администратор платформы.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberInviteRequest' }
+            example:
+              email: appraiser3@ocenka.local
+              display_name: Новый оценщик (демо)
+              roles: [appraiser, reviewer]
+      responses:
+        '201':
+          description: Приглашение создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '200':
+          description: Роли существующего членства обновлены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Членство или пользователь отключены
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                member_disabled:
+                  value: { type: about:blank, title: Conflict, status: 409, code: member_disabled, detail: Членство отключено; включите его изменением сотрудника }
+                user_disabled:
+                  value: { type: about:blank, title: Conflict, status: 409, code: user_disabled, detail: Учётная запись пользователя отключена }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/tenants/{id}/members/{user_id}:
+    parameters:
+      - { $ref: '#/components/parameters/TenantId' }
+      - { $ref: '#/components/parameters/UserId' }
+    patch:
+      tags: [members]
+      summary: Изменить роли и/или статус сотрудника
+      description: |
+        `status=disabled` немедленно отзывает все сессии пользователя в
+        организации и аннулирует его активную лицензию. Нельзя оставить
+        организацию без администратора (`409 last_org_admin`).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/MemberUpdateRequest' }
+            examples:
+              roles:
+                value: { roles: [appraiser, reviewer] }
+              disable:
+                value: { status: disabled }
+      responses:
+        '200':
+          description: Сотрудник обновлён
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Member' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Нельзя оставить организацию без администратора
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example: { type: about:blank, title: Conflict, status: 409, code: last_org_admin, detail: Нельзя оставить организацию без администратора }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ лицензии
+  /internal/v1/tenants/{id}/licenses:
+    parameters: [ { $ref: '#/components/parameters/TenantId' } ]
+    get:
+      tags: [licenses]
+      summary: Именованные рабочие места организации
+      responses:
+        '200':
+          description: Лицензии (включая отозванные — история)
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/License' } }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    post:
+      tags: [licenses]
+      summary: Назначить лицензию пользователю
+      description: |
+        Атомарно: под `pg_advisory_xact_lock` по организации проверяется лимит
+        мест тарифа. Превышение — 409 `seat_limit_exceeded` без создания записи.
+        Одно активное место на пользователя (частичный уникальный индекс).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AssignLicenseRequest' }
+            example: { user_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001 }
+      responses:
+        '201':
+          description: Лицензия назначена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/License' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Превышение мест / уже назначена / подписка неактивна
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              examples:
+                seat_limit_exceeded:
+                  value: { type: about:blank, title: Conflict, status: 409, code: seat_limit_exceeded, detail: 'Лимит мест тарифа standard: 5, назначено: 5' }
+                license_already_assigned:
+                  value: { type: about:blank, title: Conflict, status: 409, code: license_already_assigned, detail: У пользователя уже есть активная лицензия }
+                subscription_inactive:
+                  value: { type: about:blank, title: Conflict, status: 409, code: subscription_inactive, detail: Подписка организации неактивна или истекла }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/tenants/{id}/licenses/{license_id}:
+    parameters:
+      - { $ref: '#/components/parameters/TenantId' }
+      - { $ref: '#/components/parameters/LicenseId' }
+    delete:
+      tags: [licenses]
+      summary: Отозвать лицензию (идемпотентно)
+      responses:
+        '204': { description: Лицензия отозвана }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ подписка
+  /internal/v1/tenants/{id}/subscription:
+    parameters: [ { $ref: '#/components/parameters/TenantId' } ]
+    get:
+      tags: [subscriptions]
+      summary: Подписка и тариф
+      responses:
+        '200':
+          description: Подписка
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    patch:
+      tags: [subscriptions]
+      summary: Вручную изменить тариф/статус/срок (platform_admin, с аудитом)
+      description: |
+        Платёжных интеграций нет: изменение выполняется вручную и полностью
+        фиксируется в append-only аудите (`subscription.update`) со снимком
+        «до/после». Автоматическое списание денег не выполняется.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SubscriptionPatchRequest' }
+            example: { plan_code: enterprise, status: active, period_end: '2027-11-25T00:00:00Z' }
+      responses:
+        '200':
+          description: Подписка обновлена
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Subscription' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409':
+          description: Некорректный период
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Problem' }
+              example: { type: about:blank, title: Conflict, status: 409, code: invalid_period, detail: period_end должен быть позже period_start }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  /internal/v1/tenants/{id}/usage:
+    parameters: [ { $ref: '#/components/parameters/TenantId' } ]
+    get:
+      tags: [entitlements]
+      summary: Потребление и квоты организации
+      responses:
+        '200':
+          description: Квоты за период подписки
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [tenant_id, quotas]
+                properties:
+                  tenant_id: { type: string, format: uuid }
+                  quotas: { type: array, items: { $ref: '#/components/schemas/Quota' } }
+              example:
+                tenant_id: 11111111-1111-4111-8111-111111111111
+                quotas:
+                  - operation: market.import.rows
+                    limit: '500000'
+                    used: '150000'
+                    reserved: '0'
+                    remaining: '350000'
+                    period_start: '2026-10-26T12:00:00Z'
+                    period_end: '2027-10-26T12:00:00Z'
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ entitlements
+  /internal/v1/entitlements:
+    get:
+      tags: [entitlements]
+      summary: Права организации — план, лицензия, квоты
+      parameters:
+        - { name: tenant_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: user_id, in: query, schema: { type: string, format: uuid }, description: Если задан — возвращается статус лицензии пользователя }
+      responses:
+        '200':
+          description: Права и лимиты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Entitlements' }
+              example:
+                tenant_id: 11111111-1111-4111-8111-111111111111
+                tenant:
+                  id: 11111111-1111-4111-8111-111111111111
+                  slug: ocenka-stolica
+                  name: Оценка-Столица
+                  status: active
+                  created_at: '2026-11-25T12:00:00Z'
+                  plan_code: standard
+                  seats: 5
+                plan: { code: standard, name: Стандарт, price_month: '9990.00', currency: RUB, seats: 5 }
+                subscription:
+                  tenant_id: 11111111-1111-4111-8111-111111111111
+                  plan_code: standard
+                  plan_name: Стандарт
+                  status: active
+                  seats: 5
+                  currency: RUB
+                  price_month: '9990.00'
+                  period_start: '2026-10-26T12:00:00Z'
+                  period_end: '2027-10-26T12:00:00Z'
+                license: { status: assigned, license_id: 3a8f6b52-1111-4222-8333-444444444444, assigned_at: '2026-11-25T12:00:00Z' }
+                licenses: { assigned: 2, limit: 5, available: 3 }
+                quotas:
+                  - { operation: market.import.rows, limit: '500000', used: '0', reserved: '0', remaining: '500000', period_start: '2026-10-26T12:00:00Z', period_end: '2027-10-26T12:00:00Z' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+  # ------------------------------------------------------------------ аудит
+  /internal/v1/audit:
+    get:
+      tags: [audit]
+      summary: Журнал платформенных действий (append-only)
+      description: Требуется `audit.read`. Возвращает записи организации в обратном хронологическом порядке.
+      parameters:
+        - { name: tenant_id, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 200, default: 50 } }
+        - { name: before_id, in: query, schema: { type: integer, format: int64, minimum: 0 }, description: Курсор для следующей страницы (id < before_id) }
+      responses:
+        '200':
+          description: Записи аудита
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items: { type: array, items: { $ref: '#/components/schemas/AuditEvent' } }
+              example:
+                items:
+                  - id: 42
+                    tenant_id: 11111111-1111-4111-8111-111111111111
+                    actor_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000003
+                    action: license.assign
+                    target_type: license
+                    target_id: 3a8f6b52-1111-4222-8333-444444444444
+                    result: success
+                    correlation_id: 0b337dbf-df17-4fd4-a41a-3d13634e38eb
+                    request_id: c0a8012e-1111-4222-8333-444444444444
+                    metadata: { user_id: 7f1b0d2c-1a1e-4b7e-9a2f-000000000001, plan_code: standard, seat_limit: 5 }
+                    created_at: '2026-11-25T12:00:00Z'
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
+
+components:
+  securitySchemes:
+    internalServiceToken:
+      type: http
+      scheme: bearer
+      description: Общий служебный токен `INTERNAL_SERVICE_TOKEN` (только внутренняя сеть)
+
+  parameters:
+    TenantId:
+      name: id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    UserId:
+      name: user_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+    LicenseId:
+      name: license_id
+      in: path
+      required: true
+      schema: { type: string, format: uuid }
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Нет/неверный служебный токен
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Unauthorized
+            status: 401
+            code: missing_service_token
+            detail: service token required
+    Forbidden:
+      description: Нет прав (permission_denied, tenant_mismatch, system_tenant_protected, ...)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          examples:
+            permission_denied:
+              value: { type: about:blank, title: Forbidden, status: 403, code: permission_denied, detail: 'Недостаточно прав для операции: org.manage' }
+            tenant_mismatch:
+              value: { type: about:blank, title: Forbidden, status: 403, code: tenant_mismatch, detail: Запрос относится к другой организации }
+    NotFound:
+      description: Объект не найден
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example: { type: about:blank, title: Not Found, status: 404, code: tenant_not_found, detail: Организация не найдена }
+    Unprocessable:
+      description: Ошибка валидации полей
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example:
+            type: about:blank
+            title: Unprocessable Entity
+            status: 422
+            code: validation_error
+            detail: Некорректные данные
+            field_errors:
+              - { field: email, code: invalid, message: Укажите корректный email }
+    RateLimited:
+      description: Превышен лимит попыток входа
+      headers:
+        Retry-After:
+          schema: { type: integer }
+          description: Секунды до сброса окна
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example: { type: about:blank, title: Too Many Requests, status: 429, code: rate_limited, detail: Слишком много попыток входа, повторите позже }
+    InternalError:
+      description: Внутренняя ошибка (детали не раскрываются)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Problem' }
+          example: { type: about:blank, title: Internal Server Error, status: 500, code: internal_error, detail: internal error }
+
+  schemas:
+    Problem:
+      type: object
+      required: [title, status, code]
+      properties:
+        type: { type: string }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        trace_id: { type: string, description: X-Request-Id запроса }
+        field_errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+
+    DecimalString:
+      type: string
+      pattern: '^-?[0-9]+(\.[0-9]+)?$'
+      description: Decimal передаётся строкой, чтобы не терять точность
+
+    User:
+      type: object
+      required: [id, email, display_name]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        display_name: { type: string }
+
+    Organization:
+      type: object
+      required: [id, name, status]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        created_at: { type: string, format: date-time }
+        plan_code: { type: string }
+        seats: { type: integer }
+
+    Membership:
+      type: object
+      required: [tenant_id, status, roles]
+      properties:
+        membership_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        tenant_slug: { type: string }
+        tenant_name: { type: string }
+        tenant_status: { type: string, enum: [active, suspended] }
+        status: { type: string, enum: [invited, active, disabled] }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        license_status: { type: string, enum: [assigned, revoked, none] }
+        created_at: { type: string, format: date-time }
+
+    Role:
+      type: string
+      enum: [platform_admin, org_admin, appraiser, reviewer]
+
+    SessionCreateRequest:
+      type: object
+      required: [issuer, subject, email, tenant_id]
+      additionalProperties: false
+      properties:
+        issuer: { type: string, format: uri, description: Должен совпадать с OIDC_ISSUER }
+        subject: { type: string, minLength: 1, maxLength: 255 }
+        email: { type: string, format: email }
+        name: { type: string, maxLength: 200 }
+        tenant_id: { type: string, format: uuid }
+        ip: { type: string, description: IP клиента для аудита/лимитов }
+        user_agent: { type: string, maxLength: 500 }
+
+    SessionView:
+      type: object
+      required: [session_id, token, expires_at, user, tenant, roles, permissions, license_status]
+      properties:
+        session_id: { type: string, format: uuid }
+        token:
+          type: string
+          description: Открытый токен. Хранится только sha256-хеш; значение выдаётся один раз.
+        expires_at: { type: string, format: date-time }
+        user: { $ref: '#/components/schemas/User' }
+        tenant: { $ref: '#/components/schemas/Organization' }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        permissions: { type: array, items: { type: string } }
+        license_status: { type: string, enum: [assigned, revoked, none] }
+        memberships: { type: array, items: { $ref: '#/components/schemas/Membership' } }
+
+    SessionValidateRequest:
+      type: object
+      required: [token]
+      additionalProperties: false
+      properties:
+        token: { type: string, minLength: 20, maxLength: 200 }
+        ip: { type: string }
+        user_agent: { type: string, maxLength: 500 }
+
+    SessionValidation:
+      type: object
+      required: [valid, roles, permissions, memberships]
+      properties:
+        valid: { type: boolean }
+        reason:
+          type: string
+          enum: [ok, not_found, revoked, expired, invalid_token, user_not_found, user_disabled, membership_required, membership_disabled, tenant_not_found, tenant_suspended, no_roles]
+        session_id: { type: string, format: uuid }
+        actor_id: { type: string, format: uuid, description: Совпадает с user_id }
+        user_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        email: { type: string }
+        display_name: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        permissions: { type: array, items: { type: string } }
+        license_status: { type: string, enum: [assigned, revoked, none] }
+        tenant: { $ref: '#/components/schemas/Organization' }
+        memberships: { type: array, items: { $ref: '#/components/schemas/Membership' } }
+        expires_at: { type: string, format: date-time }
+        last_seen_at: { type: string, format: date-time }
+
+    SessionRevokeRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        token: { type: string }
+        session_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid, description: Обязателен вместе с user_id, если all_tenants=false }
+        all_tenants: { type: boolean, default: false }
+        reason: { type: string, maxLength: 200 }
+
+    SwitchTenantRequest:
+      type: object
+      required: [token, tenant_id]
+      additionalProperties: false
+      properties:
+        token: { type: string }
+        tenant_id: { type: string, format: uuid }
+        ip: { type: string }
+
+    AuthorizeRequest:
+      type: object
+      required: [actor_id, tenant_id, permission]
+      additionalProperties: false
+      properties:
+        actor_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        permission:
+          type: string
+          description: Одно из разрешений SERVICE_CONVENTIONS §4
+          example: project.write
+        project_owner_id: { type: string, format: uuid, description: Опциональная проверка владельца проекта }
+        action: { type: string, description: Свободное имя действия для аудита }
+        correlation_id: { type: string }
+
+    AuthorizeResult:
+      type: object
+      required: [allow, reason, actor_id, user_id, tenant_id, roles, permissions, license_status, permission]
+      properties:
+        allow: { type: boolean }
+        reason:
+          type: string
+          enum:
+            - ok
+            - tenant_not_found
+            - tenant_suspended
+            - user_not_found
+            - user_disabled
+            - membership_required
+            - membership_invited
+            - membership_disabled
+            - permission_denied
+            - license_required
+            - subscription_inactive
+            - not_project_owner
+        detail: { type: string, description: Человекочитаемая причина отказа }
+        actor_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        roles: { type: array, items: { type: string } }
+        permissions: { type: array, items: { type: string } }
+        license_status: { type: string, enum: [assigned, revoked, none] }
+        permission: { type: string }
+
+    Quota:
+      type: object
+      required: [operation, limit, used, reserved, remaining]
+      properties:
+        operation: { type: string, example: market.import.rows }
+        limit: { $ref: '#/components/schemas/DecimalString' }
+        used: { $ref: '#/components/schemas/DecimalString' }
+        reserved: { $ref: '#/components/schemas/DecimalString' }
+        remaining: { $ref: '#/components/schemas/DecimalString' }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+
+    QuotaReserveRequest:
+      type: object
+      required: [tenant_id, operation, units, idempotency_key]
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string, format: uuid }
+        operation:
+          type: string
+          pattern: '^[a-z][a-z0-9_.-]{0,119}$'
+          example: market.import.rows
+        units: { $ref: '#/components/schemas/DecimalString' }
+        idempotency_key: { type: string, minLength: 8, maxLength: 200 }
+        correlation_id: { type: string }
+
+    QuotaSettleRequest:
+      type: object
+      required: [tenant_id, reservation_id]
+      additionalProperties: false
+      properties:
+        tenant_id: { type: string, format: uuid }
+        reservation_id: { type: string, format: uuid }
+        units: { $ref: '#/components/schemas/DecimalString' }
+        correlation_id: { type: string }
+
+    Reservation:
+      type: object
+      required: [reservation_id, tenant_id, operation, units, state, idempotency_key, idempotent_replay, quota, created_at]
+      properties:
+        reservation_id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        operation: { type: string }
+        units: { $ref: '#/components/schemas/DecimalString' }
+        committed_units: { $ref: '#/components/schemas/DecimalString' }
+        state: { type: string, enum: [reserved, committed, released] }
+        idempotency_key: { type: string }
+        idempotent_replay: { type: boolean }
+        quota: { $ref: '#/components/schemas/Quota' }
+        created_at: { type: string, format: date-time }
+        settled_at: { type: string, format: date-time }
+
+    TenantCreateRequest:
+      type: object
+      required: [name]
+      additionalProperties: false
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        slug:
+          type: string
+          pattern: '^[a-z0-9][a-z0-9-]{1,62}$'
+          description: Если не задан, генерируется org-<12 hex>
+        plan_code: { type: string, default: trial }
+
+    TenantDetail:
+      type: object
+      required: [id, slug, name, status, seats, licenses, members, quotas]
+      properties:
+        id: { type: string, format: uuid }
+        slug: { type: string }
+        name: { type: string }
+        status: { type: string, enum: [active, suspended] }
+        created_at: { type: string, format: date-time }
+        plan_code: { type: string }
+        seats: { type: integer }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+        licenses: { $ref: '#/components/schemas/SeatInfo' }
+        members: { $ref: '#/components/schemas/MemberCounts' }
+        quotas: { type: array, items: { $ref: '#/components/schemas/Quota' } }
+
+    SeatInfo:
+      type: object
+      required: [assigned, limit, available]
+      properties:
+        assigned: { type: integer }
+        limit: { type: integer }
+        available: { type: integer }
+
+    MemberCounts:
+      type: object
+      required: [active, invited, total]
+      properties:
+        active: { type: integer }
+        invited: { type: integer }
+        total: { type: integer }
+
+    MemberInviteRequest:
+      type: object
+      required: [email, roles]
+      additionalProperties: false
+      properties:
+        email: { type: string, format: email }
+        display_name: { type: string, maxLength: 200 }
+        roles: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Role' } }
+
+    MemberUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        roles: { type: array, minItems: 1, items: { $ref: '#/components/schemas/Role' } }
+        status: { type: string, enum: [invited, active, disabled] }
+
+    Member:
+      type: object
+      required: [id, email, display_name, roles, status, license_status]
+      properties:
+        id: { type: string, format: uuid }
+        email: { type: string }
+        display_name: { type: string }
+        roles: { type: array, items: { $ref: '#/components/schemas/Role' } }
+        status: { type: string, enum: [invited, active, disabled] }
+        license_status: { type: string, enum: [assigned, revoked, none] }
+        created_at: { type: string, format: date-time }
+
+    License:
+      type: object
+      required: [id, tenant_id, user_id, status, assigned_at]
+      properties:
+        id: { type: string, format: uuid }
+        tenant_id: { type: string, format: uuid }
+        user_id: { type: string, format: uuid }
+        user_email: { type: string }
+        user_display_name: { type: string }
+        status: { type: string, enum: [assigned, revoked] }
+        assigned_at: { type: string, format: date-time }
+        assigned_by: { type: string, format: uuid }
+        revoked_at: { type: string, format: date-time }
+        revoked_by: { type: string, format: uuid }
+
+    AssignLicenseRequest:
+      type: object
+      required: [user_id]
+      additionalProperties: false
+      properties:
+        user_id: { type: string, format: uuid }
+
+    Plan:
+      type: object
+      required: [code, name, price_month, currency, seats]
+      properties:
+        code: { type: string, enum: [trial, standard, enterprise] }
+        name: { type: string }
+        price_month: { $ref: '#/components/schemas/DecimalString' }
+        currency: { type: string, example: RUB }
+        seats: { type: integer }
+
+    Subscription:
+      type: object
+      required: [tenant_id, plan_code, status, seats, period_start, period_end]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        plan_code: { type: string }
+        plan_name: { type: string }
+        status: { type: string, enum: [trial, active, past_due, cancelled] }
+        seats: { type: integer }
+        currency: { type: string }
+        price_month: { $ref: '#/components/schemas/DecimalString' }
+        period_start: { type: string, format: date-time }
+        period_end: { type: string, format: date-time }
+
+    SubscriptionPatchRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        plan_code: { type: string }
+        status: { type: string, enum: [trial, active, past_due, cancelled] }
+        period_end: { type: string, format: date-time }
+
+    LicenseInfo:
+      type: object
+      required: [status]
+      properties:
+        status: { type: string, enum: [assigned, revoked, none] }
+        license_id: { type: string, format: uuid }
+        assigned_at: { type: string, format: date-time }
+
+    Entitlements:
+      type: object
+      required: [tenant_id, tenant, license, licenses, quotas]
+      properties:
+        tenant_id: { type: string, format: uuid }
+        tenant: { $ref: '#/components/schemas/Organization' }
+        plan: { $ref: '#/components/schemas/Plan' }
+        subscription: { $ref: '#/components/schemas/Subscription' }
+        license: { $ref: '#/components/schemas/LicenseInfo' }
+        licenses: { $ref: '#/components/schemas/SeatInfo' }
+        quotas: { type: array, items: { $ref: '#/components/schemas/Quota' } }
+
+    AuditEvent:
+      type: object
+      required: [id, tenant_id, action, result, metadata, created_at]
+      properties:
+        id: { type: integer, format: int64 }
+        tenant_id: { type: string, format: uuid }
+        actor_id: { type: string, format: uuid }
+        action: { type: string, example: license.assign }
+        target_type: { type: string }
+        target_id: { type: string }
+        result: { type: string, enum: [success, failure, deny] }
+        reason: { type: string }
+        correlation_id: { type: string }
+        request_id: { type: string }
+        metadata: { type: object, additionalProperties: true }
+        created_at: { type: string, format: date-time }
+
+x-error-codes:
+  description: Коды ошибок, которые возвращает control (Problem.code).
+  values:
+    - { code: missing_service_token, status: 401, meaning: нет заголовка Authorization }
+    - { code: invalid_service_token, status: 401, meaning: неверный служебный токен }
+    - { code: validation_error, status: 422, meaning: ошибка полей запроса }
+    - { code: invalid_json, status: 400, meaning: некорректное тело }
+    - { code: issuer_mismatch, status: 422, meaning: issuer не совпадает с OIDC_ISSUER }
+    - { code: rate_limited, status: 429, meaning: превышен лимит попыток входа }
+    - { code: tenant_not_found, status: 403, meaning: организация не найдена (при создании сессии) }
+    - { code: tenant_suspended, status: 403, meaning: организация приостановлена }
+    - { code: no_membership, status: 403, meaning: нет членства в выбранной организации }
+    - { code: membership_disabled, status: 403, meaning: членство отключено }
+    - { code: user_disabled, status: 403, meaning: учётная запись отключена }
+    - { code: no_roles, status: 403, meaning: пользователю не назначены роли }
+    - { code: permission_denied, status: 403, meaning: нет требуемого разрешения }
+    - { code: tenant_mismatch, status: 403, meaning: X-Tenant-Id не совпадает с организацией запроса }
+    - { code: system_tenant_protected, status: 403, meaning: системная организация не управляется через API организаций }
+    - { code: role_assignment_denied, status: 403, meaning: вызывающий не может выдавать эти роли }
+    - { code: organization_exists, status: 409, meaning: slug занят }
+    - { code: seat_limit_exceeded, status: 409, meaning: превышен лимит мест тарифа }
+    - { code: license_already_assigned, status: 409, meaning: у пользователя уже есть активная лицензия }
+    - { code: subscription_required, status: 409, meaning: у организации нет подписки }
+    - { code: subscription_inactive, status: 409, meaning: подписка неактивна/истекла }
+    - { code: last_org_admin, status: 409, meaning: нельзя оставить организацию без администратора }
+    - { code: member_disabled, status: 409, meaning: членство отключено }
+    - { code: invalid_period, status: 409, meaning: period_end не позже period_start }
+    - { code: quota_exceeded, status: 409, meaning: превышен лимит квоты }
+    - { code: reservation_released, status: 409, meaning: резервирование уже освобождено }
+    - { code: reservation_committed, status: 409, meaning: резервирование уже подтверждено }
+    - { code: unknown_permission, status: 422, meaning: разрешение отсутствует в каталоге }
+    - { code: unknown_quota_operation, status: 422, meaning: операция не задана тарифом }
+    - { code: units_exceed_reserved, status: 422, meaning: подтверждение больше резерва }
+    - { code: unknown_plan, status: 422, meaning: тариф не найден }
+    - { code: invalid_selector, status: 400, meaning: некорректный набор селекторов отзыва }
+    - { code: tenant_not_found, status: 404, meaning: организация не найдена }
+    - { code: member_not_found, status: 404, meaning: сотрудник не найден }
+    - { code: license_not_found, status: 404, meaning: лицензия не найдена }
+    - { code: reservation_not_found, status: 404, meaning: резервирование не найдено }
+    - { code: subscription_not_found, status: 404, meaning: подписка не найдена }
+    - { code: route_not_found, status: 404, meaning: неизвестный маршрут }
+    - { code: method_not_allowed, status: 405, meaning: метод не поддерживается }
+    - { code: internal_error, status: 500, meaning: внутренняя ошибка без деталей }

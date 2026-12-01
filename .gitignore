@@ -1,0 +1,48 @@
+# зависимости и артефакты сборки
+node_modules/
+.cache/
+dist/
+build/
+*.log
+npm-debug.log
+
+# окружение и секреты (НИКОГДА не коммитить)
+.env
+.env.local
+.env.*.local
+infrastructure/identity/dex/config.generated.yaml
+!/.env.example
+!/.env.legacy.example
+
+# локальные данные и состояние
+backend/db/*.sqlite
+backend/db/*.sqlite-*
+uploads/
+backups/
+.codex-run/
+test-results/
+playwright-report/
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.venv/
+venv/
+
+# артефакты отчётов и бенчмарков, полученные локально
+artifacts/
+docs/performance/*.local.json
+
+pytest-cache-files-*
+.pytest-cache-files-*
+
+# локальные артефакты сборки
+*.exe
+/ocenka
+/ocenka.exe
+# локальные архивы документации (не часть репозитория)
+docs.zip
+*.zip

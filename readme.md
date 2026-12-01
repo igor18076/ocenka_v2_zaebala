@@ -1,0 +1,170 @@
+# Ocenka — платформа оценки недвижимости (6 сервисов)
+
+B2B SaaS-платформа для оценщиков: проекты и объекты, документы и факты,
+рыночные аналоги, воспроизводимый расчёт стоимости, экспертиза, отчёты
+DOCX/PDF/XLSX, лицензии и квоты организаций.
+
+Архитектура — ровно шесть прикладных сервисов:
+
+| Сервис | Стек | Порт | Ответственность |
+|---|---|---|---|
+| `core` | Go | 8081 | внешний API/BFF, проекты, объекты, документы, факты, workflow, задания, аудит, уведомления |
+| `control` | Go | 8082 | организации, пользователи, роли, лицензии, подписки, квоты, сессии |
+| `market` | Go | 8083 | импорт рынка, ClickHouse, S3/Parquet, поиск, аналитика, ETL |
+| `valuation` | Go | 8084 | методики и расчёты (перенесённые формулы), версии, воспроизводимость |
+| `intelligence` | Python/FastAPI | 8085 | извлечение документов, база знаний, генерация, валидация, реестр моделей |
+| `report` | Python/FastAPI | 8086 | шаблоны, DOCX/PDF/XLSX, артефакты |
+
+Инфраструктура: PostgreSQL 16 + PostGIS, ClickHouse, MinIO (S3), RabbitMQ,
+Dex (OIDC), Caddy. Наружу опубликован только Caddy (`http://localhost:8080`).
+
+Подробности: `docs/architecture/TARGET_ARCHITECTURE.md`,
+`docs/architecture/SERVICE_BOUNDARIES.md`, `docs/architecture/DATA_OWNERSHIP.md`,
+`docs/AGENT_SPEC_v2.md` (ТЗ), `docs/IMPLEMENTATION_STATUS.md` (фактическое состояние).
+
+## Быстрый старт: одна команда
+
+Требования: Docker Desktop (Compose v2), Go 1.26+.
+
+```powershell
+# Windows PowerShell
+.\scripts\start.ps1
+```
+
+```bash
+# Linux / macOS
+make up
+```
+
+Команда делает всё сама и безопасна для повторного запуска: создаёт `.env` и
+конфигурацию Dex (если их нет), поднимает PostgreSQL/PostGIS, ClickHouse, MinIO,
+RabbitMQ и Dex с ожиданием healthcheck, создаёт бакеты S3, применяет миграции
+всех шести сервисов, заводит dev-учётки и организации, собирает и запускает
+сервисы, ждёт healthcheck и выполняет smoke-проверки. Повторный запуск не ломает
+работающий стенд.
+
+Если порт 8080 занят другим приложением, скрипт автоматически выберет свободный
+порт (начиная с 8088), обновит `OCENKA_HTTP_PORT`, `PUBLIC_BASE_URL`,
+`OIDC_ISSUER` и `OIDC_REDIRECT_URL` в `.env`, перегенерирует конфигурацию Dex и
+напечатает итоговый адрес. Порт можно задать явно: `OCENKA_HTTP_PORT` в `.env`.
+
+Откройте напечатанный адрес (по умолчанию <http://localhost:8080>). Вход через Dex:
+
+| Пользователь | Роль | Организация |
+|---|---|---|
+| `appraiser@ocenka.local` | appraiser | Оценка-Столица |
+| `reviewer@ocenka.local` | reviewer | Оценка-Столица |
+| `orgadmin@ocenka.local` | org_admin | Оценка-Столица |
+| `appraiser2@ocenka.local` | appraiser | БалтЭксперт |
+| `platform@ocenka.local` | platform_admin | — |
+
+Пароль всех dev-пользователей печатает запуск (значение
+`OIDC_DEV_USER_PASSWORD` в `.env`).
+
+Отдельные шаги по-прежнему доступны: `make bootstrap`, `make up-infra`,
+`make migrate`, `make seed-demo`, `make smoke`; на Windows —
+`.\scripts\tasks.ps1 <command>`. Команда `make up` / `.\scripts\tasks.ps1 up`
+запускает полный сценарий выше.
+
+## Сквозной сценарий (E2E)
+
+```bash
+make ui-check     # frontend в Chrome headless: вход, экраны, проект (нужен puppeteer-core)
+make test-e2e     # вход через OIDC, проект, документ, факты, импорт рынка,
+                  # аналоги, расчёт, черновик, намеренно неверное число,
+                  # исправление, DOCX/PDF/XLSX, изоляция организаций
+```
+
+Фактический результат последнего прогона — `tests/e2e/last-run.json`
+(50 проверок). Пароль dev-пользователей берётся из `.env`
+(`OIDC_DEV_USER_PASSWORD`).
+
+## Проверки
+
+```bash
+make lint              # gofmt, go vet, py_compile
+make test              # unit-тесты (Go)
+make test-integration  # реальные PostgreSQL/ClickHouse/MinIO/RabbitMQ (compose.test.yaml)
+make test-e2e          # сквозной сценарий раздела 12.1 ТЗ через API
+make smoke             # живость и базовые проверки
+make ui-check          # браузерные проверки (Chrome headless, puppeteer)
+
+# тесты Python-сервисов (в контейнере; токен снят, иначе эндпоинты требуют Bearer)
+docker compose run --rm --no-deps -v "$PWD:/work" -w /work/services/report \
+  --entrypoint pytest report -q                                  # 114 passed
+docker compose run --rm --no-deps -v "$PWD:/work" -w /work/services/intelligence \
+  --entrypoint sh intelligence -c "unset INTERNAL_SERVICE_TOKEN; pytest -q"  # 128 passed
+```
+
+## Рынок данных (Market)
+
+```bash
+# генератор (потоковый, фиксированный seed; большие прогоны — только явно)
+make market-generate SCALE=100000 SEED=42 CONCURRENCY=4
+
+# импорт CSV/JSONL/Parquet через API (202 + polling статуса партии)
+# см. docs/runbooks/MARKET_INGESTION.md
+
+make market-benchmark SCALE=100000 QUERIES=200
+make market-replay-test
+```
+
+Целевые SLO для 160 млн наблюдений — `docs/performance/MARKET_BENCHMARK.md`.
+Полномасштабная приёмка на 160 млн требует выделенного стенда; на dev-машине
+статус таких измерений — `not tested`, а не «passed».
+
+## Эксплуатация
+
+```bash
+make backup                          # PostgreSQL + DDL ClickHouse + листинг S3
+make restore-test BACKUP=backups/... # восстановление в отдельном окружении
+make down                            # остановка (volumes сохраняются)
+make logs core                       # логи сервиса
+```
+
+Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP, LLM,
+инциденты, импорт рынка).
+
+## Текущее состояние и ограничения
+
+Фактическое состояние, матрица AC01–AC30 и известные блокеры —
+[`docs/IMPLEMENTATION_STATUS.md`](docs/IMPLEMENTATION_STATUS.md). Кратко:
+
+- шесть сервисов, инфраструктура, сквозной E2E (95 проверок) и unit-тесты — работают;
+- integration-тесты зелёные (`go test -tags=integration ./tests/integration/...`, свежая БД — 27–45 с);
+- фронтенд проверяется в браузере: `make ui-check` — 36 проверок, 0 провалено;
+- паритет с legacy: **58 перенесено и проверено / 0 частично / 16 заменено осознанно / 0 не перенесено**;
+- рынок: на dev **43 512 625** синтетических строк, поиск двухфазный (narrow 858 мс, p95 1 139 мс),
+  витрина агрегатов 3 988 строк, срезы 2 935 строк, районы 55–102 мс;
+- миграция SQLite/localStorage (AC16) выполнена как импорт legacy-данных с dry-run
+  (`docs/runbooks/LEGACY_IMPORT.md`); localStorage и `analytics_properties` требуют решения владельца данных;
+- приёмка SLO на 160 млн наблюдений — `blocked`: сценарий и пороги готовы
+  (`docs/runbooks/AC29_160M_ACCEPTANCE.md`), прогона на стенде не было.
+
+## Структура репозитория
+
+```text
+apps/web/                 # frontend (статика, React через vendored Babel)
+services/{core,control,market,valuation,intelligence,report}/
+contracts/{openapi,events,schemas}/
+infrastructure/{caddy,postgres,rabbitmq,storage,identity,clickhouse}/
+libs/go/                  # общие технические библиотеки (не бизнес-логика)
+legacy/                   # исходный монолит (Strangler Fig, не в runtime)
+scripts/                  # bootstrap, задачи, backup, тесты рынка
+tests/{integration,e2e,fixtures}/
+docs/{audit,architecture,adr,runbooks,performance}/
+```
+
+## Безопасность
+
+- Секреты только в `.env` (в git не попадает); `.env.example` без реальных значений.
+- OIDC Authorization Code + PKCE, HttpOnly cookie, серверные сессии с отзывом.
+- Tenant isolation: `tenant_id NOT NULL` + RLS + проверка принадлежности объекта.
+- Внутренние API и БД не публикуются наружу; Caddy проксирует только `/api/*` и `/dex/*`.
+- LLM/OCR по умолчанию выключены; документы не отправляются внешним провайдерам.
+
+## Лицензия и данные
+
+Все демонстрационные данные — синтетические. Реальные документы клиентов в
+тестах не используются. Отчёт, сгенерированный системой, не считается
+юридически подтверждённой оценкой и требует экспертной проверки методики.

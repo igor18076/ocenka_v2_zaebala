@@ -1,0 +1,139 @@
+# Production-оверрайд к compose.yaml (Stage 2, §11.2, LA25).
+#
+# Использование:
+#   docker compose -f compose.yaml -f compose.production.yaml up -d
+#
+# Что меняется относительно dev:
+#   - наружу публикуется только Caddy (HTTP 80 → редирект, HTTPS 443);
+#   - внутренние сервисы (PostgreSQL, ClickHouse, MinIO, RabbitMQ, Dex) не
+#     публикуют порты вообще;
+#   - Caddy собирается с плагином rate_limit и production-Caddyfile (TLS, HSTS,
+#     заголовки, лимиты тела);
+#   - cookies сессии — Secure, адрес приложения — https://...;
+#   - сервисы работают без привилегий: cap_drop ALL, no-new-privileges там, где
+#     это не ломает работу (Go/Python-сервисы, Caddy);
+#   - healthcheck'и и restart-политики сохраняются из базового файла.
+#
+# Требования: PROD_SITE_ADDRESS (домен или localhost для проверки),
+# PROD_HTTPS_PORT/PROD_HTTP_PORT при нестандартных портах, все секреты из .env.
+
+services:
+  postgres:
+    ports: !reset []
+    networks:
+      - data
+
+  clickhouse:
+    ports: !reset []
+    networks:
+      - data
+
+  minio:
+    ports: !reset []
+    networks:
+      - data
+
+  rabbitmq:
+    ports: !reset []
+    networks:
+      - data
+
+  dex:
+    ports: !reset []
+    networks:
+      - app
+
+  core:
+    ports: !reset []
+    environment:
+      SESSION_COOKIE_SECURE: "true"
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:?set PUBLIC_BASE_URL=https://...}
+      OIDC_REDIRECT_URL: ${OIDC_REDIRECT_URL:?set OIDC_REDIRECT_URL=https://.../api/v1/auth/callback}
+      # В production web-контейнер наружу отдаёт HTTPS, а внутренний HTTP-порт
+      # отвечает 308-редиректом, поэтому discovery идёт напрямую в Dex. Issuer
+      # должен совпадать с публичным адресом (см. PRODUCTION_DEPLOYMENT.md).
+      OIDC_ISSUER: ${OIDC_ISSUER:?set OIDC_ISSUER=https://.../dex}
+      OIDC_INTERNAL_BASE: ${OIDC_INTERNAL_BASE:-http://dex:5556}
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  control:
+    ports: !reset []
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  market:
+    ports: !reset []
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  valuation:
+    ports: !reset []
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+
+  intelligence:
+    ports: !reset []
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+
+  report:
+    ports: !reset []
+    networks:
+      - app
+      - data
+    security_opt:
+      - no-new-privileges:true
+
+  web:
+    image: ocenka/caddy:production
+    build:
+      context: infrastructure/caddy
+      dockerfile: Dockerfile.production
+    volumes: !override
+      - ./infrastructure/caddy/Caddyfile.production:/etc/caddy/Caddyfile:ro
+      - ./apps/web:/srv/web:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    environment:
+      PROD_SITE_ADDRESS: ${PROD_SITE_ADDRESS:-localhost}
+    ports: !override
+      - "${PROD_HTTP_PORT:-8080}:80"
+      - "${PROD_HTTPS_PORT:-8443}:443"
+    networks:
+      - edge
+      - app
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
+
+volumes:
+  caddy-data:
+  caddy-config:
+

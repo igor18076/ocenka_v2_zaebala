@@ -1,0 +1,1210 @@
+openapi: 3.1.0
+info:
+  title: Ocenka Intelligence Service — internal API v1
+  version: 1.0.0
+  description: |
+    Внутренний API сервиса `intelligence` (порт 8085). Доступен только внутри
+    docker-сети: снаружи опубликован исключительно Caddy → core.
+
+    ## Аутентификация
+    Каждый вызов требует служебный токен `Authorization: Bearer $INTERNAL_SERVICE_TOKEN`
+    и контекст от core: `X-Tenant-Id`, `X-Actor-Id`, `X-Roles`, `X-Permissions`,
+    `X-Request-Id`, `X-Caller-Service`. `X-Tenant-Id` из интернета не принимается.
+
+    ## Права (deny by default)
+    | Маршрут | Требуемое разрешение |
+    |---|---|
+    | `POST /extract` | `document.write` |
+    | `POST /generate` | `draft.write` |
+    | `POST /validate` | `validation.run` |
+    | `POST /knowledge/documents`, `/versions`, `/approve`, `POST /knowledge/rules` | `knowledge.manage` |
+    | `POST /models` | `knowledge.manage` |
+    | остальные GET/POST чтения и `/inference` | только аутентифицированный tenant-контекст |
+
+    Запись в системный scope (`scope=system`) дополнительно требует роль
+    `platform_admin` (или разрешение `platform.admin`).
+
+    ## Семантика
+    * деление на операции: `POST /extract|/generate|/validate` — синхронные
+      короткие вызовы, **не** публикующие события; длительные задания приходят
+      сообщениями RabbitMQ (`document.extract.requested.v1`,
+      `generation.requested.v1`, `validation.requested.v1`) и публикуют
+      `document.extracted.v1` / `draft.generated.v1` / `validation.completed.v1`;
+    * деньги и decimal — строкой (`"23200000.00"`), время — UTC ISO 8601,
+      дата оценки — `YYYY-MM-DD`;
+    * `score` в выдаче знаний — относительная лексическая релевантность (0..1),
+      а не калиброванная вероятность; при отсутствии эмбеддингов ответ честно
+      содержит `lexical_only: true`;
+    * ошибки — RFC 9457 Problem Details (`application/problem+json`), без stack
+      trace.
+  license:
+    name: Proprietary
+servers:
+  - url: http://intelligence:8085
+    description: Внутри docker-сети (compose)
+  - url: http://127.0.0.1:8085
+    description: Локальная разработка (порт публикуется только на loopback)
+security:
+  - serviceToken: []
+tags:
+  - name: extraction
+    description: Извлечение документов (PDF/DOCX/XLSX/изображения/текст)
+  - name: generation
+    description: Детерминированная генерация и опциональная LLM
+  - name: validation
+    description: Проверка черновика перед финализацией
+  - name: knowledge
+    description: База знаний, правила, RAG-ретрив
+  - name: models
+    description: Реестр версий моделей и inference (baseline)
+  - name: ops
+    description: Живость, готовность, метрики, контрактный OpenAPI
+
+paths:
+  /internal/v1/extract:
+    post:
+      tags: [extraction]
+      operationId: extractDocument
+      summary: Синхронное извлечение документа из S3
+      description: |
+        Читает объект из разрешённого бакета (allowlist), извлекает текстовый слой
+        (PDF — `pypdf`, DOCX — `python-docx`, XLSX — `openpyxl`, изображения — OCR
+        только при `OCR_ENABLED` и наличии `tesseract`). Отсутствие текстового
+        слоя/распознавания не означает «пустой факт»: статус `requires_review`
+        или `ocr_unavailable` с причиной в `reasons`.
+
+        Событие не публикуется: это синхронный вызов. Для очереди используйте
+        `document.extract.requested.v1`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ExtractRequest' }
+      responses:
+        '200':
+          description: Результат извлечения
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ExtractResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '413': { $ref: '#/components/responses/PayloadTooLarge' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /internal/v1/generate:
+    post:
+      tags: [generation]
+      operationId: generateDraft
+      summary: Синхронная генерация разделов черновика
+      description: |
+        Детерминированный шаблонный генератор работает всегда (без LLM/OCR).
+        Используются только факты со `review_status=approved`; каждое число
+        снабжено `calc_key` (из расчёта) или `evidence_id` (из факта).
+        LLM вызывается только при `allow_llm=true`, `LLM_ENABLED=true` и полной
+        конфигурации; иначе `generator="deterministic"` и предупреждение.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/GenerateRequest' }
+      responses:
+        '200':
+          description: Черновик
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/GenerateResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /internal/v1/validate:
+    post:
+      tags: [validation]
+      operationId: validateDraft
+      summary: Проверка черновика
+      description: |
+        Проверяет структуру, обязательные разделы и поля, существование и
+        доступность `evidence_ids`, совпадение чисел с расчётом, единицы,
+        применимые утверждённые правила, конфликты фактов и неподтверждённые
+        утверждения. `error` блокирует финализацию (`blocks_finalization=true`),
+        `warning` требует явного решения эксперта, `info` — информационно.
+
+        Допуск сравнения чисел: относительный 0.5 % и абсолютный 1.0 в единицах
+        величины (возвращается в `tolerances`).
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ValidationRequest' }
+      responses:
+        '200':
+          description: Протокол проверки
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidationResponse' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+        '503': { $ref: '#/components/responses/ServiceUnavailable' }
+
+  /internal/v1/knowledge/retrieve:
+    post:
+      tags: [knowledge]
+      operationId: retrieveKnowledge
+      summary: Полнотекстовый (и опционально гибридный) RAG-ретрив
+      description: |
+        Поиск по русской конфигурации PostgreSQL (`websearch_to_tsquery('russian')`,
+        GIN по `to_tsvector`). Фильтры: доступный tenant scope (свой + системный),
+        опубликованность документа, утверждённость редакции, период действия
+        редакции на дату оценки, юрисдикция, виды документов и явный allowlist
+        документов от core. Чужие tenant-данные не попадают в выдачу.
+
+        `insufficient_evidence=true` с `reason` (`no_results` | `low_relevance`),
+        если контекста недостаточно. `lexical_only=true`, если эмбеддинги/ pgvector
+        недоступны (`embeddings_reason`).
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RetrievalRequest' }
+      responses:
+        '200':
+          description: Результаты поиска
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RetrievalResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/knowledge/documents:
+    get:
+      tags: [knowledge]
+      operationId: listKnowledgeDocuments
+      summary: Документы знаний (свои + системные)
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: scope
+          in: query
+          schema: { enum: [system, tenant] }
+        - name: kind
+          in: query
+          schema: { enum: [normative, methodology, template, rule, other] }
+        - name: status
+          in: query
+          schema: { enum: [draft, published, archived] }
+        - name: jurisdiction
+          in: query
+          schema: { type: string, maxLength: 64 }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Список документов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeDocumentList' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    post:
+      tags: [knowledge]
+      operationId: createKnowledgeDocument
+      summary: Создать документ знаний с первой редакцией
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowledgeDocumentCreate' }
+      responses:
+        '201':
+          description: Создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeDocument' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/knowledge/documents/{document_id}:
+    get:
+      tags: [knowledge]
+      operationId: getKnowledgeDocument
+      summary: Документ знаний с редакциями
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: document_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Документ
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeDocument' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/knowledge/documents/{document_id}/versions:
+    post:
+      tags: [knowledge]
+      operationId: addKnowledgeVersion
+      summary: Новая редакция документа знаний
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+        - name: document_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowledgeVersionCreate' }
+      responses:
+        '201':
+          description: Редакция создана
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeVersion' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/knowledge/documents/{document_id}/versions/{version}/approve:
+    post:
+      tags: [knowledge]
+      operationId: approveKnowledgeVersion
+      summary: Утвердить или отклонить редакцию
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+        - name: document_id
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: version
+          in: path
+          required: true
+          schema: { type: integer, minimum: 1 }
+        - name: approve
+          in: query
+          schema: { type: boolean, default: true }
+      responses:
+        '200':
+          description: Обновлённая редакция
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeVersion' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/knowledge/rules:
+    get:
+      tags: [knowledge]
+      operationId: listKnowledgeRules
+      summary: Правила проверки (версии)
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: valuation_date
+          in: query
+          schema: { type: string, format: date }
+        - name: approval_status
+          in: query
+          schema: { enum: [pending, approved, rejected] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 100 }
+      responses:
+        '200':
+          description: Список правил
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeRuleList' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+    post:
+      tags: [knowledge]
+      operationId: createKnowledgeRule
+      summary: Создать версию правила
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/KnowledgeRuleCreate' }
+      responses:
+        '201':
+          description: Правило создано
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/KnowledgeRule' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/models:
+    get:
+      tags: [models]
+      operationId: listModels
+      summary: Реестр версий моделей
+      description: |
+        Включает записи `model_versions` и встроенные реализации без записи в БД
+        (`registered_in_db=false`). Baseline-ранжировщик помечен `is_ml=false`,
+        `metrics.quality="not_measured"`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - name: kind
+          in: query
+          schema: { enum: [ranking, extraction, generation, validation] }
+        - name: status
+          in: query
+          schema: { enum: [registered, active, retired] }
+      responses:
+        '200':
+          description: Модели
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ModelList' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+    post:
+      tags: [models]
+      operationId: registerModel
+      summary: Зарегистрировать версию модели
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/ActorId'
+        - $ref: '#/components/parameters/Permissions'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ModelRegisterRequest' }
+      responses:
+        '201':
+          description: Модель зарегистрирована
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Model' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/inference:
+    post:
+      tags: [models]
+      operationId: runInference
+      summary: Inference baseline-ранжировщика
+      description: |
+        Детерминированная эвристика с объяснением по признакам. Не является
+        обученной моделью: `is_ml=false`, `quality="not_measured"`. Порядок
+        стабилен: `score desc`, затем `item_id`.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InferenceRequest' }
+      responses:
+        '200':
+          description: Оценки кандидатов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/InferenceResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /healthz:
+    get:
+      tags: [ops]
+      operationId: healthz
+      summary: Живость процесса
+      security: []
+      responses:
+        '200':
+          description: Процесс жив
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status, service, version]
+                properties:
+                  status: { const: ok }
+                  service: { const: intelligence }
+                  version: { type: string }
+
+  /readyz:
+    get:
+      tags: [ops]
+      operationId: readyz
+      summary: Готовность (БД, брокер, S3)
+      security: []
+      description: |
+        Проверяет PostgreSQL (обязательно) и брокер (обязательно для обработки
+        заданий). Если `S3_ENDPOINT` задан, дополнительно проверяется объектное
+        хранилище. Ответ 503, если обязательная зависимость недоступна.
+      responses:
+        '200':
+          description: Готов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ready' }
+        '503':
+          description: Не готов
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Ready' }
+
+  /metrics:
+    get:
+      tags: [ops]
+      operationId: metrics
+      summary: Метрики Prometheus
+      security: []
+      description: |
+        Отдаёт метрики `prometheus_client`. Если пакет отсутствует в runtime,
+        отвечает `501 metrics_unavailable` (не имитирует метрики).
+      responses:
+        '200':
+          description: Метрики
+          content:
+            text/plain:
+              schema: { type: string }
+        '501':
+          description: prometheus_client недоступен
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+
+  /internal/openapi.json:
+    get:
+      tags: [ops]
+      operationId: openapiJson
+      summary: OpenAPI реализации (FastAPI)
+      security: []
+      responses:
+        '200':
+          description: OpenAPI 3.1
+          content:
+            application/json:
+              schema: { type: object }
+
+components:
+  securitySchemes:
+    serviceToken:
+      type: http
+      scheme: bearer
+      description: Общий служебный токен `INTERNAL_SERVICE_TOKEN`
+
+  parameters:
+    TenantId:
+      name: X-Tenant-Id
+      in: header
+      required: true
+      schema: { type: string, format: uuid }
+      description: Проверенный tenant-контекст от core (не из интернета)
+    ActorId:
+      name: X-Actor-Id
+      in: header
+      required: false
+      schema: { type: string, format: uuid }
+    Permissions:
+      name: X-Permissions
+      in: header
+      required: false
+      schema: { type: string }
+      description: Список разрешений через запятую (`draft.write,knowledge.manage`)
+    RequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      schema: { type: string, maxLength: 128 }
+      description: Идентификатор запроса для логов и Problem.trace_id
+
+  responses:
+    BadRequest:
+      description: Некорректный запрос
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unauthorized:
+      description: Нет или неверный служебный токен
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Forbidden:
+      description: Нет прав или tenant-контекста
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    NotFound:
+      description: Объект не найден (или принадлежит другому tenant)
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Conflict:
+      description: Конфликт состояния
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    PayloadTooLarge:
+      description: Превышен лимит размера
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    Unprocessable:
+      description: Нарушение бизнес-правил/схемы
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+    ServiceUnavailable:
+      description: Зависимость (БД, S3, брокер) недоступна
+      content:
+        application/problem+json:
+          schema: { $ref: '#/components/schemas/Problem' }
+
+  schemas:
+    Problem:
+      type: object
+      required: [type, title, status, code]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        detail: { type: string }
+        code: { type: string }
+        trace_id: { type: string }
+        field_errors:
+          type: array
+          items: { $ref: '#/components/schemas/FieldError' }
+    FieldError:
+      type: object
+      required: [field, code, message]
+      properties:
+        field: { type: string }
+        code: { type: string }
+        message: { type: string }
+
+    ExtractRequest:
+      type: object
+      required: [document_id, s3_key]
+      additionalProperties: false
+      properties:
+        document_id: { type: string, format: uuid }
+        s3_bucket:
+          type: string
+          description: Бакет из allowlist; по умолчанию `S3_BUCKET_CORE`
+        s3_key: { type: string, maxLength: 1024 }
+        mime: { type: string }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+        filename: { type: string, maxLength: 512 }
+        extract_schema:
+          type: object
+          description: |
+            JSON-Schema-подобное описание структурированного извлечения:
+            `type: object`, `properties`, `required`, `format: date|money`,
+            `enum`, `x-labels`, `x-unit`, `x-value-type`. Неоднозначность →
+            `requires_review`.
+    ExtractResponse:
+      type: object
+      required: [document_id, status, engine]
+      properties:
+        run_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        status:
+          enum: [extracted, requires_review, failed, ocr_unavailable]
+          description: |
+            Расширенный статус сервиса. В событие `document.extracted.v1`
+            `ocr_unavailable` маппится в `requires_review` + warning.
+        contract_status: { enum: [extracted, requires_review, failed] }
+        engine: { enum: [text_layer, ocr, llm] }
+        pages: { type: integer, minimum: 0, nullable: true }
+        confidence:
+          type: number
+          minimum: 0
+          maximum: 1
+          nullable: true
+          description: Только для OCR; для текстового слоя `null`
+        fragments:
+          type: array
+          items: { $ref: '#/components/schemas/Fragment' }
+        structured: { $ref: '#/components/schemas/StructuredExtraction' }
+        facts:
+          type: array
+          items: { $ref: '#/components/schemas/Fact' }
+        warnings:
+          type: array
+          items: { type: string }
+        reasons:
+          type: array
+          items: { type: string }
+        text_key: { type: string, nullable: true }
+        sha256: { type: string, nullable: true }
+        meta: { type: object }
+    Fragment:
+      type: object
+      required: [fragment_id, text]
+      properties:
+        fragment_id: { type: string }
+        text: { type: string }
+        kind: { type: string }
+        page: { type: integer, nullable: true }
+        location: { type: string, nullable: true }
+        meta: { type: object }
+    StructuredExtraction:
+      type: object
+      required: [status]
+      properties:
+        status: { enum: [ok, requires_review] }
+        values:
+          type: array
+          items:
+            type: object
+            required: [field_key, value_type, source_fragment_id]
+            properties:
+              field_key: { type: string }
+              value_type: { enum: [string, number, money, date, bool, enum] }
+              value_text: { type: string }
+              value_num: { type: string }
+              value_date: { type: string, format: date }
+              value_bool: { type: boolean }
+              unit: { type: string }
+              currency: { type: string }
+              confidence: { type: number, nullable: true }
+              source_fragment_id: { type: string }
+              source_page: { type: integer }
+              source_location: { type: string }
+              requires_review: { type: boolean }
+              reason: { type: string }
+        ambiguous:
+          type: array
+          items:
+            type: object
+            properties:
+              field_key: { type: string }
+              reason: { type: string }
+              distinct_values:
+                type: array
+                items: { type: string }
+              candidates:
+                type: array
+                items: { type: object }
+        missing:
+          type: array
+          items: { type: string }
+        warnings:
+          type: array
+          items: { type: string }
+        reasons:
+          type: array
+          items: { type: string }
+    Fact:
+      type: object
+      required: [field_key, value_type]
+      additionalProperties: false
+      properties:
+        field_key: { type: string }
+        value_type: { enum: [string, number, money, date, bool, enum] }
+        value_text: { type: string }
+        value_num: { type: string }
+        value_date: { type: string, format: date }
+        value_bool: { type: boolean }
+        unit: { type: string }
+        currency: { type: string }
+        source_page: { type: integer }
+        source_fragment: { type: string }
+
+    GenerateRequest:
+      type: object
+      properties:
+        template_code:
+          type: string
+          default: valuation_report_v1
+          description: '`valuation_report_v1` | `valuation_summary_v1`'
+        facts:
+          type: array
+          maxItems: 5000
+          items: { $ref: '#/components/schemas/FactInput' }
+        calculation: { type: object }
+        context: { type: object }
+        sources:
+          type: array
+          items: { type: object }
+        allow_llm: { type: boolean, default: false }
+        draft_request_id: { type: string, format: uuid }
+    FactInput:
+      type: object
+      required: [field_key]
+      properties:
+        evidence_id: { type: string, format: uuid }
+        id: { type: string, format: uuid }
+        field_key: { type: string }
+        label: { type: string }
+        value_type: { enum: [string, number, money, date, bool, enum] }
+        value_text: { type: string }
+        value_num: { oneOf: [{ type: string }, { type: number }] }
+        value_date: { type: string }
+        value_bool: { type: boolean }
+        unit: { type: string }
+        currency: { type: string }
+        review_status: { enum: [proposed, approved, rejected, conflict] }
+        confidence: { type: number }
+    GenerateResponse:
+      type: object
+      required: [status, template_code, generator, sections]
+      properties:
+        status: { const: generated }
+        template_code: { type: string }
+        generator: { enum: [deterministic, llm] }
+        model_version: { type: string, nullable: true }
+        sections:
+          type: array
+          items: { $ref: '#/components/schemas/DraftSection' }
+        warnings:
+          type: array
+          items: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string, format: uuid }
+        numbers_count: { type: integer }
+        sections_count: { type: integer }
+        prompt_hash: { type: string, nullable: true }
+        run_id: { type: string, format: uuid }
+    DraftSection:
+      type: object
+      required: [code, title, body]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        title: { type: string }
+        body: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string, format: uuid }
+        numbers:
+          type: array
+          items: { $ref: '#/components/schemas/DraftNumber' }
+    DraftNumber:
+      type: object
+      required: [value, source]
+      properties:
+        code: { type: string }
+        label: { type: string }
+        value: { type: string }
+        unit: { type: string }
+        currency: { type: string }
+        source: { enum: [calculation, evidence, context] }
+        calc_key: { type: string }
+        evidence_id: { type: string, format: uuid }
+
+    ValidationRequest:
+      type: object
+      required: [draft]
+      properties:
+        validation_request_id: { type: string, format: uuid }
+        draft:
+          type: object
+          required: [sections]
+          properties:
+            template_code: { type: string }
+            generator: { enum: [deterministic, llm] }
+            sections:
+              type: array
+              items: { $ref: '#/components/schemas/DraftSection' }
+        calculation: { type: object }
+        evidence_ids:
+          type: array
+          description: Доступные tenant'у evidence_id; отсутствие поля = «не проверять»
+          items: { type: string, format: uuid }
+        evidence:
+          type: array
+          items:
+            type: object
+            properties:
+              id: { type: string, format: uuid }
+              review_status: { enum: [proposed, approved, rejected, conflict] }
+              field_key: { type: string }
+              value_num: { type: string }
+        facts:
+          type: array
+          items: { type: object }
+        conflicts:
+          type: array
+          items:
+            type: object
+            properties:
+              field_key: { type: string }
+              evidence_ids:
+                type: array
+                items: { type: string, format: uuid }
+        template_code: { type: string }
+        valuation_date: { type: string, format: date }
+        rules_version: { type: string }
+    ValidationResponse:
+      type: object
+      required: [status, findings, rules_version]
+      properties:
+        status: { enum: [passed, failed, warnings] }
+        findings:
+          type: array
+          items: { $ref: '#/components/schemas/Finding' }
+        rules_version: { type: string }
+        blocks_finalization: { type: boolean }
+        template_code: { type: string }
+        summary: { type: object }
+        checks:
+          type: array
+          items: { type: string }
+        tolerances: { type: object }
+        rules_warnings:
+          type: array
+          items: { type: string }
+        run_id: { type: string, format: uuid }
+    Finding:
+      type: object
+      required: [code, severity, message]
+      additionalProperties: false
+      properties:
+        code: { type: string }
+        severity: { enum: [error, warning, info] }
+        message: { type: string }
+        location: { type: string }
+        evidence_ids:
+          type: array
+          items: { type: string, format: uuid }
+
+    RetrievalRequest:
+      type: object
+      required: [query]
+      additionalProperties: false
+      properties:
+        query: { type: string, minLength: 1, maxLength: 2000 }
+        limit: { type: integer, minimum: 1, maximum: 50 }
+        valuation_date: { type: string, format: date }
+        jurisdiction: { type: string, maxLength: 64 }
+        kinds:
+          type: array
+          items: { enum: [normative, methodology, template, rule, other] }
+        allowed_document_ids:
+          type: array
+          description: Явный allowlist документов от core; пустой список = «ничего не разрешено»
+          items: { type: string, format: uuid }
+        min_score: { type: number, minimum: 0, maximum: 1 }
+        query_embedding:
+          type: array
+          description: Вектор запроса для гибридного режима (если pgvector доступен)
+          items: { type: number }
+    RetrievalResponse:
+      type: object
+      required: [query, mode, lexical_only, insufficient_evidence, hits]
+      properties:
+        query: { type: string }
+        mode: { enum: [lexical, hybrid] }
+        lexical_only: { type: boolean }
+        embeddings_reason: { type: string, nullable: true }
+        insufficient_evidence: { type: boolean }
+        reason: { enum: [no_results, low_relevance], nullable: true }
+        hits:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeHit' }
+        filters: { type: object }
+        excluded:
+          type: object
+          additionalProperties: { type: integer }
+        hits_count: { type: integer }
+    KnowledgeHit:
+      type: object
+      required: [source_id, chunk_id, version_id]
+      properties:
+        source_id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        chunk_id: { type: string, format: uuid }
+        version_id: { type: string, format: uuid }
+        revision: { type: integer, nullable: true }
+        title: { type: string }
+        kind: { type: string }
+        jurisdiction: { type: string }
+        scope: { enum: [system, tenant] }
+        content: { type: string }
+        score: { type: number, minimum: 0, maximum: 1 }
+        score_kind: { enum: [relative_lexical_relevance, hybrid_relevance] }
+        raw_score: { type: number }
+        semantic_score: { type: number }
+        page_from: { type: integer, nullable: true }
+        page_to: { type: integer, nullable: true }
+        effective_from: { type: string, nullable: true }
+        effective_to: { type: string, nullable: true }
+
+    KnowledgeDocumentCreate:
+      type: object
+      required: [title, kind]
+      additionalProperties: false
+      properties:
+        title: { type: string, minLength: 1, maxLength: 500 }
+        kind: { enum: [normative, methodology, template, rule, other] }
+        scope: { enum: [system, tenant], default: tenant }
+        jurisdiction: { type: string, maxLength: 64 }
+        status: { enum: [draft, published, archived], default: draft }
+        description: { type: string, maxLength: 2000 }
+        text:
+          type: string
+          description: Текст редакции; взаимоисключающе с `fragments`
+        fragments:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeFragment' }
+        effective_from: { type: string, format: date }
+        effective_to: { type: string, format: date }
+        approval_status: { enum: [pending, approved, rejected], default: pending }
+        notes: { type: string, maxLength: 2000 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    KnowledgeVersionCreate:
+      type: object
+      additionalProperties: false
+      properties:
+        text: { type: string }
+        fragments:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeFragment' }
+        effective_from: { type: string, format: date }
+        effective_to: { type: string, format: date }
+        approval_status: { enum: [pending, approved, rejected] }
+        notes: { type: string, maxLength: 2000 }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+    KnowledgeFragment:
+      type: object
+      required: [text]
+      properties:
+        text: { type: string, minLength: 1 }
+        page: { type: integer, nullable: true }
+    KnowledgeDocument:
+      type: object
+      required: [id, title, kind, scope, status]
+      properties:
+        id: { type: string, format: uuid }
+        title: { type: string }
+        kind: { enum: [normative, methodology, template, rule, other] }
+        jurisdiction: { type: string, nullable: true }
+        scope: { enum: [system, tenant] }
+        status: { enum: [draft, published, archived] }
+        description: { type: string, nullable: true }
+        latest_version: { type: integer, nullable: true }
+        approval_status: { enum: [pending, approved, rejected], nullable: true }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        versions:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeVersion' }
+    KnowledgeDocumentList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeDocument' }
+        total: { type: integer }
+        next_offset: { type: integer, nullable: true }
+    KnowledgeVersion:
+      type: object
+      required: [id, version, approval_status]
+      properties:
+        id: { type: string, format: uuid }
+        version: { type: integer }
+        effective_from: { type: string, nullable: true }
+        effective_to: { type: string, nullable: true }
+        approval_status: { enum: [pending, approved, rejected] }
+        sha256: { type: string, nullable: true }
+        text_key: { type: string, nullable: true }
+        page_count: { type: integer, nullable: true }
+        notes: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        chunks: { type: integer }
+        warnings:
+          type: array
+          items: { type: string }
+    KnowledgeRuleCreate:
+      type: object
+      required: [code, severity, condition]
+      additionalProperties: false
+      properties:
+        code: { type: string, maxLength: 120 }
+        version: { type: integer, minimum: 1 }
+        title: { type: string, maxLength: 500 }
+        description: { type: string, maxLength: 2000 }
+        severity: { enum: [error, warning, info] }
+        scope: { enum: [system, tenant], default: tenant }
+        condition:
+          type: object
+          description: |
+            Поддерживаемые типы: `require_section` (section_code),
+            `require_evidence` (section_code), `number_min`/`number_max`
+            (calc_key, min|max), `require_fact` (field_key),
+            `comparables_price_per_m2_deviation` (max_percent).
+        approval_status: { enum: [pending, approved, rejected], default: pending }
+        effective_from: { type: string, format: date }
+        effective_to: { type: string, format: date }
+        document_id: { type: string, format: uuid }
+    KnowledgeRule:
+      type: object
+      required: [id, code, version, severity, approved]
+      properties:
+        id: { type: string, format: uuid }
+        code: { type: string }
+        version: { type: integer }
+        severity: { enum: [error, warning, info] }
+        title: { type: string }
+        description: { type: string, nullable: true }
+        scope: { enum: [system, tenant] }
+        condition: { type: object }
+        approved: { type: boolean }
+        approval_status: { enum: [pending, approved, rejected] }
+        effective_from: { type: string, nullable: true }
+        effective_to: { type: string, nullable: true }
+        document_id: { type: string, nullable: true }
+    KnowledgeRuleList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/KnowledgeRule' }
+        total: { type: integer }
+
+    Model:
+      type: object
+      required: [code, version, kind, status]
+      properties:
+        id: { type: string, nullable: true }
+        code: { type: string }
+        version: { type: integer }
+        kind: { enum: [ranking, extraction, generation, validation] }
+        status: { enum: [registered, active, retired] }
+        metrics: { type: object }
+        artifact_key: { type: string, nullable: true }
+        description: { type: string, nullable: true }
+        created_at: { type: string, format: date-time }
+        registered_in_db: { type: boolean }
+        inference_available: { type: boolean }
+        is_ml: { type: boolean }
+    ModelList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/Model' }
+        total: { type: integer }
+    ModelRegisterRequest:
+      type: object
+      required: [code, kind]
+      additionalProperties: false
+      properties:
+        code: { type: string, maxLength: 120 }
+        version: { type: integer, minimum: 1 }
+        kind: { enum: [ranking, extraction, generation, validation] }
+        status: { enum: [registered, active, retired] }
+        metrics:
+          type: object
+          description: 'Только фактически измеренные метрики; иначе `quality: not_measured`'
+        artifact_key: { type: string, maxLength: 1024 }
+        description: { type: string, maxLength: 2000 }
+    InferenceRequest:
+      type: object
+      required: [items]
+      additionalProperties: false
+      properties:
+        kind: { enum: [ranking], default: ranking }
+        model_code: { type: string, default: baseline-ranking }
+        model_version: { type: integer, minimum: 1 }
+        items:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items:
+            type: object
+            required: [item_id]
+            properties:
+              item_id: { type: string }
+              features: { type: object }
+        reference: { type: object }
+        weights: { type: object }
+        valuation_date: { type: string, format: date }
+        limit: { type: integer, minimum: 1, maximum: 500 }
+    InferenceResponse:
+      type: object
+      required: [model_code, model_version, is_ml, quality, items]
+      properties:
+        model_code: { type: string }
+        model_version: { type: integer }
+        kind: { const: ranking }
+        algorithm: { const: heuristic_baseline }
+        algorithm_version: { type: string }
+        is_ml: { const: false }
+        quality: { const: not_measured }
+        metrics: { type: object }
+        reference: { type: object }
+        items:
+          type: array
+          items:
+            type: object
+            required: [item_id, score]
+            properties:
+              item_id: { type: string }
+              score: { type: number, minimum: 0, maximum: 1 }
+              rank: { type: integer }
+              explanation: { type: object }
+        items_count: { type: integer }
+        note: { type: string }
+
+    Ready:
+      type: object
+      required: [status, checks]
+      properties:
+        status: { enum: [ready, not_ready] }
+        service: { const: intelligence }
+        version: { type: string }
+        checks:
+          type: array
+          items:
+            type: object
+            required: [name, ready]
+            properties:
+              name: { enum: [database, broker, object_storage] }
+              ready: { type: boolean }
+              reason: { type: string, nullable: true }

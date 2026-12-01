@@ -1,0 +1,45 @@
+# Gitleaks: поиск секретов в истории и рабочем дереве (Stage 2, §11.3).
+#
+# Цель — не «ноль находок любой ценой», а отсутствие ДЕЙСТВУЮЩИХ секретов.
+# Демонстрационные пароли dev-окружения и тестовые фикстуры внесены в allowlist
+# осознанно: они генерируются локально (`make bootstrap`) и не являются
+# production-секретами.
+title = "Ocenka"
+
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Локальные dev-секреты, примеры и тестовые фикстуры"
+paths = [
+  '''(^|/)\.env\.example$''',
+  '''(^|/)\.env$''',
+  '''(^|/)docs/.*\.md$''',
+  '''(^|/)docs/performance/.*\.json$''',
+  '''(^|/)tests/fixtures/''',
+  '''(^|/)\.cache/''',
+  '''(^|/)backups/''',
+  '''(^|/)node_modules/''',
+  '''(^|/)legacy/''',
+  '''(^|/)\.codex-run/''',
+]
+regexes = [
+  # дефолтные значения из .env.example и документации
+  '''change-me''',
+  # dev-пароль из docker-compose/bootstrap, публично известен и не является секретом
+  '''Ocenka-Dev-[0-9a-f]{12}''',
+  # ключи localStorage (не секреты) и явные примеры токенов в OpenAPI
+  '''ocenka\.ui\.prefs\.v1''',
+  '''example-session-token-not-a-secret''',
+  # пример токена в старых коммитах OpenAPI (заменён в HEAD; истории не переписываем)
+  '''9xJ8s0dQ2mK5vN1pT4rW7yB3cF6hL0aZ''',
+  # плейсхолдеры в примерах
+  '''<[A-Z_]+>''',
+  '''\$\([A-Z_]+\)''',
+]
+
+[[rules]]
+id = "ocenka-dev-token"
+description = "Демонстрационный internal token из документации"
+regex = '''INTERNAL_SERVICE_TOKEN=[A-Za-z0-9_-]{8,}'''
+allowlist = { paths = ['''(^|/)\.env$''', '''(^|/)\.env\.example$'''] }

@@ -1,0 +1,35 @@
+# Контекст сборки образов Go/Python-сервисов: только необходимое.
+.git
+.gitignore
+.github
+.cache
+.codex-run
+node_modules
+**/__pycache__
+**/*.pyc
+.pytest_cache
+.venv
+venv
+
+# исходный UI-кит и статика не нужны в образах сервисов
+ui_kits
+assets
+screenshots
+components
+tokens
+docs
+uml
+legacy
+apps/web
+styles.css
+*.html
+
+# локальные данные и секреты
+.env
+.env.*
+!.env.example
+backend/db/*.sqlite
+backend/db/*.sqlite-*
+uploads
+backups
+infrastructure
