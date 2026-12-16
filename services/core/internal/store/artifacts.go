@@ -175,7 +175,7 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 func approvedComparablesForDraft(ctx context.Context, tx pgx.Tx, tenantID, projectID uuid.UUID) ([]any, error) {
 	rows, err := tx.Query(ctx, `
 		SELECT id, coalesce(observation_id, ''), source, coalesce(source_url, ''),
-		       coalesce(to_char(observed_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'), ''),
+		       coalesce(to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
 		       selection_reason, snapshot, coalesce(rank, 0)
 		FROM comparable_snapshots
 		WHERE tenant_id = $1 AND project_id = $2 AND status = 'approved'
@@ -265,7 +265,7 @@ func buildCalculationInput(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, p
 
 	rows, err := tx.Query(ctx, `
 		SELECT id, coalesce(observation_id, ''), source, coalesce(source_url, ''),
-		       to_char(observed_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'), selection_reason, snapshot, rank
+		       to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), selection_reason, snapshot, rank
 		FROM comparable_snapshots
 		WHERE tenant_id = $1 AND project_id = $2 AND status = 'approved'
 		ORDER BY coalesce(rank, 1000000), created_at`, tenantID, project.ID)

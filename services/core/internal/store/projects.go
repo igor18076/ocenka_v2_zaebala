@@ -500,7 +500,7 @@ func buildRevisionSnapshot(ctx context.Context, tx pgx.Tx, tenantID, projectID u
 
 	cmpRows, err := tx.Query(ctx, `
 		SELECT id, status, coalesce(observation_id, ''), source, coalesce(source_url, ''),
-		       coalesce(to_char(observed_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'), ''),
+		       coalesce(to_char(observed_at AT TIME ZONE 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS"Z"'), ''),
 		       selection_reason, snapshot, coalesce(rank, 0)
 		FROM comparable_snapshots WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at`, tenantID, projectID)
 	if err != nil {
