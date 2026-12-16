@@ -786,7 +786,7 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 	}
 	scans, scanErr := w.store.BackfillScans(ctx)
 	if scanErr == nil && len(scans) > 0 {
-		var done int
+		var done, failed int
 		var pages, rows int64
 		active := false
 		for _, sc := range scans {
@@ -795,6 +795,8 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 			switch sc.Status {
 			case "done":
 				done++
+			case "failed":
+				failed++
 			case "pending", "running":
 				active = true
 			}
@@ -806,6 +808,8 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 		metrics.ADSBackfillPages.Set(float64(pages))
 		metrics.ADSBackfillRowsReceived.Set(float64(rows))
 		metrics.ADSBackfillCategoriesDone.Set(float64(done))
+		metrics.ADSBackfillCategoriesTotal.Set(float64(len(scans)))
+		metrics.ADSBackfillFailed.Set(float64(failed))
 		var expected int64
 		if raw, _ := w.store.GetState(ctx, "backfill_expected_rows"); raw != "" {
 			_, _ = fmt.Sscanf(raw, "%d", &expected)
@@ -821,6 +825,8 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 		}
 	} else if scanErr == nil {
 		metrics.ADSBackfillActive.Set(0)
+		metrics.ADSBackfillCategoriesTotal.Set(0)
+		metrics.ADSBackfillFailed.Set(0)
 	}
 	if iv, err := w.limiter.Interval(ctx); err == nil {
 		metrics.ADSRateLimitInterval.Set(iv.Seconds())

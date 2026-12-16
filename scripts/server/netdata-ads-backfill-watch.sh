@@ -9,9 +9,14 @@
 # and criticals at 60 min. When backfill is paused/done or pages advance, the
 # stall counter resets to 0 (no false positive on a deliberate pause).
 #
+# Also publishes derived gauges:
+#   ocenka.ads.backfill_failed             — число failed-задач (alarm >0);
+#   ocenka.ads.backfill_inactive_incomplete — active=0, но done<total
+#   (alarm: «выгрузка не активна, но не завершена» — ловит failed/пустой план).
+#
 # The new market metrics are also collected by go.d/prometheus as charts
 # prometheus_ocenka_market.market_ads_backfill_*; this script adds only the
-# derived "time without progress" metric.
+# derived metrics (stall/inactive/failed).
 
 set -euo pipefail
 
@@ -61,9 +66,14 @@ pages="$(metric market_ads_backfill_pages)"
 progress="$(metric market_ads_backfill_progress_percent)"
 rows="$(metric market_ads_backfill_rows_received)"
 done_cats="$(metric market_ads_backfill_categories_done)"
+total_cats="$(metric market_ads_backfill_categories_total)"
+failed_cats="$(metric market_ads_backfill_failed)"
 for v in active pages progress rows done_cats; do
   is_num "${!v}" || { echo "ERROR: metric $v missing/invalid in /metrics" >&2; exit 1; }
 done
+# Новые метрики могут отсутствовать при откате market на старую версию.
+is_num "$total_cats" || total_cats=0
+is_num "$failed_cats" || failed_cats=0
 
 now="$(date +%s)"
 last_pages="$(get_state LAST_PAGES 0)"
@@ -98,9 +108,16 @@ tmp="${STATE_FILE}.tmp.$$"
 chmod 0600 "$tmp"
 mv -f "$tmp" "$STATE_FILE"
 
+inactive_incomplete=0
+if [ "$active" = "0" ] && [ "$total_cats" -gt 0 ] && [ "$done_cats" -lt "$total_cats" ]; then
+  inactive_incomplete=1
+fi
+
 send_gauge "ocenka.ads.backfill_stall_seconds" "$stall"
 send_gauge "ocenka.ads.backfill_active" "$active"
 send_gauge "ocenka.ads.backfill_pages" "$pages"
 send_gauge "ocenka.ads.backfill_progress_percent" "$progress"
+send_gauge "ocenka.ads.backfill_failed" "$failed_cats"
+send_gauge "ocenka.ads.backfill_inactive_incomplete" "$inactive_incomplete"
 
-echo "ads backfill: active=${active} pages=${pages} progress=${progress}% rows=${rows} done_categories=${done_cats} stall=${stall}s"
+echo "ads backfill: active=${active} pages=${pages} progress=${progress}% rows=${rows} done_categories=${done_cats}/${total_cats} failed=${failed_cats} inactive_incomplete=${inactive_incomplete} stall=${stall}s"

@@ -195,4 +195,14 @@ var (
 		Name: "market_ads_backfill_categories_done",
 		Help: "Categories completed by the full ADS backfill.",
 	})
+	// ADSBackfillCategoriesTotal — всего задач полной выгрузки (категория+регион).
+	ADSBackfillCategoriesTotal = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_categories_total",
+		Help: "Total tasks in the full ADS backfill plan.",
+	})
+	// ADSBackfillFailed — задачи полной выгрузки в статусе failed.
+	ADSBackfillFailed = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_failed",
+		Help: "Failed tasks in the full ADS backfill plan.",
+	})
 )
