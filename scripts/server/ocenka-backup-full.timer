@@ -1,0 +1,14 @@
+[Unit]
+Description=Weekly Ocenka full PostgreSQL backup (Sunday 04:00 Europe/Moscow)
+Documentation=file:/opt/ocenka/docs/runbooks/SERVER_BACKUP.md
+
+[Timer]
+# Server timezone is UTC. Sunday 04:00 Europe/Moscow (UTC+3) == Sunday 01:00 UTC.
+# Daily core backup runs at 03:00 MSK (00:00 UTC); full runs an hour later.
+OnCalendar=Sun *-*-* 04:00:00 Europe/Moscow
+Persistent=true
+AccuracySec=1min
+Unit=ocenka-backup-full.service
+
+[Install]
+WantedBy=timers.target

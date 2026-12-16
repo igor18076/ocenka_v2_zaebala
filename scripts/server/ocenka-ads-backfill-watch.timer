@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Ocenka ADS backfill progress every minute
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+
+[Timer]
+OnCalendar=*-*-* *:*:15
+AccuracySec=10s
+Unit=ocenka-ads-backfill-watch.service
+
+[Install]
+WantedBy=timers.target

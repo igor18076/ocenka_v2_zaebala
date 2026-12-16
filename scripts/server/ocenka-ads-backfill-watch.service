@@ -1,0 +1,16 @@
+[Unit]
+Description=Watch Ocenka ADS backfill progress and publish stall gauges to Netdata
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+After=network.target netdata.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/opt/ocenka/scripts/server/netdata-ads-backfill-watch.sh
+Nice=10
+TimeoutStartSec=30s
+SyslogIdentifier=ocenka-ads-backfill-watch
+StandardOutput=journal
+StandardError=journal

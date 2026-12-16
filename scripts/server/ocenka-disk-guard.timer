@@ -1,0 +1,11 @@
+[Unit]
+Description=Check Ocenka disk usage and pause ADS import above 85% every 5 minutes
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=30s
+Unit=ocenka-disk-guard.service
+
+[Install]
+WantedBy=timers.target

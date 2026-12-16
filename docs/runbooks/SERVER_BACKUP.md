@@ -1,567 +1,613 @@
 # Серверные бэкапы Ocenka (SERVER_BACKUP)
 
-> Настроено и проверено 2026-12-16 (UTC) на `serverjoski`; последняя проверка
-> восстановления — по бэкапу `20261216T143919Z` (ADS-импорт уже работает).
-> Документ описывает **серверный** бэкап `/opt/backups/ocenka` и процедуры
-> восстановления. Исторический `docs/runbooks/BACKUP_RESTORE.md` относится к
-> dev-стенду и скриптам `scripts/backup.sh` / `scripts/restore-test.sh`; для
-> сервера используется описанный здесь контур.
+> Обновлено 2026-12-16 16:40 UTC после переноса PostgreSQL на HDD
+> `/mnt/ocenka-data` и запуска полной выгрузки ADS (~199,45 млн версий).
+> Актуальная схема — **tiered**: ежедневный `core` и недельный `full`;
+> бэкапы пишутся на HDD `/mnt/ocenka-data/backups/ocenka`, старые копии в
+> `/opt/backups/ocenka` (SSD) оставлены как legacy и больше не обновляются.
+> Пароли и токены в документе не приводятся.
 >
-> **Секреты.** В бэкапе лежат `.env` (включая `ADS_API_TOKEN`, `ADS_API_USER`,
-> `ADS_API_BASE_URL`, `OCENKA_BIND_ADDR`, `S3_*`, `POSTGRES_*`,
-> `CLICKHOUSE_*`), `config.generated.yaml`, хеши паролей ролей PostgreSQL
-> (`pg_dumpall`) и MinIO-маркеры `.root_user`/`.root_password`. Каталог
-> бэкапов — `root:root 0700`, файлы — `0600`. Не коммитить, не пересылать в
-> открытом виде, хранить off-host в шифрованном виде и ограничивать доступ.
-> Пароли и токены в этом документе не приводятся.
+> **Секреты.** В новых бэкапах лежат: `secrets/env` (`.env`, включая
+> `ADS_API_TOKEN`, `POSTGRES_*`, `CLICKHOUSE_*`, `S3_*`, `INTERNAL_SERVICE_TOKEN`),
+> `secrets/dex-config.generated.yaml`, `configs/` (Caddyfile, netdata/go.d с DSN
+> PostgreSQL, health/notify-конфиги, systemd/journald units, compose, scripts),
+> полнотекстовые дампы с хешами паролей ролей PostgreSQL и MinIO-архив
+> (`.minio.sys`, `.root_user`, `.root_password`). Всё root-only (`0700/0600`);
+> не коммитить, хранить off-host в шифрованном виде, не пересылать в открытом
+> виде. `full`-дамп дополнительно содержит все bulk-данные ADS.
 
-## 1. Что и куда бэкапится
+## 1. Зачем изменена схема
 
-| Компонент | Способ | Файл в `<BACKUP>/` |
-|---|---|---|
-| PostgreSQL: глобальные роли + все БД | `pg_dumpall` из контейнера `postgres` (plain SQL, gzip) | `postgres/pg_dumpall.sql.gz` |
-| ClickHouse `market`: данные | `clickhouse-client ... FORMAT Native` для каждой таблицы, gzip | `clickhouse/<table>.native.gz` |
-| ClickHouse `market`: схема | `SHOW CREATE TABLE ... FORMAT TSVRaw` | `clickhouse/schema.sql` |
-| ClickHouse: список таблиц и счётчики строк | `system.tables`, `count()` | `clickhouse/tables.tsv`, `clickhouse/row-counts.tsv` |
-| MinIO | `tar -C /bitnami/minio/data -czf - .` внутри контейнера `minio` | `minio/minio-data.tar.gz` |
-| Секреты | копии `.env` и `infrastructure/identity/dex/config.generated.yaml` | `secrets/env`, `secrets/dex-config.generated.yaml` |
-| Метаданные | манифест и SHA256 всех файлов | `MANIFEST.txt`, `SHA256SUMS` |
+До 2026-12-16 действовала схема: ежедневный полный `pg_dumpall` + Native-дамп
+всех таблиц ClickHouse + MinIO + секреты, 7 daily / 4 weekly на SSD
+`/opt/backups/ocenka`. При ~199 млн строк ADS это перестаёт помещаться и
+становится слишком тяжёлым:
 
-Бэкап **не** включает: образы контейнеров, конфиги `/etc/netdata`,
-`/etc/caddy`, systemd units, логи, локальный `sdb`, а также иные данные вне
-перечисленных компонентов. Это ограничение зафиксировано в §8.
+- `ads_versions` уже занимает основную часть `ocenka_market`: при 157 тыс.
+  полученных строк (16:32 UTC) БД `ocenka_market` — 1 123 MB, вся PG —
+  ~1,7 GB на диске. Линейная проекция на 199,45 млн строк — **~1,4 TB**
+  (диапазон 1,2–1,6 TB с учётом других таблиц/индексов); оценка ведущего
+  0,8–1,5 TB.
+- Полный `pg_dumpall` на 16:23 UTC: 138 647 228 B gz при ~1,0 GB БД (≈14%
+  от размера БД); к концу выгрузки ожидается ~0,2–0,35 TB gz. Держать 7 daily
+  + 4 weekly таких дампов на HDD 1,9 TB одновременно с PG невозможно.
+- ClickHouse `market` — **проекция** данных PostgreSQL/ADS; его Native-дамп
+  на сотни миллионов строк не нужен для восстановления источника. Native-дампы
+  ClickHouse исключены из новых бэкапов; в старых legacy-бэкапах они остаются.
+- HDD 1,8 TB (1,7 TB свободно на 16:32 UTC) — единственное место под PG и
+  бэкапы; off-host хранилища сейчас нет.
 
-### 1.1. PostgreSQL
+Поэтому:
 
-- Dump: `docker compose exec -T postgres pg_dumpall -U "$POSTGRES_SUPERUSER"`
-  (имя суперпользователя читается из `/opt/ocenka/.env`; пароль не нужен —
-  подключение по локальному сокету контейнера, пароль в лог не попадает).
-- Фактически в кластере **6 прикладных БД** + служебная `postgres`:
-  `ocenka_control`, `ocenka_core`, `ocenka_intelligence`, `ocenka_market`,
-  `ocenka_report`, `ocenka_valuation`. `pg_dumpall` сохраняет глобальные роли,
-  настройки ролей и все БД; в дампе 6 `CREATE DATABASE` и 14 `CREATE ROLE`
-  (13 ролей приложения/админа + `netdata_monitor` для Netdata).
-- Служебная БД `postgres` не имеет пользовательских таблиц и отдельного
-  `CREATE DATABASE postgres` в дампе нет; при восстановлении она уже есть в
-  новом кластере.
-- После деплоя ADS в `ocenka_market` появились таблицы `ads_*`
-  (`ads_listings`, `ads_versions`, `ads_price_history`, `ads_actual_checks`,
-  `ads_import_jobs`, `ads_import_intervals`, `ads_api_requests`, `ads_sources`,
-  `ads_categories`, `ads_param_defs`, `ads_cursors`, `ads_rate_limit`,
-  `ads_state`). На момент последнего бэкапа (14:39 UTC) в дампе **97 таблиц**
-  и **81 630 строк** (без учёта extension-таблицы PostGIS `spatial_ref_sys`);
-  `ocenka_market` — 27 таблиц, из них 13 ADS. `pg_dumpall` сохраняет их
-  автоматически, отдельных настроек не требуется.
-- Формат — plain SQL; восстановление — `psql`, не `pg_restore`.
+| Профиль | Запуск | PostgreSQL | ClickHouse | MinIO, секреты, конфиги | Retention |
+|---|---|---|---|---|---|
+| **core** (daily) | ежедневно 03:00 MSK = 00:00 UTC | `pg_dumpall` **без данных bulk ADS-таблиц**: роли, все БД/схемы, все остальные таблицы и ADS-метаданные | только `schema.sql` + `tables.tsv`, **без данных** | да | 7 daily |
+| **full** (weekly) | воскресенье 04:00 MSK = 01:00 UTC | полный `pg_dumpall` (все данные, включая ADS bulk) | только схема, без данных | да | 2 weekly |
 
-### 1.2. ClickHouse `market`
+**RPO (фактически):**
 
-Бэкапятся все таблицы БД `market`, кроме временной `ingest_staging`
-(исключается всегда, даже если содержит строки):
+- операционные данные (не-ADS БД, настройки, пользователи, ADS-метаданные,
+  MinIO, секреты, конфиги) — **до 24 ч** (daily core);
+- bulk-данные ADS — **до 7 дней** (weekly full). Если weekly full пропущен
+  из-за нехватки места/ошибки, ADS bulk восстанавливается **повторным
+  импортом из ADS API** (сейчас ETA полной выгрузки ~3 недели, см. §7);
+- ClickHouse данные — **не бэкапятся**; восстанавливаются как проекция из
+  PostgreSQL/ADS (см. §6.3), RPO определяется PG/ADS;
+- WAL-архивирования/PITR и потоковой репликации нет; off-host копии нет.
 
-- `listings_current`, `listings_history`, `market_aggregates`,
-  `market_dimensions`, `observation_registry` — требуемые пять;
-- `schema_migrations` — дополнительно, чтобы сохранить состояние миграций
-  (11 строк на момент аудита).
+## 2. Что именно бэкапится
 
-**Состояние после ADS-импорта (бэкап `20261216T143919Z`):** таблицы данных
-уже не пусты. В `row-counts.tsv` (физический `count()` перед дампом):
-`listings_current` 25 657, `listings_history` 31 872, `observation_registry`
-33 845, `market_aggregates` 2 736, `market_dimensions` 243,
-`schema_migrations` 11. Размеры Native-gz: 1 602 470 / 27 151 724 /
-2 208 777 / 301 137 / 35 304 / 713 байт соответственно.
+### 2.1. PostgreSQL
 
-> **Важно про счётчики.** Таблицы `market.*` — `ReplacingMergeTree`;
-> физический `count()` нестабилен (фоновые merge удаляют дубликаты).
-> `row-counts.tsv` фиксирует физический count **до** дампа; сам Native-дамп
-> содержит строки на момент чтения, а логическое количество — `count() FINAL`.
-> Например, в бэкапе `20261216T143919Z`: `listings_history` — 31 872 в
-> `row-counts.tsv`, но 27 870 строк в Native-дампе и `FINAL`; `listings_current`
-> — 25 657 в `row-counts.tsv`, 24 906 в Native/FINAL. При восстановлении
-> сверяйте `FINAL` (см. §5.2). В будущем имеет смысл добавить в
-> `row-counts.tsv` отдельную колонку `FINAL`.
->
-> ADS-источники в `listings_history` (на момент проверки): `ads:cian` 20 954,
-> `ads:yandex_realty` 2 494, `ads:youla` 2 120, `ads:sob` 1 682,
-> `ads:avito` 620.
->
-> На момент первого бэкапа (14:08 UTC, до ADS) пять таблиц были пусты, их
-> `.native.gz` — 20 байт; `schema_migrations` — 713 байт (11 строк).
+- Источник: контейнер `postgres`, `pg_dumpall -U "$POSTGRES_SUPERUSER"` (пароль
+  не нужен, локальный сокет; имя суперпользователя читается из `.env`).
+- Кластер: 6 прикладных БД + служебная `postgres`; 14 ролей (13 прикладных +
+  `netdata_monitor`); plain SQL, gzip, восстанавливается через `psql`.
+- **core**: из потока `pg_dumpall` удаляются только `COPY`-блоки (данные)
+  следующих таблиц `ocenka_market`:
+  `ads_versions`, `ads_listings`, `ads_price_history`, `ads_version_extras`,
+  `ads_actual_checks`, `ads_api_requests`.
+  Схемы/индексы/последовательности этих таблиц, все остальные таблицы всех БД
+  и ADS-метаданные (`ads_sources`, `ads_categories`, `ads_param_defs`,
+  `ads_cursors`, `ads_rate_limit`, `ads_state`, `ads_import_intervals`,
+  `ads_import_jobs`, `ads_backfill_scans`) сохраняются. `\connect`-секции БД
+  сохраняются (важно: ранняя версия фильтра их теряла; исправлено и проверено,
+  в дампе 6 `\connect ocenka_*`).
+- **full**: полный `pg_dumpall`, без исключений — это единственный бэкап
+  bulk-данных ADS (RPO до 7 дней).
+- Размеры на 16:28 UTC: core `pg_dumpall.sql.gz` — 123 257 B (6 БД, 14 ролей,
+  6 `\connect`, 93 таблицы в дампе + 6 исключённых ADS = 99 таблиц после
+  restore); full на 16:23 UTC — 138 647 228 B (99 таблиц, 287 474 строки в
+  `COPY`; после restore — 295 974 с extension `spatial_ref_sys`).
+- ADS bulk в core-бэкапе отсутствует (0 строк) — это осознанный компромисс;
+  **core не является полным бэкапом ADS**.
 
-### 1.3. MinIO
+### 2.2. ClickHouse `market`
 
-Архив всего каталога данных `/bitnami/minio/data` (включая `.minio.sys`,
-`.root_user`, `.root_password`). Бакеты: `ocenka-core`, `ocenka-intelligence`,
-`ocenka-market-parquet`, `ocenka-market-quarantine`, `ocenka-market-raw`,
-`ocenka-report`. На момент последнего бэкапа: **170 tar-записей**, 19 246
-байт gz, 77 файлов / 332K после распаковки, `format.json` 232 байта.
-`.root_user`/`.root_password` — служебные файлы Bitnami-образа с
-root-креденшелами MinIO; архив считается секретным.
+- `schema.sql` (SHOW CREATE TABLE для всех 7 таблиц, включая `ingest_staging`,
+  `schema_migrations`) и `tables.tsv` (`system.tables`: name, engine,
+  total_rows, total_bytes) — только метаданные/DDL.
+- **Данные ClickHouse в новых бэкапах не сохраняются.** `listings_current`,
+  `listings_history`, `observation_registry`, `market_aggregates`,
+  `market_dimensions` — проекция/агрегаты поверх PostgreSQL и ADS; Native-дампы
+  на ~199 млн строк не помещаются в бюджет и не нужны для источника.
+- Для сравнения: на 16:31 UTC CH занимает 2,4 GB на SSD; при 199 млн строк
+  ожидаем рост (история/реестр) на порядки; SSD 466 GB, свободно 421 GB.
+  Поэтому CH остаётся на SSD и контролируется алертом `/` (80/90%) и
+  disk-guard (85%).
+- Старые Native-снимки CH за 14:08–15:16 UTC лежат в legacy
+  `/opt/backups/ocenka/daily/*/clickhouse/` (до 15:16 UTC, 36 MB history) и
+  могут быть использованы как исторический снимок; для нового restore
+  используйте PG/ADS (см. §6.3).
 
-### 1.4. Секреты
+### 2.3. MinIO, секреты, конфиги
 
-`secrets/env` — копия `/opt/ocenka/.env`; `secrets/dex-config.generated.yaml`
-— копия `infrastructure/identity/dex/config.generated.yaml`. Оба файла
-`0600 root:root` в каталоге `0700`. В `.env` после ADS-деплоя входят
-`ADS_API_TOKEN`, `ADS_API_USER`, `ADS_API_BASE_URL`, `ADS_*`, а также
-`OCENKA_BIND_ADDR=192.168.0.28`; обращаться с копией как с секретом.
-Бэкап `20261216T143054Z` был снят до коммита `9bfacf4` (LAN bind + fix
-report) и не содержит `OCENKA_BIND_ADDR`; бэкап `20261216T143919Z` содержит
-актуальный `.env` (5 395 байт).
+- MinIO: `tar -C /bitnami/minio/data -czf - .` внутри контейнера; архив
+  содержит `.minio.sys`, `.root_user`, `.root_password`; на 16:23 UTC —
+  138 tar-записей, 14 899 B gz; на 16:28 UTC — 106 записей (живой MinIO).
+- Секреты: `secrets/env`, `secrets/dex-config.generated.yaml` (`0600`).
+- Конфиги (новое, 36 файлов в `configs/`): `compose.yaml`, `.env.example`,
+  `/etc/caddy/Caddyfile`, `/etc/netdata/{netdata.conf,health_alarm_notify.conf}`,
+  `health.d/*.conf`, `go.d/*.conf`, `go.d/sd/*.conf`,
+  `/etc/systemd/journald.conf.d/ocenka.conf`, systemd units `ocenka-*`,
+  `scripts/server/*`. В `configs/netdata/go.d/postgres.conf` — DSN с паролем
+  `netdata_monitor`; всё root-only.
+- `MANIFEST.txt`: режим, timestamp, commit, число БД/ролей, список исключённых
+  ADS-таблиц (для core), CH-режим (`schema-only`), число MinIO-записей/конфигов,
+  retention, предупреждение о секретах. `SHA256SUMS` — все файлы, кроме себя.
 
-## 2. Расположение, права, размеры
+## 3. Расположение, размеры, права
 
-Корень: `/opt/backups/ocenka` (владелец `root:root`, `0700`; родитель
-`/opt/backups` — также `root:root 0700`). Структура:
+Новый корень: **`/mnt/ocenka-data/backups/ocenka`** (HDD ext4
+`/mnt/ocenka-data`, `rw,noatime`; `root:root 0700`, файлы `0600`).
+`/mnt/ocenka-data` — отдельный диск `/dev/sdb1` (ST2000VX008, 1.8T), в
+`/etc/fstab`: `UUID=67c87210-ec4d-4a99-9ad5-c9e035370f4f /mnt/ocenka-data ext4
+defaults,noatime 0 2`. На нём же — PG data dir `/mnt/ocenka-data/postgres`
+(1,7 GB на 16:31 UTC; старый том `ocenka_pgdata` на SSD, 608 MB, **не удалён**).
 
 ```text
-/opt/backups/ocenka/
-├── .backup.lock                       # flock, 0600 root
+/mnt/ocenka-data/backups/ocenka/
+├── .backup.lock
+├── state/status.env                    # состояние для heartbeat/алертов (0600)
 ├── daily/
-│   ├── 20261216T140837Z/              # первый, до ADS: 136K
-│   ├── 20261216T143054Z/              # после ADS, до 9bfacf4: 60M
-│   └── 20261216T143919Z/              # последний (ADS + актуальный .env): 67M
-│       ├── MANIFEST.txt               # 615 B
-│       ├── SHA256SUMS                 # 1367 B
-│       ├── clickhouse/                # 5 non-empty data tables + schema_migrations
-│       │   ├── listings_current.native.gz       1602470 B
-│       │   ├── listings_history.native.gz      27151724 B
-│       │   ├── market_aggregates.native.gz       301137 B
-│       │   ├── market_dimensions.native.gz        35304 B
-│       │   ├── observation_registry.native.gz   2208777 B
-│       │   ├── schema_migrations.native.gz         713 B
-│       │   ├── schema.sql                         6198 B
-│       │   ├── tables.tsv                          316 B
-│       │   └── row-counts.tsv                      181 B
-│       ├── minio/minio-data.tar.gz              19246 B
-│       ├── postgres/pg_dumpall.sql.gz        37820908 B
-│       └── secrets/
-│           ├── env                              5395 B
-│           └── dex-config.generated.yaml        1976 B
+│   └── 20261216T162807Z/               # core: 488K, 16:28 UTC
+│       ├── MANIFEST.txt, SHA256SUMS
+│       ├── postgres/pg_dumpall.sql.gz  # 123 257 B: bulk ADS data исключены
+│       ├── clickhouse/{schema.sql,tables.tsv}  # без данных
+│       ├── minio/minio-data.tar.gz
+│       ├── secrets/{env,dex-config.generated.yaml}
+│       └── configs/…                   # 36 файлов
 └── weekly/
-    └── <UTC timestamp>/               # копия воскресного daily-бэкапа
+    └── 20261216T162314Z/               # full: 133M, 16:23 UTC
+        ├── postgres/pg_dumpall.sql.gz  # 138 647 228 B: все данные, включая ADS
+        ├── clickhouse/{schema.sql,tables.tsv}
+        ├── minio/minio-data.tar.gz
+        ├── secrets/…, configs/…
+        └── MANIFEST.txt, SHA256SUMS
 ```
 
-Итого на 2026-12-16 14:45 UTC: `daily` — 3 (`14:08`, `14:30`, `14:39`),
-`weekly` — 0; `/opt/backups/ocenka` целиком — 126M. Последний бэкап
-`20261216T143919Z`: `du -sh` — 67M, 15 файлов, `SHA256SUMS` проверен
-(`sha256sum -c` — 14 файлов `OK`; сам файл SHA в список не входит). Первый
-бэкап `20261216T140837Z` (136K) был снят до появления ADS-данных; он остаётся
-в ротации до вытеснения. `MANIFEST.txt` последнего бэкапа: commit
-`ee4cfd1e843bba841ebb8ac519f68f06ae58351d`, 6 БД, 14 ролей, MinIO 170
-записей, `ingest_staging` исключён.
+Фактическое состояние на 16:33 UTC:
 
-Права: каталоги `0700 root:root`, файлы `0600 root:root` (umask 077 +
-`install -m 0600` для секретов). Скрипт запускается только от root: читает
-`.env`, `/opt/ocenka`, Docker-сокет и пишет в `/opt/backups`.
+- `daily/` — 1 (`20261216T162807Z`, 488K), `weekly/` — 1
+  (`20261216T162314Z`, 133M); новый корень — 134M; HDD занято 1,8 GB (1%),
+  свободно 1,7 TB; `/` занято 26 GB (6%), свободно 421 GB.
+- `ocenka-backup.timer`: следующий плановый core — `2026-12-17 00:00 UTC`;
+  `ocenka-backup-full.timer`: первый плановый full — `2026-12-20 01:00 UTC`
+  (вс 04:00 MSK). Ручные прогоны 16:22/16:23/16:28 UTC: core 16–17 с, full 34 с.
+- Legacy `/opt/backups/ocenka` (SSD): 219M, 4 daily (14:08, 14:30, 14:39,
+  15:16 UTC) старого формата с CH Native. Не обновляется, не удаляется;
+  retention/очистку не применять без отдельного решения.
+- `daily/20261216T162252Z` (первый core) был удалён как некорректный тестовый
+  артефакт: фильтр терял `\connect`; после исправления создан
+  `20261216T162807Z`, restore которого проверен. `weekly/20261216T162314Z`
+  создан до этой правки, но full-дамп фильтр не использует — он корректен и
+  проверен restore.
 
-## 3. Расписание, установка, эксплуатация
+Права: `0700` на все каталоги, `0600` на файлы (umask 077; секреты/конфиги
+копируются `install -m 0600`). Запуск только от root.
 
-### 3.1. Файлы
+## 4. Файлы, расписание, эксплуатация
 
-В репозитории (новые, не закоммичены):
+### 4.1. Файлы
 
-- `scripts/server/backup.sh` — скрипт бэкапа (на сервере
-  `/opt/ocenka/scripts/server/backup.sh`, `0755`);
-- `scripts/server/ocenka-backup.service` — oneshot, `User=root`,
-  `ExecStart=/opt/ocenka/scripts/server/backup.sh`;
-- `scripts/server/ocenka-backup.timer` — расписание.
+Репозиторий (новые/изменённые, не закоммичены; коммит — ведущий):
 
-Установленные на сервере:
+- `scripts/server/backup.sh` — новые профили `core`/`full`, `--full-postgres`,
+  HDD-корень, preflight, state, конфиги;
+- `scripts/server/ocenka-backup.service` + `.timer` — daily core;
+- `scripts/server/ocenka-backup-full.service` + `.timer` — weekly full;
+- `scripts/server/netdata-backup-status.sh` +
+  `ocenka-backup-status.service` + `.timer` — heartbeat для алертов;
+- `scripts/server/ocenka-disk-guard.sh` +
+  `ocenka-disk-guard.service` + `.timer` — авто-пауза ADS при >85%;
+- `scripts/server/netdata-docker-restarts.sh` + units — см. SERVER_INFRA §5.3.
 
-- `/etc/systemd/system/ocenka-backup.service`
-- `/etc/systemd/system/ocenka-backup.timer` (enabled)
+Установлено на сервере: `/opt/ocenka/scripts/server/*` (`0755` скрипты),
+`/etc/systemd/system/ocenka-*.{service,timer}` (`0644`); таймеры enabled:
+`ocenka-backup.timer`, `ocenka-backup-full.timer`,
+`ocenka-backup-status.timer`, `ocenka-disk-guard.timer`,
+`ocenka-docker-restarts.timer`.
 
-### 3.2. Расписание
+### 4.2. Расписание
 
-`ocenka-backup.timer`:
+| Таймер | OnCalendar | Действие |
+|---|---|---|
+| `ocenka-backup.timer` | `*-*-* 03:00:00 Europe/Moscow` = 00:00 UTC | `backup.sh` (core) |
+| `ocenka-backup-full.timer` | `Sun *-*-* 04:00:00 Europe/Moscow` = Sun 01:00 UTC | `backup.sh --full-postgres` |
+| `ocenka-backup-status.timer` | каждую минуту | heartbeat в StatsD (127.0.0.1:8125) |
+| `ocenka-disk-guard.timer` | каждые 5 минут (`*:0/5:00`) | проверка диска / авто-пауза ADS при >85% |
 
-```ini
-[Timer]
-OnCalendar=*-*-* 03:00:00 Europe/Moscow
-Persistent=true
-AccuracySec=1min
-Unit=ocenka-backup.service
-```
+`Persistent=true` у backup/full; full запускается через час после daily
+(чтобы не пересекаться). Общий `flock -n` на `.backup.lock`: параллельный
+запуск завершается ошибкой. Полный full может идти часами; `TimeoutStartSec=20h`.
+Если full затянулся дольше ~23 ч, следующий daily упадёт по lock и поднимет
+`ocenka_backup_core_failed`/`stale` — следить за журналом.
 
-Сервер работает в UTC; `03:00 Europe/Moscow` = `00:00 UTC`. systemd 259
-поддерживает явный часовой пояс: `systemd-analyze calendar
-'*-*-* 03:00:00 Europe/Moscow'` → следующий запуск `Thu 2026-12-17 00:00:00
-UTC` (03:00 MSK). `Persistent=true` — пропущенный из-за простоя запуск будет
-выполнен после старта.
-
-### 3.3. Ручной запуск и проверка
+### 4.3. Ручной запуск и проверка
 
 ```bash
-# через systemd (рекомендуется; пишет в journal)
+# daily core
 sudo systemctl start ocenka-backup.service
 systemctl show -p Result -p ExecMainStatus --value ocenka-backup.service
-sudo journalctl -u ocenka-backup.service -n 100 --no-pager
+sudo journalctl -u ocenka-backup.service -n 80 --no-pager
 
-# напрямую (из любого каталога)
+# weekly full (вручную; осторожно: объём ~вся PG, займёт место/время)
+sudo systemctl start ocenka-backup-full.service
+sudo journalctl -u ocenka-backup-full.service -n 80 --no-pager
+
+# напрямую (для тестового корня)
 sudo /opt/ocenka/scripts/server/backup.sh
+sudo /opt/ocenka/scripts/server/backup.sh --full-postgres
 
-# таймер
-systemctl list-timers --all --no-pager | grep ocenka-backup
-systemctl is-enabled ocenka-backup.timer
+# последние артефакты и checksums
+DC=$(sudo find /mnt/ocenka-data/backups/ocenka/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
+WF=$(sudo find /mnt/ocenka-data/backups/ocenka/weekly -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
+echo "$DC $WF"; sudo cat "$DC/MANIFEST.txt"
+(cd "$DC" && sudo sha256sum -c SHA256SUMS)
+sudo gzip -t "$DC/postgres/pg_dumpall.sql.gz" "$DC/minio/minio-data.tar.gz"
 
-# результат
-ls -l /opt/backups/ocenka/daily/
-cd /opt/backups/ocenka/daily/<TS> && sha256sum -c SHA256SUMS
+# state/heartbeat/алерты
+sudo cat /mnt/ocenka-data/backups/ocenka/state/status.env
+sudo journalctl -u ocenka-backup-status.service -n 5 --no-pager
+curl -sS http://127.0.0.1:19999/api/v1/alarms | jq '.alarms'
+curl -sS http://127.0.0.1:19999/api/v1/alarm_log | jq -c '.[]|select(.name|test("^ocenka_(disk|sdb|backup)"))'
+sudo journalctl --namespace=netdata --since '1 hour ago' | grep -E 'netdata (WARNING|CRITICAL|CLEAR)|ocenka_(backup|disk|sdb)'
 ```
 
-Установка (воспроизводимо): скопировать `scripts/server/backup.sh` в
-`/opt/ocenka/scripts/server/` (0755), `ocenka-backup.service` и
-`ocenka-backup.timer` — в `/etc/systemd/system/` (0644), затем
-`sudo systemctl daemon-reload && sudo systemctl enable --now
-ocenka-backup.timer`.
+### 4.4. Поведение и защита
 
-### 3.4. Поведение и защита
+- `set -euo pipefail`, `umask 077`, без `set -x`; пароли читаются из `.env`
+  построчно (`POSTGRES_SUPERUSER`, `CLICKHOUSE_*`) и не печатаются; пароль CH
+  передаётся через `docker compose exec -e NAME` (без значения в argv).
+- Запись в `.tmp-<TS>` внутри `daily/`/`weekly/`, затем атомарный `mv`; при
+  ошибке trap пишет состояние `failed` и удаляет временный каталог.
+- `full`: **preflight свободного места** до дампа. Оценка:
+  `prev_full_size × 1.25 + 50 GB`, минимум **180 GB** (настройки
+  `OCENKA_BACKUP_FULL_MIN_FREE_GB`, `OCENKA_BACKUP_FULL_HEADROOM_GB`). Если
+  места мало, скрипт удаляет самые старые weekly-full (только их, не daily и не
+  legacy) до появления запаса; если всё равно мало — full **пропускается**
+  (`FULL_LAST_STATUS=skipped_space`), пишется ошибка, exit 1; core продолжает
+  работать. Это защита HDD/PG от переполнения, но означает отсутствие свежего
+  ADS-бэкапа — нужен off-host/расширение HDD или ручной full после освобождения.
+- `core`: preflight минимум 2 GB; после успеха оставляет 7 последних daily;
+  `full`: после успеха оставляет 2 последних weekly. Удаляются только каталоги
+  `YYYYMMDDTHHMMSSZ` в своих каталогах.
+- `OCENKA_BACKUP_ROOT`, `OCENKA_BACKUP_TS`, `OCENKA_BACKUP_KEEP_DAILY`,
+  `OCENKA_BACKUP_KEEP_WEEKLY`, `OCENKA_BACKUP_EXCLUDED_ADS_TABLES` — для
+  тестов/настройки; в units не заданы.
+- `core` — быстрый (16–17 с): читает только небольшие таблицы; `full` читает
+  всю PG и грузит HDD; на 199 млн строк ожидаемо часы и конкуренция с ADS
+  backfill по I/O. Запускать full в воскресенье 01:00 UTC (после daily).
 
-- `set -euo pipefail`, `umask 077`; `set -x` не используется, пароли не
-  печатаются.
-- `flock -n` на `/opt/backups/ocenka/.backup.lock`: параллельный запуск
-  завершается ошибкой.
-- Бэкап пишется в `.tmp-<TS>`, затем атомарно переименовывается в
-  `daily/<TS>`; при ошибке временный каталог удаляется (trap), успешный
-  бэкап не публикуется частично.
-- `SHA256SUMS` считается по всем файлам, кроме самого `SHA256SUMS`.
-- Зависимости: `docker` (Compose v2), `gzip`, `tar`, `flock`, `sha256sum`,
-  `find`, `stat`, `awk`, `git` (для commit в манифесте; при отсутствии —
-  `unknown`), стандартные coreutils.
-- `.env` не исполняется как shell-скрипт: нужные ключи (`POSTGRES_SUPERUSER`,
-  `CLICKHOUSE_USER`, `CLICKHOUSE_PASSWORD`, `CLICKHOUSE_DB`) читаются
-  построчно. Пароль ClickHouse передаётся в контейнер через
-  `docker compose exec -e NAME` (без значения) и не попадает в argv/логи.
-- Для отладки/тестов поддерживаются `OCENKA_BACKUP_ROOT`,
-  `OCENKA_BACKUP_TS`, `OCENKA_BACKUP_KEEP_DAILY`, `OCENKA_BACKUP_KEEP_WEEKLY`;
-  в systemd-юните они не заданы.
+### 4.5. Ёмкость и когда full перестанет помещаться
 
-## 4. Ротация и недельные копии
+На 16:32 UTC: PG 1,7 GB (БД `ocenka_market` 1 123 MB), full-дамп 138,6 MB gz
+(≈14% от БД), HDD занято 1,8 GB. При росте PG до 1,2–1,6 TB и full-дампе
+~0,2–0,35 TB (сжатие может ухудшиться):
 
-- Хранится **7 ежедневных** (`daily/`) и **4 недельных** (`weekly/`).
-- Недельная копия создаётся, когда UTC-дата запуска — воскресенье
-  (`date -u +%u` = 7): `cp -a daily/<TS> weekly/<TS>` (полная копия, не
-  hardlink). Так как запуск в 03:00 MSK = 00:00 UTC, воскресный запуск имеет
-  UTC-дату воскресенья.
-- После публикации/копии старые каталоги удаляются: сортировка по timestamp,
-  остаются `KEEP_DAILY=7` и `KEEP_WEEKLY=4`; текущий запуск не удаляется.
-  Удаляются только каталоги с именем `YYYYMMDDTHHMMSSZ`.
-- Если пропущенный воскресный запуск `Persistent=true` выполнится в
-  понедельник, его UTC-дата будет понедельником, и недельная копия
-  автоматически не создастся. При необходимости её можно создать вручную:
-  `sudo cp -a /opt/backups/ocenka/daily/<TS> /opt/backups/ocenka/weekly/<TS>`.
-  (Штатный сценарий — воскресный запуск по расписанию.)
+- PG 1,2 TB + 2 full (~0,33–0,5 TB) ≈ 1,53–1,7 TB — впритык, но при текущем
+  коэффициенте сжатия ещё помещается; при 1,4 TB + 2 full (~0,4–0,6 TB) —
+  на грани 1,8 TB;
+- PG 1,5 TB + 2 full (~0,42–0,6 TB) = 1,92–2,1 TB — **не влезает**;
+- auto-pause при 85% HDD (~1,53 TB занято, ~0,27 TB свободно) остановит ADS,
+  но full на ~0,3 TB может уже не поместиться; preflight его пропустит.
+- Вывод: при приближении PG к ~1,2–1,4 TB нужно **off-host хранилище**
+  (внешний диск/S3/сеть) или расширение HDD; иначе останется только core
+  (без ADS bulk) + повторный импорт ADS. Порог 85% выбран с запасом ~15% на
+  служебные нужды и возможный full; 80% — warning, 90% — critical.
+- Не удалять старый том `ocenka_pgdata` (608 MB, SSD) и legacy-бэкапы без
+  отдельного решения.
 
-**Проверка ротации (изолированный корень).** 2026-12-16 выполнен прогон с
-`OCENKA_BACKUP_ROOT=/opt/backups/ocenka-rotation-test` и
-`OCENKA_BACKUP_TS=20261220T000000Z` (воскресенье), с предварительно
-созданными 8 daily и 5 weekly каталогами. Результат: `daily_count=7`,
-`weekly_count=4`, недельная копия создана, старые удалены; тестовый корень
-удалён, реальный `/opt/backups/ocenka` не затронут (осталась 1 daily).
+## 5. Мониторинг бэкапов и диска
 
-**Фактическое состояние на 2026-12-16 14:45 UTC:** `daily` — 3
-(`20261216T140837Z` до ADS, `20261216T143054Z` после ADS,
-`20261216T143919Z` — последний, с актуальным `.env`), `weekly` — 0; первая
-недельная копия появится после запуска в воскресенье 2026-12-20 00:00 UTC
-(03:00 MSK). Ротация 7/4 проверена в изолированном корне (см. выше).
-Ручной запуск 14:39 UTC: `ocenka-backup.service` → `success`, exit 0, 26 с,
-67M; предыдущий 14:30 UTC — 24 с, 60M.
+### 5.1. Heartbeat и health-алерты
 
-## 5. Проверка восстановления
+`backup.sh` обновляет `/mnt/ocenka-data/backups/ocenka/state/status.env`
+(`CORE_LAST_SUCCESS_EPOCH`, `CORE_LAST_STATUS`, `FULL_LAST_SUCCESS_EPOCH`,
+`FULL_LAST_STATUS`, пути, ошибки). `netdata-backup-status.sh` каждую минуту
+читает state и отправляет StatsD-gauges:
 
-Тесты выполнялись на временных объектах, рабочее окружение не изменялось.
-Временные контейнеры/БД удалены.
+- `ocenka.backup.core_age_seconds`, `ocenka.backup.core_last_status`;
+- `ocenka.backup.full_age_seconds`, `ocenka.backup.full_last_status`.
 
-### 5.1. PostgreSQL — полный restore во временный контейнер (PASSED)
+Netdata chart IDs: `statsd_ocenka.backup.core_age_seconds_gauge`,
+`statsd_ocenka.backup.core_last_status_gauge`,
+`statsd_ocenka.backup.full_age_seconds_gauge`,
+`statsd_ocenka.backup.full_last_status_gauge` (dimension `gauge`).
+Health-файл `/etc/netdata/health.d/ocenka-storage.conf` (0644):
 
-**Последний тест (бэкап `20261216T143919Z`, ADS-данные внутри):** дамп
-восстановлен в отдельный контейнер PostgreSQL 16/PostGIS
-(`ocenka-restore-test`, `--network none`, без публикации портов); время
-восстановления — **17–18 с**, `psql` exit 0, stderr пуст. Проверено:
+| Алерт | Chart ID | Условие | every / delay |
+|---|---|---|---|
+| `ocenka_backup_core_failed` | `statsd_ocenka.backup.core_last_status_gauge` | `$gauge < 1` | 1m / up 2m, down 5m |
+| `ocenka_backup_stale` | `statsd_ocenka.backup.core_age_seconds_gauge` | warn `> 93600` (26ч), crit `> 172800` (48ч) | 5m / up 5m, down 15m |
+| `ocenka_backup_full_failed` | `statsd_ocenka.backup.full_last_status_gauge` | `$gauge < 1` (failed или skipped_space) | 5m / up 5m, down 15m |
+| `ocenka_backup_full_stale` | `statsd_ocenka.backup.full_age_seconds_gauge` | warn `> 777600` (9д), crit `> 1382400` (16д) | 5m / up 30m, down 2h |
 
-- список БД: 6 прикладных БД совпал;
-- количество таблиц: `ocenka_control` 18, `ocenka_core` 26,
-  `ocenka_intelligence` 11, `ocenka_market` 27 (14 + 13 `ads_*`),
-  `ocenka_report` 7, `ocenka_valuation` 8 — всего **97 таблиц**, совпало;
-- **сверка по всем таблицам:** количество строк вычислено двумя независимыми
-  способами — (а) подсчётом строк в `COPY`-блоках самого дампа (81 630 строк)
-  и (б) `count(*)` в восстановленном кластере. Все **96 не-extension таблиц**
-  совпали точно; `ocenka_market.spatial_ref_sys` создаётся расширением
-  PostGIS и содержит 8 500 строк (в дампе его данные не копируются). Итого
-  восстановлено **90 130 строк** = 81 630 + 8 500;
-- **ADS-таблицы (dump → restored):** `ads_listings` 27 918 → 27 918,
-  `ads_versions` 24 906 → 24 906, `ads_price_history` 25 147 → 25 147,
-  `ads_actual_checks` 3 015 → 3 015, `ads_import_intervals` 153 → 153,
-  `ads_import_jobs` 12 → 12, `ads_api_requests` 121 → 121,
-  `ads_sources` 7 → 7, `ads_categories` 10 → 10, `ads_param_defs` 128 → 128,
-  `ads_cursors` 6 → 6, `ads_rate_limit` 1 → 1, `ads_state` 4 → 4;
-- production в момент сверки (14:42 UTC): 90 142 строки, т.е. +12 к снимку
-  бэкапа (живой ADS-импорт; `ads_api_requests` 121 → 123). Остальные
-  ADS-таблицы на тот момент совпадали;
-- роли: 14 = 14, списки совпали (включая `netdata_monitor`);
-- временный контейнер и временные файлы удалены.
+Все — `to: sysadmin` → `SEND_SYSLOG` + `SEND_CUSTOM` → `alerts.log` и
+`journalctl --namespace=netdata`. При пропуске full из-за места `full_last_status=0`
+и растёт `full_age`; алерты сработают. После первого запуска 16:22–16:28 UTC
+все четыре алерта загружены и `CLEAR` (`1 status`, age в секундах).
 
-Ранее, до ADS (бэкап `20261216T140837Z`), тот же тест дал 84 таблицы и
-6 с; с появлением ADS объём вырос до 97 таблиц / 37,8 МБ gz.
+### 5.2. Диск и SMART
 
-**Важные особенности, выявленные при тесте:**
+- `ocenka_disk_root_usage` (`disk_space./`) и `ocenka_disk_data_usage`
+  (`disk_space./mnt/ocenka-data`): warn `>=80%`, crit `>=90%`, every 1m,
+  delay up 5m/down 15m; формула `$used*100/($avail+$used)` (как stock).
+- `ocenka_sdb_smart_status` (`smartctl.device_sdb_type_sat_smart_status`,
+  `$failed > 0`, crit), `ocenka_sdb_smart_temperature` (warn 50°C/crit 55°C),
+  `ocenka_sdb_smart_pending` (`current_pending_sector > 0`),
+  `ocenka_sdb_smart_reallocated` (`reallocated_sector_ct > 0`),
+  `ocenka_sdb_smart_offline_uncorrectable` (`offline_uncorrectable > 0`).
+- В Netdata также есть stock `disk_space_usage` на `disk.space` (первый
+  warning при 90%, далее гистерезис 80%; crit 98% и avail<5 GB). Наши алерты
+  дают явные 80/90 для `/` и `/mnt/ocenka-data`; на 90% возможны два
+  уведомления (stock + custom) — это ожидаемо.
+- Проверка доставки: временные selftest-алерты на тех же chart ID (16:25–16:26
+  UTC) подняли WARNING для диска, SMART sdb и backup-графиков; записи в
+  `alerts.log` и syslog подтверждены; selftest-файл удалён, Netdata
+  перезапущен, активных алертов нет (warning 0, critical 0 на 16:37 UTC).
+  Актуальные значения: `/` 5.30%, HDD 0.10%, SMART sdb PASSED,
+  34–35°C, pending/reallocated/offline = 0.
 
-1. PostGIS-образ при первом старте поднимает временный сервер, загружает
-   расширения, останавливает его и запускает финальный сервер. `pg_isready`
-   успевает ответить на временном сервере; нужно дождаться **второй** строки
-   `database system is ready to accept connections` в `docker logs` (или
-   `PostgreSQL init process complete; ready for start up.`). Иначе restore
-   обрывается `FATAL: terminating connection due to administrator command`.
-2. `pg_dumpall` сохраняет членство `GRANT pg_monitor TO netdata_monitor ...
-   GRANTED BY ocenka_admin`. При восстановлении под **другим** суперпользователем
-   (например, `restore_admin`) PostgreSQL выдаёт `permission denied to grant
-   privileges as role "ocenka_admin"`. Проверенная процедура: инициализировать
-   временный кластер с тем же `POSTGRES_USER=ocenka_admin` и исключить из
-   потока дублирующую строку `CREATE ROLE ocenka_admin;` (роль уже создана
-   образом). Остальной дамп восстанавливается с `ON_ERROR_STOP=1` без ошибок.
-3. Restore в **существующий** кластер поверх данных не проверялся и не
-   рекомендуется: `pg_dumpall` рассчитан на чистый кластер (роли/БД уже
-   существуют). Для аварийного восстановления используйте новый том/кластер.
+### 5.3. Disk guard — авто-пауза ADS при >85%
 
-Проверенная команда (адаптировать `<TS>`; если `POSTGRES_SUPERUSER` в `.env`
-отличается от `ocenka_admin`, заменить имя суперпользователя во всех
-командах ниже; пароль не требуется — trust только внутри временного
-контейнера без сети):
+`scripts/server/ocenka-disk-guard.sh` + `ocenka-disk-guard.timer` (каждые 5 мин,
+root). Логика:
+
+1. `df` для `/` и `/mnt/ocenka-data`; если любой **> 85%** (порог
+   `OCENKA_DISK_GUARD_THRESHOLD`), идёт в внутренний API market
+   (`127.0.0.1:8083/internal/v1/ads/overview`) с service token из `.env`
+   (curl-config во временном 0600-файле, токен не в argv/логах) и tenant UUID
+   (из `CORE_DEFAULT_TENANT_ID` или первый не-nil tenant в `ocenka_control`).
+2. Читает `import.paused`. Если уже `true` — **no-op**, ничего не пишет.
+3. Иначе `POST /internal/v1/ads/control {"action":"pause"}`; проверяет
+   `paused==true`; пишет причину в `/var/backups/ocenka-alerts/alerts.log`
+   (`name=ocenka_disk_guard`, значения `/=…%`, `/mnt/ocenka-data=…%`) и в
+   syslog (`logger`), завершает работу. **Авто-resume отсутствует** — после
+   разбора/освобождения места импорт возобновляется вручную (админ-панель
+   «Импорт объявлений» → старт, либо `POST /api/v1/market/ads/control
+   {"action":"start"}` / внутренний control). Пока использование >85%, guard
+   снова поставит паузу после ручного старта.
+4. Если API недоступен/ошибка — пишет `ERROR`-строку в `alerts.log`, exit 1;
+   повтор через 5 мин.
+
+**Live-проверка (согласована с ведущим) 2026-12-16 16:28:35–16:28:38 UTC:**
+запуск с `OCENKA_DISK_GUARD_THRESHOLD=0` (принудительно; боевой порог 85%):
+`paused false` → pause → `paused true`, `pause_reason=manual`, в `alerts.log`
+добавлена строка `ocenka_disk_guard`; повторный запуск — `ADS already paused
+(reason=manual); no-op`, новых строк в `alerts.log` нет; затем `{"action":"start"}`
+→ `paused=false`, `ads_state.paused=false`, `worker_heartbeat` обновился,
+backfill `pages 131→132`, `rows 132000`, импорт продолжился. `market` не
+перезапускался. Штатный запуск таймера 16:30 UTC: `/` 5.30%, HDD 0.10% —
+действий нет. Порог 85% согласован с алертами 80/90 и запасом под full:
+на 85% HDD свободно ~0,27 TB.
+
+## 6. Проверка восстановления
+
+Все тесты — во временных контейнерах/БД, production не изменялся; временные
+объекты удалены. Полный код сверки — в истории задачи; ниже — методика и
+фактические результаты.
+
+### 6.1. PostgreSQL — core (PASSED, 2026-12-16 16:29 UTC)
+
+Бэкап `daily/20261216T162807Z/postgres/pg_dumpall.sql.gz` (123 257 B gz).
+Восстановление в `ocenka-restore-core` (`--network none`, PostGIS 16-3.4,
+`POSTGRES_USER=ocenka_admin`, trust, ждём две готовности) — **7 с, exit 0,
+stderr пуст**. Результат:
+
+- 99 таблиц после restore (93 в дампе + 6 исключённых ADS с пустыми данными);
+  **все 99 совпали** с ожидаемыми: 92 non-extension таблицы — точно по `COPY`
+  (1 160 строк), 6 ADS bulk = **0**, `spatial_ref_sys` = 8 500 (создаётся
+  PostGIS, в дампе 0);
+- ADS-метаданные восстановлены: `ads_sources` 7, `ads_categories` 10,
+  `ads_param_defs` 128, `ads_import_jobs` 35, `ads_import_intervals` 503,
+  `ads_backfill_scans` 7, `ads_state` 6, `ads_rate_limit` 1, `ads_cursors` 6;
+  `ads_versions`/`ads_listings`/`ads_price_history`/`ads_version_extras`/
+  `ads_actual_checks`/`ads_api_requests` — 0;
+- роли: 14 = 14, списки совпали (включая `netdata_monitor`).
+
+**Смысл:** core восстанавливает рабочую систему, пользователей, лицензии,
+шаблоны, настройки и ADS-метаданные, но **не** bulk-историю ADS. После такого
+restore ADS-история пуста; её нужно импортировать заново (или использовать
+full-бэкап). `ads_backfill_scans`/`ads_state` восстанавливаются как в снимке;
+перед запуском ADS на восстановленном кластере проверить/сбросить состояние
+выгрузки (иначе воркер может продолжить с сохранённого курсора).
+
+### 6.2. PostgreSQL — full (PASSED, 2026-12-16 16:30 UTC)
+
+Бэкап `weekly/20261216T162314Z/postgres/pg_dumpall.sql.gz` (138 647 228 B gz).
+Восстановление в `ocenka-restore-full` (те же условия) — **49 с, exit 0,
+stderr пуст**. Результат:
+
+- 99 таблиц; **все 98 non-extension таблиц совпали с дампом точно** по
+  `COPY`-строкам (287 474 строки в дампе); `spatial_ref_sys` — 8 500
+  (extension); итого восстановлено 295 974 строки;
+- ADS-данные восстановлены (снимок 16:23 UTC): `ads_versions` 140 205,
+  `ads_listings` 60 481, `ads_price_history` 79 611, `ads_version_extras` 2 663,
+  `ads_actual_checks` 3 015, `ads_import_intervals` 496, `ads_import_jobs` 34,
+  `ads_api_requests` 500, `ads_backfill_scans` 7; (production на 16:32 UTC уже
+  больше — живой backfill);
+- роли: 14 = 14, списки совпали; временный контейнер удалён.
+
+**RPO ADS ≤ 7 дней** (при условии, что weekly full выполнился). Полный restore
+проверен на текущем объёме; на 199 млн строк время/место не измерялись —
+ожидаемо десятки минут–часы и ~0,2–0,35 TB gz.
+
+### 6.3. Как восстановить PostgreSQL
+
+Только в **чистый** кластер/новый том; restore поверх существующего не
+проверялся и не рекомендуется. Порядок (адаптировать `<TS>` и `POSTGRES_USER`):
 
 ```bash
 REPO=/opt/ocenka
-LATEST=$(find /opt/backups/ocenka/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
+DUMP=/mnt/ocenka-data/backups/ocenka/weekly/<TS>/postgres/pg_dumpall.sql.gz   # full
+# или .../daily/<TS>/postgres/pg_dumpall.sql.gz                               # core
 NAME=ocenka-restore-test
 docker rm -f "$NAME" 2>/dev/null || true
-
 docker run -d --name "$NAME" --network none \
   -e POSTGRES_HOST_AUTH_METHOD=trust \
   -e POSTGRES_USER=ocenka_admin -e POSTGRES_DB=postgres \
   postgis/postgis:16-3.4
-
-# ждём завершения init (две готовности в логе), а не только pg_isready
+# ждать ДВЕ строки 'database system is ready to accept connections' (PostGIS init)
 for i in $(seq 1 60); do
   cnt=$(docker logs "$NAME" 2>&1 | grep -c 'database system is ready to accept connections' || true)
-  if [ "$cnt" -ge 2 ] && docker exec "$NAME" pg_isready -U ocenka_admin -d postgres -q; then break; fi
+  [ "$cnt" -ge 2 ] && docker exec "$NAME" pg_isready -U ocenka_admin -d postgres -q && break
   sleep 1
 done
-
-gzip -dc "$LATEST/postgres/pg_dumpall.sql.gz" \
-  | grep -vx 'CREATE ROLE ocenka_admin;' \
+sudo gzip -dc "$DUMP" | grep -vx 'CREATE ROLE ocenka_admin;' \
   | docker exec -i "$NAME" psql -U ocenka_admin -d postgres -v ON_ERROR_STOP=1 -q
-
-# сверка (пример)
-docker exec -i "$NAME" psql -U ocenka_admin -d postgres -Atc \
-  "SELECT datname FROM pg_database WHERE datname LIKE 'ocenka_%' ORDER BY 1"
-docker exec -i "$NAME" psql -U ocenka_admin -d ocenka_market -Atc \
-  "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog','information_schema')"
-
-docker rm -f "$NAME"   # только временный контейнер!
 ```
 
-Для аварийного восстановления на чистом сервере: развернуть compose-стек с
-**новым** томом PostgreSQL, не запуская прикладные сервисы, поднять
-`postgres` с `POSTGRES_USER` из `.env` и восстановить дамп тем же способом
-(исключив дублирующий `CREATE ROLE`), затем запустить остальные сервисы.
-Полный disaster-recovery прогон на реальном стеке не выполнялся.
+Особенности: PostGIS init (две готовности); `GRANT pg_monitor ... GRANTED BY
+ocenka_admin` требует инициализировать временный кластер тем же
+суперпользователем и исключить дублирующий `CREATE ROLE`; `spatial_ref_sys`
+создаётся расширением (8 500 строк); для аварийного DR — новый том/кластер,
+не запуская прикладные сервисы, затем восстановить дамп и поднять стек.
+Полный DR на реальном стеке не выполнялся.
 
-### 5.2. ClickHouse — восстановление непустых таблиц (PASSED)
+### 6.4. ClickHouse, MinIO, секреты
 
-**Последний тест (бэкап `20261216T143919Z`):** в отдельную временную БД
-`market_restore_test` восстановлены все пять непустых таблиц данных по схеме
-из `schema.sql` и Native-файлам. Результат (restored = physical = `FINAL`):
+- **ClickHouse:** новые бэкапы содержат только `schema.sql` + `tables.tsv`;
+  данных нет. Это проекция PG/ADS; после восстановления PostgreSQL нужно
+  поднять стек/ADS и пересобрать проекцию/агрегаты (ADS replay + штатный
+  `RebuildAggregates`/`RebuildDimensions`; полный rebuild-скрипт для 199 млн
+  строк не проверялся). Старые Native-снимки CH (до 15:16 UTC) есть в legacy
+  `/opt/backups/ocenka`; старый тест restore пяти таблиц (14:39 UTC) проходил,
+  но к новой схеме не относится. RTO/RPO CH определяются PG/ADS; полный
+  restore всего `market` не измерялся.
+- **MinIO:** проверены `gzip -t`, `tar -tzf` (106/138 записей) и наличие
+  `.minio.sys/format.json`; полный restore в новый MinIO не выполнялся.
+- **Секреты/конфиги:** `sha256sum -c SHA256SUMS` для core и full — OK;
+  `gzip -t` дампов — OK; `secrets/` и `configs/` root-only. Восстановление:
+  `secrets/env` → `/opt/ocenka/.env` (0600); `secrets/dex-config.generated.yaml`
+  → `infrastructure/identity/dex/config.generated.yaml`; `configs/` — по
+  назначению (Caddy, netdata, systemd); после восстановления проверить/
+  перегенерировать OIDC-секреты при подозрении на утечку.
 
-| Таблица | Native-файл gz, B | row-counts.tsv (физ. до дампа) | restored physical/FINAL | production FINAL на момент теста |
-|---|---:|---:|---:|---:|
-| `listings_current` | 1 602 470 | 25 657 | **24 906** | 25 026 → 25 939 (росло) |
-| `listings_history` | 27 151 724 | 31 872 | **27 870** | 28 308 → 29 229 (росло) |
-| `observation_registry` | 2 208 777 | 33 845 | **24 906** | 25 026 → 25 939 (росло) |
-| `market_aggregates` | 301 137 | 2 736 | **2 736** | 2 736 = 2 736 |
-| `market_dimensions` | 35 304 | 243 | **243** | 243 = 243 |
-
-- `listings_history`/`listings_current`/`observation_registry` — непустые
-  ADS-данные; распределение `listings_history` по источникам: `ads:cian`
-  20 954, `ads:yandex_realty` 2 494, `ads:youla` 2 120, `ads:sob` 1 682,
-  `ads:avito` 620.
-- Восстановление вставкой Native прошло за 0–2 с на таблицу; суммарно ~4 с.
-- `production FINAL` на момент теста немного больше restored и растёт —
-  ADS-импорт продолжался. `market_aggregates` и `market_dimensions` совпали
-  точно (на момент теста импорт в них не писал).
-- Тестовая БД удалена (`SHOW DATABASES` → `default`, `market`, системные);
-  production не изменялась (только живой ADS-импорт).
-- **Почему restored меньше `row-counts.tsv`:** `listings_*` и
-  `observation_registry` — `ReplacingMergeTree`; физический `count()` до
-  дампа включает дубликаты, которые удаляются фоновыми merge. Контрольный
-  опыт с `SYSTEM STOP MERGES` показал, что в Native-дампе ровно **27 870**
-  строк `listings_history` и **24 906** `listings_current`, т.е. restored
-  равен содержимому дампа и `FINAL`; потерь нет. Для проверки используйте
-  `FINAL`; `row-counts.tsv` — физический счётчик до дампа.
-- Ранее (до ADS) проверялись `schema_migrations` (11 → 11) и пустая
-  `listings_current`: для 0 строк Native-поток пуст, ClickHouse отвечает
-  `NO_DATA_TO_INSERT` — это не повреждение. Сейчас эти таблицы непустые.
-
-Метод (использует `market_migrator` из `.env`, не `market_app`, т.к. нужны
-DDL/DROP; пароли не печатать; для каждой таблицы — DDL из `schema.sql`,
-затем insert Native):
-
-```bash
-cd /opt/ocenka
-set -a; . ./.env; set +a
-export CLICKHOUSE_USER="$CLICKHOUSE_MIGRATOR_USER"
-export CLICKHOUSE_PASSWORD="$CLICKHOUSE_MIGRATOR_PASSWORD"
-LATEST=$(find /opt/backups/ocenka/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
-
-ch() { docker compose exec -T -e CLICKHOUSE_USER -e CLICKHOUSE_PASSWORD -e CLICKHOUSE_DB \
-  clickhouse sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$CLICKHOUSE_DB" --query "$1"' _ "$1" < /dev/null; }
-
-ch "CREATE DATABASE market_restore_test"
-for table in listings_current listings_history observation_registry market_aggregates market_dimensions; do
-  awk -v t="$table" '$0=="-- Table: " t {p=1;next} p&&/^-- Table: /{exit} p{print}' \
-    "$LATEST/clickhouse/schema.sql" \
-    | sed -E "0,/^CREATE TABLE /s/^CREATE TABLE [^ ]+/CREATE TABLE market_restore_test.${table}/" \
-    > "/tmp/ch-${table}.sql"
-  ch "$(cat "/tmp/ch-${table}.sql")"
-  gzip -dc "$LATEST/clickhouse/${table}.native.gz" \
-    | docker compose exec -T -e CLICKHOUSE_USER -e CLICKHOUSE_PASSWORD -e CLICKHOUSE_DB clickhouse \
-        sh -c 'clickhouse-client --user "$CLICKHOUSE_USER" --password "$CLICKHOUSE_PASSWORD" --database "$CLICKHOUSE_DB" --query "INSERT INTO market_restore_test.'"${table}"' FORMAT Native"'
-  ch "SELECT count() FROM market_restore_test.${table} FINAL"
-done
-ch "DROP DATABASE market_restore_test"
-```
-
-Полное восстановление всего `market` в отдельный кластер и замер RTO **не
-выполнялись**; бэкап ClickHouse не является атомарным снимком всего кластера
-(таблицы читаются последовательно, ADS-импорт продолжает писать). При
-реальном восстановлении: остановить импорт/приложение, создать таблицы из
-`schema.sql`, залить Native-файлы, проверить `FINAL` и выполнить бэкфилл
-агрегатов/переимпорт ADS при необходимости.
-
-### 5.3. MinIO — проверка архива (PASSED, полный restore не выполнялся)
-
-Проверено на последнем бэкапе: `gzip -t` OK; `tar -tzf` читает архив;
-**170 записей**, 19 246 байт gz; распаковка во временный каталог успешна —
-**77 файлов, 332K**, присутствует `.minio.sys/format.json` (232 байта,
-`xl-single`), все шесть бакетов. Полное восстановление в новый MinIO и
-проверка объектов **не выполнялись**.
-
-Ориентир для восстановления (не проверено end-to-end): остановить MinIO,
-сохранить текущий том, развернуть чистый MinIO с теми же `S3_ACCESS_KEY` /
-`S3_SECRET_KEY` из `.env`, распаковать `minio-data.tar.gz` в
-`/bitnami/minio/data` (учитывая UID 1001 в образе; лучше делать внутри
-контейнера/с корректным chown), запустить и проверить бакеты/объекты.
-Не восстанавливать архив поверх живого тома без резервной копии.
-
-### 5.4. Итоговая таблица тестов
+### 6.5. Итог тестов
 
 | Проверка | Результат |
 |---|---|
-| `systemctl start ocenka-backup.service` (14:30 UTC, после ADS) | success, exit 0, 24 с, 60M (`20261216T143054Z`) |
-| `systemctl start ocenka-backup.service` (14:39 UTC, последний) | success, exit 0, 26 с, 67M (`20261216T143919Z`), `.env` с `OCENKA_BIND_ADDR`/ADS-кредами |
-| `sha256sum -c SHA256SUMS` | все 14 файлов OK |
-| PostgreSQL restore (последний бэкап, temp container) | PASSED: 6 БД, 97 таблиц; 96 non-extension row counts совпали с дампом точно; `spatial_ref_sys` 8 500 (extension); 90 130 строк; ADS-таблицы 1:1; 14 ролей; 17–18 с |
-| PostgreSQL production на момент сверки | 90 142 строки (+12 к снимку; живой ADS-импорт) |
-| ClickHouse restore (5 непустых таблиц) | PASSED: current 24 906, history 27 870, observation 24 906, aggregates 2 736, dimensions 243; native rows = FINAL; production FINAL больше на живой прирост; test DB удалена |
-| ClickHouse `row-counts.tsv` vs Native | физический count до дампа > Native/FINAL из-за `ReplacingMergeTree`; контроль с `SYSTEM STOP MERGES` подтвердил 27 870/24 906 строк в дампе |
-| ClickHouse пустая таблица (до ADS) | Native 0 строк не вставляется (`NO_DATA_TO_INSERT`) — ожидаемо, не повреждение |
-| MinIO | архив читается, 170 записей, 19 246 B, 6 бакетов, 77 файлов/332K; полный restore не тестировался |
-| Ротация/недельная копия | PASSED в изолированном корне: 7 daily, 4 weekly, воскресная копия |
-| Реальный недельный бэкап | ещё не создавался; первый — воскресенье 2026-12-20 00:00 UTC |
+| core backup 16:28 UTC | success, 17 с, 488K; 6 БД, 14 ролей; bulk ADS data исключены |
+| core restore temp PG | PASSED, 7 с; 99 таблиц; 6 ADS bulk = 0; ADS metadata; 14 ролей; `spatial_ref_sys` 8500 |
+| full backup 16:23 UTC | success, 34 с, 133M; PG dump 138 647 228 B; CH schema-only; MinIO 138 entries |
+| full restore temp PG | PASSED, 49 с; 98 non-extension таблиц точно; 295 974 строки; ADS 140 205/60 481/79 611…; 14 ролей |
+| `sha256sum -c` / `gzip -t` | OK для core и full |
+| CH data backup | не выполняется по дизайну; только schema; restore данных не тестировался |
+| MinIO | архив целостен; полный restore не тестировался |
+| disk/SMART/backup алерты | selftest WARNING доставлены в `alerts.log`+syslog; боевые CLEAR; активных нет |
+| disk-guard | live pause→no-op→resume; `paused false/true/false`; backfill продолжился; market не перезапускался |
+| weekly full по расписанию | первый — 2026-12-20 01:00 UTC; пока был только ручной |
 
-## 6. Восстановление секретов
+## 7. ADS backfill, ETA и влияние на бэкапы
 
-- `secrets/env` → `/opt/ocenka/.env` (`chmod 600`, владелец `igor` или root;
-  compose читает файл). Не коммитить.
-- `secrets/dex-config.generated.yaml` → 
-  `/opt/ocenka/infrastructure/identity/dex/config.generated.yaml` (`0644`,
-  как требует bootstrap для чтения контейнером; содержит секреты — не
-  коммитить).
-- После восстановления на новом хосте проверить/при необходимости
-  перегенерировать OIDC-секреты и пароли; секреты из бэкапа считать
-  скомпрометированными при утечке.
-- `netdata_monitor` и его пароль входят в `pg_dumpall`; DSN для Netdata
-  хранится отдельно в `/etc/netdata/go.d/postgres.conf` (в бэкап не входит).
-
-## 7. Проверка после бэкапа
+- Прогресс: `ads_backfill_scans` (SQL) и админ-панель «Администрирование →
+  Импорт объявлений» (`GET /api/v1/market/ads/overview`, поле `backfill`;
+  `progress_percent` = `rows_received / expected_rows × 100`, `pages`, `scans`).
+- Команды:
 
 ```bash
-LATEST=$(find /opt/backups/ocenka/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
-echo "$LATEST"
-cat "$LATEST/MANIFEST.txt"
-(cd "$LATEST" && sha256sum -c SHA256SUMS)
-gzip -t "$LATEST/postgres/pg_dumpall.sql.gz" "$LATEST/minio/minio-data.tar.gz"
-tar -tzf "$LATEST/minio/minio-data.tar.gz" | head
-cat "$LATEST/clickhouse/row-counts.tsv"
-sudo journalctl -u ocenka-backup.service -n 40 --no-pager
+cd /opt/ocenka; set -a; . ./.env; set +a
+docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -c \
+ "SELECT category_id,status,pages,rows_received,rows_new,rows_updated,next_start_id,started_at,updated_at FROM ads_backfill_scans ORDER BY category_id"
+docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -Atc \
+ "SELECT key,value FROM ads_state WHERE key IN ('paused','backfill_expected_rows','backfill_upper_id','worker_heartbeat') ORDER BY key"
+curl -sS http://127.0.0.1:8083/metrics | grep -E '^market_ads_(import_paused|queue_failed|queue_pending|listings_total)'
 ```
 
-`MANIFEST.txt` содержит timestamp, hostname, commit, число БД/ролей, список
-таблиц ClickHouse, число записей MinIO, retention и предупреждение о секретах.
+- Состояние на 16:32 UTC: идёт категория 2 (`running`), **157 страниц /
+  157 000 строк** за 1 514,5 с; `rows_new` 21 141, `rows_updated` 133 704,
+  `rows_skipped` 2 155; `next_start_id` 183 634 023; `backfill_expected_rows`
+  199 450 000; `backfill_upper_id` 690 916 446; `paused=false`.
+  `market_ads_listings_total` 66 083; `success_rate_24h` 98.6%;
+  `queue_failed` 0; `queue_pending` 0.
+- Наблюдаемая скорость: 5,2–7,5 страниц/мин; средняя с 16:06:47 —
+  **6,2 страниц/мин** (≈8,95 млн строк/сутки при 1000 строк/странице).
+  Всего страниц: 199 450 000 / 1000 ≈ **199 450**.
+  - при 6,2 стр/мин: всего ≈ **22,3 суток**; категория 2 (≈70% строк,
+    ~139,6 млн) — ~15,6 суток; категории 3–8 — ~6,7 суток;
+  - при 7,0–7,5 стр/мин: всего ≈ 18,5–19,8 суток;
+  - при 5,2 стр/мин: всего ≈ 26,6 суток.
+  Оценка ведущего 14–18 суток исходила из 5–6 с/страницу; фактически
+  наблюдается ~8–12 с/страница (rate limit `ADS_MIN_INTERVAL_SECONDS=6` +
+  обработка/запись). **Ориентир: ~3–3,5 недели всего, категория 2 — ~2–2,5
+  недели**; ETA зависит от rate limit/429 и скорости записи, обновлять по
+  `ads_backfill_scans`.
+- Влияние на бэкапы: full weekly (RPO ADS 7 дней) конкурирует с backfill за
+  HDD I/O; запускать в 01:00 UTC в воскресенье; при PG ~1,4 TB full может не
+  поместиться — тогда ADS RPO = повторный импорт (ETA выше), а HDD guard
+  остановит импорт на 85%. До завершения backfill PG растёт ~1 GB/15–20 мин
+  (на 16:32: 1 123 MB); следить за HDD и `/` (CH). Не удалять старый том PG.
 
-## 8. Ограничения и что осталось
+## 8. Ограничения и риски
 
-- **Нет off-host копии и шифрования.** Бэкапы на том же SSD; нужна
-  репликация во внешнее хранилище (S3/rsync/лента) и шифрование.
-- **Секреты.** `.env` (включая `ADS_API_TOKEN`), Dex config, хеши ролей
-  PostgreSQL, MinIO `.root_*`/`.minio.sys`; каталог root-only, но при
-  копировании вовне нужно шифрование и контроль доступа.
-- **RPO до 24 ч**, WAL-архивирования/потоковой репликации нет.
-- **ClickHouse:** бэкап — данные таблиц + DDL, без системных БД/пользователей;
-  таблицы читаются последовательно, поэтому при активном ADS-импорте это не
-  единый атомарный снимок (PG-дамп, напротив, консистентен). Полный restore
-  всего `market` в отдельный кластер и RTO не измерялись.
-- **ClickHouse `row-counts.tsv`:** хранит физический `count()` до дампа; для
-  `ReplacingMergeTree` он не равен логическому `FINAL` (см. §1.2 и §5.2).
-  Для сверки восстановления использовать `FINAL`; в будущем — добавить
-  колонку `FINAL` в `row-counts.tsv`.
-- **MinIO:** полный restore не проверялся; архив содержит служебные данные
-  `.minio.sys` и root-маркеры.
-- **ADS-импорт продолжает писать** во время бэкапа; production-счётчики после
-  снимка растут, поэтому сверять восстановленное с production «сейчас» можно
-  только с учётом живого прироста (в тесте PG: +12 строк, CH: +19…+235 строк
-  по трём таблицам за несколько минут).
-- **PostgreSQL:** восстановление проверено на временном контейнере; полный
-  disaster-recovery на реальном стеке и restore в существующий кластер не
-  выполнялись. Учтены особенности PostGIS init и `GRANTED BY ocenka_admin`.
-- **Недельная копия** в реальном каталоге появится только после воскресного
-  запуска; пропущенный воскресный запуск, перенесённый на понедельник, не
-  создаёт weekly автоматически (см. §4).
-- **Конфиги мониторинга/systemd/Caddy** в бэкап не входят; их нужно
-  восстанавливать из репозитория/документации (или добавить в бэкап/IaC).
-- **Нет алерта о неуспешном бэкапе/устаревании**; контроль пока ручной
-  (`journalctl -u ocenka-backup.service`, `find daily`).
-- **Скрипт и units не закоммичены** — коммит выполняет ведущий. На сервере
-  файлы лежат в рабочем дереве `/opt/ocenka/scripts/server/`.
+1. **Нет off-host копий.** PG и новые бэкапы — на одном HDD `/mnt/ocenka-data`;
+   потеря диска/сервера уничтожит оба. Нужен внешний носитель/S3/сеть +
+   шифрование. Legacy-бэкапы на SSD — только старый снимок (219M), не замена.
+2. **RPO ADS до 7 дней, а не 24 ч.** Daily core не содержит bulk ADS; weekly
+   full может быть пропущен при нехватке места (см. §4.5). В худшем случае
+   ADS-историю придётся импортировать заново (~3–3,5 недели).
+3. **ClickHouse данные не бэкапятся.** Восстановление — через PG/ADS и
+   пересборку проекции; end-to-end rebuild на 199 млн строк не проверялся; CH
+   на SSD растёт, поэтому алерты `/` и auto-pause 85% обязательны.
+4. **WAL/PITR/репликации нет.** RPO операционных данных — до 24 ч; при
+   ежедневном полном дампе на 1,4 TB время/нагрузка вырастут; для строгого RPO
+   нужен WAL-архив + base backup на отдельный носитель (pgBackRest/WAL-G) и
+   перезапуск PG для `archive_mode` — отдельная задача, сейчас не делалось.
+5. **Full preflight может пропустить бэкап.** Это защита от переполнения HDD;
+   алерты `ocenka_backup_full_failed`/`full_stale` известят. Нужен план
+   расширения/off-host; не отключать preflight без альтернативы.
+6. **Full dump — тяжёлый и секретный:** содержит все ADS-данные, хеши ролей,
+   MinIO-маркеры; только root/0600, шифрование при выносе. Full-дамп на
+   ~1,2–1,6 TB ожидаемо 0,2–0,35 TB gz и часы; restore и RTO на таком объёме
+   не измерялись.
+7. **Core — не полный бэкап.** Он не заменяет full для ADS; после restore
+   ADS-история пуста, `ads_backfill_scans`/`ads_state` из снимка могут
+   продолжить старый курсор — проверить/сбросить перед запуском.
+8. **Auto-pause — ручной resume.** При >85% guard поставит паузу и напишет
+   причину; сам не возобновит. Если причина — временный всплеск, после
+   очистки/роста HDD нужно вручную запустить импорт; при всё ещё >85% guard
+   снова остановит. Мониторить `ocenka_disk_guard` в `alerts.log` и
+   `journalctl -u ocenka-disk-guard`. Guard зависит от доступности market и
+   service token; при ошибке API пишет ERROR и повторяет через 5 мин.
+9. **Alerts:** disk 80/90; stock disk alert тоже сработает на 90% (возможны
+   дубли); SMART-алерты — порог температуры 50/55°C (текущие 34–35°C);
+   backup-алерты зависят от heartbeat-таймера и StatsD; при остановленном
+   Netdata heartbeat-графики устаревают. `health.d` подхватывается только после
+   рестарта Netdata.
+10. **Старые артефакты:** `/opt/backups/ocenka` (219M) и том `ocenka_pgdata`
+    (608M) сохранены; новый скрипт их не трогает. Не удалять без решения.
+11. **Скрипты/units/health-конфиги не закоммичены** (коммит — ведущий);
+    `configs/` в бэкапе фиксирует их состояние на момент снимка.
 
-## 9. Созданные/изменённые файлы
+## 9. Следующие шаги
 
-Репозиторий (новые файлы, не закоммичены):
+1. Организовать off-host/второй носитель под бэкапы (шифрованный S3/диск) до
+   приближения PG к ~1,2–1,4 TB; проверить полный restore на объёме.
+2. Рассмотреть WAL-архивирование + base backup (pgBackRest/WAL-G) на
+   отдельный носитель для RPO < 24 ч и PITR; потребуется перезапуск PG и место.
+3. После завершения ADS backfill: проверить `ads_backfill_scans` (все `done`),
+   размеры PG/CH, прогнать full restore на актуальном объёме, пересчитать
+   бюджет HDD и при необходимости расширить/вынести бэкапы.
+4. Проверить rebuild ClickHouse из PG/ADS на отдельном стенде и зафиксировать
+   RTO; при необходимости — периодический Native-снимок только малых таблиц
+   (`market_aggregates`, `market_dimensions`) или отказ от него.
+5. Проверить полный MinIO restore и восстановление `configs/` на чистом хосте.
+6. Следить за `ocenka_disk_guard`/`ocenka_backup_full_*`; при пропуске full —
+   не отключать preflight, а освобождать место/выносить бэкапы.
+7. После стабилизации — off-host алертинг (внешний мониторинг) и проверка
+   восстановления по расписанию (раз в квартал).
 
-- `scripts/server/backup.sh`
-- `scripts/server/ocenka-backup.service`
-- `scripts/server/ocenka-backup.timer`
-- `scripts/server/netdata-docker-restarts.sh` (см. SERVER_INFRA §5.3)
-- `scripts/server/ocenka-docker-restarts.service`
-- `scripts/server/ocenka-docker-restarts.timer`
-- `docs/infrastructure/SERVER_INFRA.md`
-- `docs/runbooks/SERVER_BACKUP.md`
+## 10. Созданные/изменённые файлы
+
+Репозиторий (новые/изменённые, не закоммичены; коммит — ведущий):
+
+- `scripts/server/backup.sh` (tiered core/full);
+- `scripts/server/ocenka-backup-full.service`, `.timer`;
+- `scripts/server/netdata-backup-status.sh`,
+  `ocenka-backup-status.service`, `.timer`;
+- `scripts/server/ocenka-disk-guard.sh`,
+  `ocenka-disk-guard.service`, `.timer`;
+- `scripts/server/netdata-ads-backfill-watch.sh`,
+  `ocenka-ads-backfill-watch.service`, `.timer` — stall-алерт ADS backfill
+  (см. SERVER_INFRA §5.8);
+- `scripts/server/ocenka-backup.service`, `.timer` (без изменений, daily core);
+- `docs/infrastructure/SERVER_INFRA.md`, `docs/runbooks/SERVER_BACKUP.md`.
 
 Сервер:
 
-- `/opt/backups/ocenka/{daily,weekly}/…`; `/opt/backups` `0700 root`.
-- `/opt/ocenka/scripts/server/{backup.sh,netdata-docker-restarts.sh}`.
-- `/etc/systemd/system/{ocenka-backup,ocenka-docker-restarts}.{service,timer}`.
-- `/etc/systemd/journald.conf.d/ocenka.conf`.
-- `/etc/netdata/go.d/{postgres.conf,httpcheck.conf,prometheus.conf}`,
-  `/etc/netdata/go.d/sd/docker.conf`.
-- `/etc/netdata/health_alarm_notify.conf` (изменён; исходник сохранён в
-  `/var/backups/ocenka-monitoring/health_alarm_notify.conf.before-20261216`).
-- `/etc/netdata/health.d/ocenka-ads.conf` — ADS health-алерты (см. SERVER_INFRA).
-- `/var/backups/ocenka-alerts/alerts.log` (`root:netdata 0660`).
-- `/opt/backups/ocenka/daily/{20261216T140837Z,20261216T143054Z,20261216T143919Z}`
-  (3 daily, 126M суммарно; weekly пока 0).
+- `/mnt/ocenka-data/backups/ocenka/{daily,weekly,state}/…` (HDD);
+- `/opt/ocenka/scripts/server/{backup.sh,netdata-backup-status.sh,ocenka-disk-guard.sh,…}`;
+- `/etc/systemd/system/ocenka-{backup,backup-full,backup-status,disk-guard,docker-restarts}.{service,timer}`;
+- `/etc/netdata/health.d/ocenka-storage.conf` (новый), `ocenka-ads.conf`;
+- `/etc/netdata/health_alarm_notify.conf` (изменён ранее; бэкап оригинала в
+  `/var/backups/ocenka-monitoring/`); `alerts.log` — новые записи guard/selftest;
+- `/etc/systemd/journald.conf.d/ocenka.conf`;
+- HDD: `/dev/sdb1` ext4 `/mnt/ocenka-data`, fstab UUID
+  `67c87210-ec4d-4a99-9ad5-c9e035370f4f`, `noatime`; PG bind
+  `/mnt/ocenka-data/postgres`; старый том `ocenka_pgdata` (608M) сохранён.
 
-> На момент последней проверки серверный checkout — commit `ee4cfd1`
-> (`feat(ads): rebuild analytics; auth pause on params`); фикс report/LAN bind —
-> `9bfacf4`. Наши новые файлы (scripts/server, docs) остаются
-> незакоммиченными в рабочем дереве.
+> На 16:33 UTC серверный checkout — commit `3bde5de`
+> (`fix(ads): throttle analytics during backfill`); наши новые файлы не
+> закоммичены. Legacy-бэкапы `/opt/backups/ocenka` (219M) и старый том PG
+> сохранены.

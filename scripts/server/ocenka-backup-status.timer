@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish Ocenka backup status to Netdata every minute
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=10s
+Unit=ocenka-backup-status.service
+
+[Install]
+WantedBy=timers.target

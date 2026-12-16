@@ -1,8 +1,11 @@
 # Инфраструктура сервера Ocenka (SERVER_INFRA)
 
-> Аудит и настройка выполнены 2026-12-16 (UTC). Все значения ниже — фактические
-> результаты команд на сервере `serverjoski`; там, где значение может меняться,
-> указано «на момент аудита». Пароли и токены в документ не включены.
+> Аудит и настройка выполнены 2026-12-16 (UTC); разделы о HDD, переносе
+> PostgreSQL, бэкапах, disk-guard и полной выгрузке ADS обновлены 16:40 UTC
+> после переезда PG на `/mnt/ocenka-data` и запуска backfill (~199,45 млн
+> версий). Все значения ниже — фактические результаты команд на сервере
+> `serverjoski`; там, где значение может меняться, указано «на момент аудита».
+> Пароли и токены в документ не включены.
 >
 > Связанные документы: [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md) (бэкапы и
 > восстановление), `docs/runbooks/MONITORING.md` (профиль Prometheus/Grafana для
@@ -15,15 +18,20 @@
   `Etc/UTC` (NTP активен). Адрес в LAN: `192.168.0.28/24`.
 - CPU: Intel Xeon E5-2680 v4, 14 ядер / 28 потоков; RAM 61 GiB; swap 8 GiB
   (`/swap.img`).
-- Диск: SSD `sda` 476.9G (KINGSTON), LVM root 466G, занято 20G, свободно 427G
-  (5%). Второй диск `sdb` 1.8T (ST2000VX008, NTFS) **не смонтирован и не
-  использовался**; в `/etc/fstab` записи для него нет.
-- Ocenka развёрнута в `/opt/ocenka` (ветка `main`, commit `ee4cfd1`); 12
-  контейнеров Docker Compose, все `healthy`. ADS-импорт задеплоен и работает:
-  в PostgreSQL `ocenka_market` 13 таблиц `ads_*`, в ClickHouse `market.*`
-  ненулевые данные (`listings_history` 31 872 / `listings_current` 25 657 /
-  `observation_registry` 33 845 в `row-counts.tsv` бэкапа 14:39 UTC;
-  `market_aggregates` 2 736, `market_dimensions` 243).
+- Диски: SSD `sda` 476.9G (KINGSTON), LVM root 466G, занято 26G, свободно
+  421G (6%). Второй диск `sdb` 1.8T (ST2000VX008) отформатирован в **ext4**,
+  смонтирован в `/mnt/ocenka-data` (`rw,noatime`, fstab UUID
+  `67c87210-ec4d-4a99-9ad5-c9e035370f4f`), занято 1,8G, свободно 1,7T (1%).
+  На HDD перенесён PostgreSQL (`POSTGRES_DATA_DIR=/mnt/ocenka-data/postgres`,
+  bind в контейнер); старый том `ocenka_pgdata` (608M, SSD) сохранён.
+- Ocenka развёрнута в `/opt/ocenka` (ветка `main`, commit `3bde5de`); 12
+  контейнеров Docker Compose, все `healthy`. ADS-импорт задеплоен; **идёт
+  полная выгрузка через `startid`**: на 16:32 UTC категория 2, 157 страниц /
+  157 000 строк из ожидаемых 199 450 000 (≈0,08%), ETA ~3–3,5 недели
+  (подробно §5.8). PostgreSQL вырос: `ocenka_market` 1 123 MB, весь кластер
+  ~1,7 GB на диске; ClickHouse `market` 2,4 GB (SSD). В PG 13 таблиц `ads_*`
+  + `ads_backfill_scans`/`ads_version_extras`; в CH данные растут
+  (`listings_history` 113 982 строки / 89,66 MiB на 16:15 UTC).
 - Web: <http://192.168.0.28:8080> (Caddy), слушает **только LAN IP**
   `192.168.0.28:8080` (`OCENKA_BIND_ADDR=192.168.0.28`; коммит `9bfacf4`).
   Проверено: `/healthz` → 200, OIDC discovery → 200, `/api/v1/me` без сессии
@@ -31,22 +39,33 @@
 - Netdata 2.13.0: нативно, `127.0.0.1:19999`; с LAN — только через Caddy на
   <http://192.168.0.28:19998> с basic auth (`admin`; пароль —
   `/home/igor/ocenka-secrets.txt`, в документе не приводится).
-- Бэкапы: `/opt/backups/ocenka`, `ocenka-backup.timer` (03:00 Europe/Moscow =
-  00:00 UTC), 7 daily / 4 weekly. После ADS выполнены бэкапы 14:30 и 14:39 UTC
-  (60M и 67M); восстановление PostgreSQL и ClickHouse с ADS-данными проверено,
-  см. [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md).
+- Бэкапы: **tiered на HDD** `/mnt/ocenka-data/backups/ocenka`: daily core
+  (PG без bulk ADS-данных + MinIO + секреты + конфиги + CH schema, 488K, 7
+  daily) и weekly full PG (все данные + MinIO/секреты/конфиги + CH schema,
+  133M, 2 weekly). `ocenka-backup.timer` — 03:00 MSK (00:00 UTC);
+  `ocenka-backup-full.timer` — вс 04:00 MSK (01:00 UTC). RPO: операционные
+  данные ≤24 ч, bulk ADS ≤7 дней (или повторный импорт), CH данные не
+  бэкапятся (проекция). Восстановление core и full PostgreSQL проверено
+  16:29–16:30 UTC; детали и ограничения — [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md).
+  Legacy `/opt/backups/ocenka` (219M, 4 daily старого формата с CH Native)
+  сохранён и не обновляется.
 - Мониторинг ADS: 15 графиков `prometheus_ocenka_market.market_ads_*`
-  (значения обновляются; `listings_total` растёт, `success_rate_24h` 100,
-  `queue_pending` 0–6, `import_paused`=0, `queue_failed`=0). Добавлены и
-  проверены health-алерты `ocenka_ads_import_paused` и
-  `ocenka_ads_queue_failed` (§5.6).
-- Алерты на момент последней проверки (14:44 UTC): **активных нет**
-  (`normal` 317, `warning` 0, `critical` 0). WARNING по rollback-ratio
-  `ocenka_report` разобран и устранён фиксом `9bfacf4` (§5.6); причина — read-only
-  polling outbox, функционально безопасен, алерт был шумным.
-- Ребут на момент подготовки этого документа не выполнялся; готовность к
-  автозапуску проверена через `systemctl is-enabled`, restart-политики и
-  `Persistent=true` таймеров (§7).
+  + 5 новых `market_ads_backfill_*` (`active`, `pages`, `rows_received`,
+  `progress_percent`, `categories_done`); значения обновляются;
+  `listings_total` 66 083, `success_rate_24h` 98,6%, `queue_pending` 0,
+  `import_paused`=0, `queue_failed`=0 на 16:32 UTC; backfill active=1,
+  pages=189 на 16:37 UTC. Health-алерты `ocenka_ads_import_paused`,
+  `ocenka_ads_queue_failed` (§5.6) и `ocenka_ads_backfill_stalled` (§5.8).
+- Добавлены и проверены storage-алерты (`/` и `/mnt/ocenka-data` 80/90%,
+  SMART `sdb`, backup failed/stale — §5.7), heartbeat бэкапов и disk-guard:
+  при >85% любого из `/` или `/mnt/ocenka-data` ADS ставится на паузу через
+  внутренний control API (без перезапуска market; resume вручную). Live-тест
+  pause/no-op/resume 16:28 UTC прошёл; подробности §5.7.
+- Алерты на 16:37 UTC: **активных нет** (`warning` 0, `critical` 0).
+  WARNING по rollback-ratio `ocenka_report` устранён фиксом `9bfacf4`;
+  WARNING httpcheck 16:06–16:11 UTC был следствием кратковременного рестарта
+  стека при переносе PG и снялся. Ребут сервера выполнен 15:16 UTC
+  (uptime/boot), стек поднят; PG после рестарта 16:06 UTC работает с HDD (§7).
 
 ## 2. Аппаратура, ОС, сеть
 
@@ -71,12 +90,19 @@
 | Диск | Модель/размер | Разметка/монтирование | SMART | Температура | Примечание |
 |---|---|---|---|---|---|
 | `sda` | KINGSTON SKC400S, 476.9G | `sda1` vfat `/boot/efi`, `sda2` ext4 `/boot`, `sda3` LVM → `/` | PASSED | 33°C | Power_On_Hours 20637; Reallocated_Event_Count 0 |
-| `sdb` | ST2000VX008-2DM1, 1.8T | `sdb1` NTFS, **не смонтирован** | PASSED | 32°C | Power_On_Hours ~1h; Reallocated 0, Current_Pending 0, Offline_Uncorrectable 0 |
+| `sdb` | ST2000VX008-2DM1, 1.8T | `sdb1` **ext4**, `/mnt/ocenka-data` (`rw,noatime`) | PASSED | 34°C | Power_On_Hours ~3h; Reallocated 0, Current_Pending 0, Offline_Uncorrectable 0, UDMA_CRC 0 |
 
-Команды: `lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL`, `df -hT`,
-`sudo smartctl -H /dev/sda`, `sudo smartctl -A /dev/sda` (аналогично для `sdb`).
-Диск `sdb` в рамках работ не монтировался, не форматировался и в бэкапы не
-входит.
+`/etc/fstab`: `UUID=67c87210-ec4d-4a99-9ad5-c9e035370f4f /mnt/ocenka-data
+ext4 defaults,noatime 0 2`; `findmnt --verify` — без ошибок; `blkid` UUID
+совпадает. На HDD: `/mnt/ocenka-data/postgres` (PG data dir, 1,7G на 16:31 UTC)
+и `/mnt/ocenka-data/backups/ocenka` (134M). Раньше `sdb` был пустым NTFS без
+mount; ведущий отформатировал его в ext4, перенёс PG и запустил бэкапы.
+Старый том `ocenka_pgdata` (608M) оставлен на SSD как резерв; не удалять.
+
+Команды: `lsblk -o NAME,SIZE,FSTYPE,MOUNTPOINTS,MODEL`, `findmnt -T
+/mnt/ocenka-data -o SOURCE,FSTYPE,OPTIONS,TARGET`, `df -hT`, `sudo smartctl -H
+/dev/sdb`, `sudo smartctl -A /dev/sdb`, `sudo findmnt --verify --verbose`.
+SMART-алерты на `sdb` — §5.7.
 
 ### 2.3. Сеть, UFW, слушающие порты
 
@@ -175,14 +201,34 @@
 healthz/OIDC/`/api/v1/me`, статусы и healthcheck всех контейнеров.
 `docker compose logs --tail=2 core` работает (JSON-логи приложения).
 
-ADS-импорт (коммиты `49cc2a1`, `0c593bb`, `9e8de28`, `ee4cfd1`): в
-`ocenka_market` 13 таблиц `ads_*`; в ClickHouse `market` — ADS-строки
-(`source_code LIKE 'ads:%'`), агрегаты/измерения заполняются. Воркер ADS
-работает, `market /metrics` отдаёт `market_ads_*` (см. §5.4). Числа на
-момент проверки: `ads_listings` 27 918, `ads_versions` 24 906,
-`ads_actual_checks` 3 015, `ads_price_history` 25 147,
-`ads_import_intervals` 153, `ads_import_jobs` 12, `ads_api_requests` 121
-(в бэкапе 14:39 UTC; production продолжает расти).
+### 4.1. PostgreSQL на HDD (перенос 16:06 UTC)
+
+- В `.env`: `POSTGRES_DATA_DIR=/mnt/ocenka-data/postgres`; `compose.yaml`
+  монтирует `${POSTGRES_DATA_DIR:-pgdata}:/var/lib/postgresql/data`
+  (bind `/mnt/ocenka-data/postgres`, `rw=true`). Внутри контейнера `PGDATA` —
+  `/var/lib/postgresql/data`, `df` показывает `/dev/sdb1`; `data_directory` —
+  `/var/lib/postgresql/data`.
+- После рестарта стека 16:06:18 UTC PG поднялась с HDD; 12 контейнеров
+  `healthy`; старый том `ocenka_pgdata` (608M) и его данные не удалялись.
+  Проверка без reboot: `docker inspect` mount + `df` в контейнере +
+  `pg_postmaster_start_time()`; после reboot 15:16 UTC стек/том поднялись,
+  PG на HDD (см. §7).
+- Ёмкость: HDD 1,8T; сейчас PG ~1,7G и 1,7T свободно; при 199,45 млн строк
+  ADS ожидается PG **1,2–1,6 TB** (`ads_versions` уже 1 123 MB БД при 157 тыс.
+  строк; линейная оценка ~1,4 TB), свободного места под бэкапы останется
+  мало — см. §6 и SERVER_BACKUP §4.5. Auto-pause ADS при 85% HDD — §5.7.
+
+### 4.2. ADS-импорт и полная выгрузка
+
+ADS-импорт (коммиты `49cc2a1`, `0c593bb`, `9e8de28`, `ee4cfd1`, `3bde5de`):
+в `ocenka_market` 13 таблиц `ads_*` + `ads_backfill_scans`/`ads_version_extras`;
+в ClickHouse `market` — ADS-строки (`source_code LIKE 'ads:%'`), агрегаты/
+измерения заполняются. Воркер ADS работает, `market /metrics` отдаёт
+`market_ads_*` (см. §5.4). На 16:32 UTC: `market_ads_listings_total` 66 083,
+`success_rate_24h` 98,6%, `import_paused`=0, `queue_failed`=0,
+`queue_pending`=0. Идёт полная выгрузка `startid` (категория 2), прогресс/ETA
+и команды — §5.8; на 16:32 UTC `ocenka_market` 1 123 MB, `ads_versions` уже
+140 205+ строк (бэкап 16:23 UTC), CH 2,4 GB.
 
 ## 5. Мониторинг (Netdata + Caddy)
 
@@ -196,8 +242,9 @@ ADS-импорт (коммиты `49cc2a1`, `0c593bb`, `9e8de28`, `ee4cfd1`): в
   приводится. `caddy validate` → `Valid configuration`.
 - Retention Netdata: tier 0 — 2 GiB / 14d, tier 1 — 1 GiB / 90d, tier 2 —
   1 GiB / 1y; `health log retention = 5d`.
-- Health: `enabled` (по умолчанию yes; в логе `health enabled`); на 14:44 UTC
-  — **317 normal / 0 warning / 0 critical**, активных алертов нет.
+- Health: `enabled` (по умолчанию yes; в логе `health enabled`); на 16:37 UTC
+  - **0 warning / 0 critical**, активных алертов нет (`normal` меняется при
+  рестартах health; смотреть `warning`/`critical`).
 
 ### 5.2. Коллекторы: что реально собирается
 
@@ -438,56 +485,215 @@ Prometheus/Grafana (compose-профиль `compose.monitoring.yaml`) **не
   (`clear_alarm_always` по умолчанию NO); штатный переход WARNING→CLEAR
   уведомляется, что подтверждено `alarm-notify.sh test`.
 
+### 5.7. Storage/SMART/backup-алерты и disk-guard
+
+Файл `/etc/netdata/health.d/ocenka-storage.conf` (0644, требует рестарта
+Netdata). Все алерты — `to: sysadmin` → syslog + `alerts.log`.
+
+| Алерт | Chart ID (`on:`) | Условие | every / delay |
+|---|---|---|---|
+| `ocenka_disk_root_usage` | `disk_space./` | warn `>=80%`, crit `>=90%` | 1m / up 5m, down 15m |
+| `ocenka_disk_data_usage` | `disk_space./mnt/ocenka-data` | warn `>=80%`, crit `>=90%` | 1m / up 5m, down 15m |
+| `ocenka_sdb_smart_status` | `smartctl.device_sdb_type_sat_smart_status` | `$failed > 0` (crit) | 1m / up 1m, down 5m |
+| `ocenka_sdb_smart_temperature` | `smartctl.device_sdb_type_sat_temperature` | warn `>=50°C`, crit `>=55°C` | 1m / up 5m, down 15m |
+| `ocenka_sdb_smart_pending` | `...smart_attr_current_pending_sector` | `$current_pending_sector > 0` | 5m / up 5m, down 15m |
+| `ocenka_sdb_smart_reallocated` | `...smart_attr_reallocated_sector_ct` | `$reallocated_sector_ct > 0` | 5m / up 5m, down 15m |
+| `ocenka_sdb_smart_offline_uncorrectable` | `...smart_attr_offline_uncorrectable` | `$offline_uncorrectable > 0` | 5m / up 5m, down 15m |
+| `ocenka_backup_core_failed` | `statsd_ocenka.backup.core_last_status_gauge` | `$gauge < 1` | 1m / up 2m, down 5m |
+| `ocenka_backup_stale` | `...core_age_seconds_gauge` | warn `>93600` (26ч), crit `>172800` (48ч) | 5m / up 5m, down 15m |
+| `ocenka_backup_full_failed` | `...full_last_status_gauge` | `$gauge < 1` (failed/skipped_space) | 5m / up 5m, down 15m |
+| `ocenka_backup_full_stale` | `...full_age_seconds_gauge` | warn `>777600` (9д), crit `>1382400` (16д) | 5m / up 30m, down 2h |
+
+- Формула диска: `$used*100/($avail+$used)` (как stock). Stock
+  `disk_space_usage` на `disk.space` тоже остаётся (первый warning 90%,
+  гистерезис 80%, crit 98%+avail<5G); на 90% возможны два уведомления.
+- SMART: `sdb` PASSED, 34–35°C, Reallocated/Pending/Offline/CRC = 0
+  (`smartctl -H/-A /dev/sdb`); chart-иды проверены. Backup-метрики приходят
+  от `netdata-backup-status.sh` (`ocenka-backup-status.timer`, раз в минуту) из
+  `/mnt/ocenka-data/backups/ocenka/state/status.env`; значения на 16:32 UTC:
+  core age ~1m, status 1; full age ~3m, status 1 — все четыре `CLEAR`.
+- **Проверка доставки:** временный `zz-ocenka-storage-selftest.conf` с
+  forced-WARNING на тех же chart ID (диск `/`, HDD, SMART status/temp,
+  backup core status/age) поднял 6 WARNING; доставка в `alerts.log` и syslog
+  подтверждена (16:25–16:26 UTC); selftest удалён, Netdata перезапущен,
+  активных алертов нет (warning 0, critical 0 на 16:37 UTC).
+  Важно: selftest-файл должен содержать `every:` — без него алерты не
+  оцениваются (первая попытка не сработала).
+- **Disk guard** (`/opt/ocenka/scripts/server/ocenka-disk-guard.sh`,
+  `ocenka-disk-guard.timer` каждые 5 минут): при использовании `/` **или**
+  `/mnt/ocenka-data` **>85%** (`OCENKA_DISK_GUARD_THRESHOLD`, default 85)
+  читает `GET /internal/v1/ads/overview` (service token + tenant UUID;
+  curl-config во временном 0600-файле, токен не в argv/логах):
+  - `import.paused == true` → no-op (без записи в `alerts.log`);
+  - иначе `POST /internal/v1/ads/control {"action":"pause"}` → проверяет
+    `paused=true`, пишет причину (`name=ocenka_disk_guard`, `value="/=…%,
+    /mnt/ocenka-data=…%"`) в `/var/backups/ocenka-alerts/alerts.log` + syslog;
+  - **resume только вручную** (админ-панель/`POST control {"action":"start"}`);
+    guard никогда не возобновляет импорт. Пока >85%, после ручного старта
+    снова поставит паузу.
+  - API/ошибка → `status=ERROR` в `alerts.log`, exit 1, повтор через 5 мин.
+  85% согласовано с алертами 80/90 и запасом под full (~0,27 TB на 85% HDD).
+- **Live-тест (согласован с ведущим), 16:28:35–16:28:38 UTC:** принудительный
+  порог 0% → guard поставил паузу (`paused=true`, `pause_reason=manual`,
+  запись в `alerts.log`); повторный запуск — `already paused; no-op`, новых
+  записей нет; затем `{"action":"start"}` → `paused=false`,
+  `ads_state.paused=false`, `pages 131→132`, `worker_heartbeat` обновился,
+  импорт продолжился. `market` не перезапускался. Штатный запуск 16:30 UTC:
+  `/` 5.30%, HDD 0.10% — без действий. Строка в `alerts.log` от теста имеет
+  `above 0%` (тестовый порог).
+
+### 5.8. Полная выгрузка ADS (`startid`): прогресс, проверка, ETA
+
+- **Где смотреть:** админ-панель «Администрирование → Импорт объявлений»
+  (`apps/web/js/components/import-panel.jsx`, автообновление 10 с); она
+  использует `GET /api/v1/market/ads/overview` (core proxy), поле `backfill`:
+  `enabled`, `status` (`running|pending|done|failed`), `progress_percent`,
+  `pages`, `rows_received`, `expected_rows`, `scans[]` по категориям. Внутри
+  market — `GET /internal/v1/ads/overview` (нужны service token, tenant,
+  `market.ads`); на 16:37 UTC `progress_percent≈0,095%` (189 000 / 199 450 000).
+  `progress_percent` считается по строкам (`rows_received/expected_rows×100`,
+  не по ID — ID-пространство неравномерно); для `done` — 100%.
+- **Новые метрики/графики market (задеплоены ведущим):**
+  `market_ads_backfill_progress_percent`, `market_ads_backfill_active`,
+  `market_ads_backfill_pages`, `market_ads_backfill_rows_received`,
+  `market_ads_backfill_categories_done`. go.d/prometheus автоматически собрал
+  5 chart ID `prometheus_ocenka_market.market_ads_backfill_*` (проверено на
+  16:34 UTC; значения: active=1, pages=168, rows=168000, progress=0.084,
+  categories_done=0). Отдельная настройка графика не требуется — смотреть в
+  Netdata (`prometheus_ocenka_market.market_ads_backfill_*`); для stall-алерта
+  добавлен производный watchdog (ниже).
+- **SQL-проверка** (безопасно, таблица маленькая):
+
+```bash
+cd /opt/ocenka; set -a; . ./.env; set +a
+docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -c \
+ "SELECT category_id,status,pages,rows_received,rows_new,rows_updated,rows_skipped,next_start_id,last_error,started_at,updated_at FROM ads_backfill_scans ORDER BY category_id"
+docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -Atc \
+ "SELECT key,value FROM ads_state WHERE key IN ('paused','pause_reason','backfill_expected_rows','backfill_upper_id','worker_heartbeat') ORDER BY key"
+```
+
+- **Состояние на 16:32 UTC:** категория 2 — `running`; 157 страниц /
+  157 000 строк / 1 514,5 с; `rows_new` 21 141, `rows_updated` 133 704,
+  `rows_skipped` 2 155; `next_start_id` 183 634 023; `backfill_upper_id`
+  690 916 446; `backfill_expected_rows` 199 450 000; `paused=false`; heartbeat
+  16:32:01 UTC; категории 3–8 — `pending`. В `ads_backfill_scans` 7 строк.
+  На 16:37 UTC: 189 страниц / 189 000 строк, 1 833,3 с; `paused=false`;
+  heartbeat 16:37:20 UTC; `ads_backfill_scans` по-прежнему 7 строк.
+- **ETA.** 1000 строк/страница → всего ~199 450 страниц. Наблюдаемая скорость:
+  5,2–7,5 стр/мин; средняя с 16:06:47 — 6,2 стр/мин (≈8,95 млн строк/сутки).
+  - при 6,2 стр/мин: всего ≈ **22,3 суток**; категория 2 (≈70% строк,
+    ~139,6 млн) — ~15,6 суток; категории 3–8 — ~6,7 суток;
+  - при 7,0–7,5 стр/мин: всего ≈18,5–19,8 суток; при 5,2 — ~26,6 суток.
+  Оценка 14–18 суток предполагала 5–6 с/страницу; фактически ~8–12 с/страница
+  (`ADS_MIN_INTERVAL_SECONDS=6` + запись). **Ориентир: ~3–3,5 недели всего,
+  категория 2 — ~2–2,5 недели**; обновлять по `ads_backfill_scans`/админке.
+  Рост PG: с 578 MB (16:15) до 1 123 MB (16:32); следить за HDD/`/`.
+- **Stall-алерт «active, но progress/pages не растут».** Так как Netdata
+  health не может объединить `active` и `pages` из разных chart ID, добавлен
+  производный watchdog:
+  - `scripts/server/netdata-ads-backfill-watch.sh` +
+    `ocenka-ads-backfill-watch.service/.timer` (каждую минуту, root, :15 с);
+    читает `/metrics`, ведёт state
+    `/mnt/ocenka-data/backups/ocenka/state/ads-backfill-watch.env`, считает
+    `stall_seconds` **только при `active=1` и `progress<100`**; при паузе/
+    завершении/росте pages сбрасывает в 0 (ложных срабатываний на паузе нет).
+    Пишет StatsD: `ocenka.ads.backfill_stall_seconds`,
+    `...active`, `...pages`, `...progress_percent` → chart ID
+    `statsd_ocenka.ads.backfill_*_gauge`; на 16:37 UTC активны, pages=188,
+    stall=0.
+  - Health `/etc/netdata/health.d/ocenka-backfill.conf`:
+    `ocenka_ads_backfill_stalled` на
+    `statsd_ocenka.ads.backfill_stall_seconds_gauge`; warn `> 1800` (30 мин),
+    crit `> 3600` (60 мин); every 1m; delay up 2m/down 5m; `to: sysadmin`.
+    Причина/значение в `alerts.log`+syslog; при активном stall смотреть
+    `ads_backfill_scans`/админку/логи market. Во время паузы `active=0` —
+    stall=0; пауза покрывается `ocenka_ads_import_paused`/guard.
+  - Проверка: selftest на том же chart ID (16:36:22 UTC) → WARNING,
+    `alerts.log`+syslog подтверждены; selftest удалён, Netdata перезапущен,
+    боевой `ocenka_ads_backfill_stalled` `CLEAR` (0 с); симуляция state с
+    `LAST_CHANGE_EPOCH=now-4000` (UDP в discard-порт, без влияния на боевые
+    метрики) дала `stall=4000s`; активных алертов нет.
+- **Риски выгрузки:** 429/сеть/ошибки авторизации могут замедлить или
+  поставить паузу (`paused=true`, `pause_reason`); `ads_backfill_scans.status`
+  `failed` отдельного health-алерта не имеет (смотреть админку/SQL); stall
+  активного backfill ловит `ocenka_ads_backfill_stalled` (30/60 мин); при
+  ошибке `auth` воркер может встать на паузу — `ocenka_ads_import_paused`
+  сработает. Полная выгрузка не должна пересекаться с перезапуском market;
+  при 85% диска guard остановит её. После завершения проверить `status=done`
+  у всех 7 категорий, размеры PG/CH, `ads_versions`/`ads_listings` и бэкапы.
+
 ## 6. Бэкапы (кратко)
 
-- Скрипт: `scripts/server/backup.sh` (на сервере
-  `/opt/ocenka/scripts/server/backup.sh`, 0755); systemd:
-  `ocenka-backup.service` + `ocenka-backup.timer` (enabled).
-- Расписание: `OnCalendar=*-*-* 03:00:00 Europe/Moscow`; сервер в UTC, это
-  `00:00 UTC`; `Persistent=true`. Следующий запуск на момент аудита:
-  `2026-12-17 00:00 UTC` (03:00 MSK).
-- Хранение: `/opt/backups/ocenka/{daily,weekly}/<UTC timestamp>/`,
-  `root:root 0700`, файлы `0600`; 7 daily и 4 weekly (weekly — по воскресеньям).
-- Бэкапы после ADS: `20261216T143054Z` (60M, 24 с) и последний
-  `20261216T143919Z` (67M, 26 с, commit `ee4cfd1`); `SHA256SUMS` проверен.
-  В последнем: PostgreSQL 37 820 908 B gz (6 БД, 14 ролей, 97 таблиц),
-  ClickHouse Native — history 27 151 724 B / current 1 602 470 B /
-  observation 2 208 777 B / aggregates 301 137 B / dimensions 35 304 B,
-  MinIO 19 246 B (170 записей), `secrets/env` 5 395 B (ADS-креды и
-  `OCENKA_BIND_ADDR`). `daily` — 3, `weekly` — 0 (первый weekly — 2026-12-20
-  00:00 UTC), `/opt/backups/ocenka` — 126M. `ingest_staging` исключён.
-- Восстановление проверено: PostgreSQL — 97 таблиц / 96 точных row-count +
-  `spatial_ref_sys` (PostGIS, 8 500), 14 ролей, 17–18 с; ClickHouse — 5
-  непустых таблиц (restored physical=FINAL: 24 906 / 27 870 / 24 906 / 2 736 /
-  243); MinIO — только целостность архива. Детали, нюансы `ReplacingMergeTree`
-  и ограничения — [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md).
+- **Новая tiered-схема** (с 16:22–16:28 UTC): корень
+  **`/mnt/ocenka-data/backups/ocenka`** на HDD (`root:root 0700`, файлы 0600).
+  - **daily core** (`ocenka-backup.timer`, 03:00 MSK = 00:00 UTC): PostgreSQL
+    `pg_dumpall` **без данных bulk ADS** (`ads_versions`, `ads_listings`,
+    `ads_price_history`, `ads_version_extras`, `ads_actual_checks`,
+    `ads_api_requests` — схемы и ADS-метаданные остаются) + MinIO + секреты +
+    36 конфигов + CH schema-only; **7 daily**; `20261216T162807Z` — 488K,
+    PG dump 123 257 B; 17 с.
+  - **weekly full** (`ocenka-backup-full.timer`, вс 04:00 MSK = 01:00 UTC):
+    полный `pg_dumpall` (включая bulk ADS) + MinIO + секреты + конфиги + CH
+    schema-only; **2 weekly**; `20261216T162314Z` — 133M, PG dump
+    138 647 228 B; 34 с; preflight `prev×1.25+50GB`, минимум 180GB, при
+    нехватке удаляет старые weekly и может пропустить full (алерты
+    `full_failed`/`full_stale`).
+  - **ClickHouse данные не бэкапятся** — проекция PG/ADS; только `schema.sql`
+    + `tables.tsv`. **RPO:** операционные данные ≤24 ч; bulk ADS ≤7 дней (или
+    повторный импорт ~3–3,5 недели); CH — из PG/ADS.
+  - **Проверено:** core restore (7 с; 99 таблиц, 6 ADS bulk=0, метаданные и
+    14 ролей совпали); full restore (49 с; 98 non-extension таблиц точно,
+    295 974 строки, ADS 140 205/60 481/79 611, 14 ролей); SHA/gzip OK.
+    MinIO — только целостность архива; CH data restore не тестировался.
+  - Legacy `/opt/backups/ocenka` (SSD, 219M, 4 daily с CH Native) сохранён и
+    не обновляется; старый том `ocenka_pgdata` (608M) не удалён.
+- Алерты: backup failed/stale, диск 80/90, SMART sdb (§5.7); heartbeat
+  `ocenka-backup-status.timer` каждую минуту; все `CLEAR` на 16:32 UTC.
+- Детали, preflight/ёмкость, restore-команды, риски и ETA —
+  [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md).
 
 ## 7. Автозапуск после перезагрузки
 
-Ребут на момент подготовки документа **не выполнялся** (ведущий планирует
-проверку в ближайшее время). Факты готовности:
+**Ребут выполнен 15:16 UTC** (`uptime -s` = `2026-12-16 15:16:00`, `who -b` =
+`system boot 2026-12-16 15:16`; на 16:32 UTC uptime 1:15). После ребута стек
+и том поднялись; в **16:06 UTC** стек был перезапущен для переноса PostgreSQL
+на HDD (PG `pg_postmaster_start_time()` = 16:06:18 UTC; 12 контейнеров
+`healthy`). Во время рестарта стека httpcheck-алерты (`web_healthz`,
+`oidc_discovery`, `api_me`) были WARNING 16:06:14 → CLEAR 16:11:24 UTC —
+ожидаемое поведение, не сбой. Mount/fstab проверены без нового ребута:
+`findmnt` `/dev/sdb1 ext4 rw,noatime /mnt/ocenka-data`, `findmnt --verify` OK;
+PG data dir реально на HDD; старый `ocenka_pgdata` сохранён.
 
-| Юнит/свойство | Статус |
+| Юнит/свойство | Статус на 16:32 UTC |
 |---|---|
 | `docker` | `enabled`; `docker.socket` enabled; `containerd` enabled |
-| `netdata` | `enabled` |
-| `caddy` | `enabled` |
+| `netdata` | `enabled`; активен, health перезапускался для применения алертов |
+| `caddy` | `enabled`; слушает только `192.168.0.28:8080` |
 | `ufw` | `enabled` (правила 22/19998/8080 from LAN) |
-| `smartmontools` | `enabled` |
-| `ocenka-backup.timer` | `enabled`; next run 2026-12-17 00:00 UTC; `Persistent=true` |
-| `ocenka-docker-restarts.timer` | `enabled`; срабатывает каждую минуту |
+| `smartmontools` | `enabled`; SMART `sdb` собирается |
+| `ocenka-backup.timer` | enabled; next 2026-12-17 00:00 UTC; `Persistent=true` |
+| `ocenka-backup-full.timer` | enabled; next 2026-12-20 01:00 UTC |
+| `ocenka-backup-status.timer` | enabled; каждую минуту |
+| `ocenka-disk-guard.timer` | enabled; каждые 5 минут; последний 16:30 UTC |
+| `ocenka-ads-backfill-watch.timer` | enabled; каждую минуту (:15); stall/heartbeat ADS |
+| `ocenka-docker-restarts.timer` | enabled; каждую минуту |
 | Docker restart policy | у всех 12 контейнеров `unless-stopped` |
-| Netdata/Caddy | оба `enabled`; bind/маршруты сохранены в конфигах |
+| `/etc/fstab` | запись `/mnt/ocenka-data` с UUID; смонтирован после ребута |
 | systemd-journald | active; drop-in применён |
 
 Порядок запуска: Docker/Compose поднимает контейнеры с `unless-stopped`;
 Netdata и Caddy стартуют как systemd-сервисы; таймеры — `timers.target`.
+После перезагрузки проверять: `findmnt /mnt/ocenka-data`, `docker compose ps`,
+PG mount (`/mnt/ocenka-data/postgres`), Netdata alarms, таймеры, ADS pause
+state и продолжение backfill.
 
 ## 8. Ограничения и риски
 
-1. **Нет off-host копии бэкапов.** `/opt/backups/ocenka` лежит на том же SSD
-   (`/`); потеря сервера/диска уничтожит и данные, и бэкапы. Нужна
-   репликация в внешнее хранилище и шифрование; внешних ресурсов сейчас нет.
+1. **Нет off-host копии бэкапов.** Новые бэкапы лежат на том же HDD
+   `/mnt/ocenka-data`, что и PostgreSQL; потеря HDD/сервера уничтожит и данные,
+   и бэкапы. Legacy `/opt/backups/ocenka` (219M, до 15:16 UTC) — на SSD, но
+   это старый снимок и не замена. Нужен внешний носитель/S3/сеть + шифрование;
+   внешних ресурсов сейчас нет.
 2. **Секреты в бэкапах.** `secrets/env` (включая `ADS_API_TOKEN`,
    `ADS_API_USER`, `ADS_API_BASE_URL`, `OCENKA_BIND_ADDR`),
    `secrets/dex-config.generated.yaml`, `pg_dumpall` (хеши паролей ролей) и
@@ -508,80 +714,120 @@ Netdata и Caddy стартуют как systemd-сервисы; таймеры 
    попадают в Netdata (используется `json-file`); переключение на journald
    отложено (см. §5.5).
 6. **Rollback WARNING `ocenka_report` — устранён.** Причина и фикс `9bfacf4`
-   описаны в §5.6; активных алертов нет (317 normal / 0 warning / 0 critical
-   на 14:44 UTC). Для будущих регрессий алерт оставлен; stock-порог 2% не
-   менялся. Если появятся другие read-only polling-паттерны, использовать
-   autocommit/read-only соединение, а не `session.commit()` после SELECT.
-7. **`sdb` 1.8T NTFS не смонтирован.** Данные на нём (если есть) не
-   используются и не бэкапятся; в `/etc/fstab` отсутствует. Решение о
-   монтировании/использовании — отдельная задача; в этих работах диск не
-   трогали.
-8. **RPO до 24 часов.** Бэкап раз в сутки; WAL/непрерывная репликация не
-   настроены. Для критичных данных нужен более частый RPO/реплика.
-9. **Проверка восстановления:** PostgreSQL — полный тест на временном
-   контейнере с ADS-данными (97 таблиц, все row counts); ClickHouse —
-   восстановление пяти непустых таблиц в тестовую БД (без полного кластера и
-   замера RTO); MinIO — только целостность архива, полное восстановление не
-   проверялось. См. [SERVER_BACKUP.md](../runbooks/SERVER_BACKUP.md).
-10. **Мониторинговые конфиги не входят в бэкап.** `/etc/netdata/go.d/*`,
-    `/etc/netdata/health.d/ocenka-ads.conf`, `/etc/caddy/Caddyfile`, systemd
-    units не копируются скриптом (копируются только `.env` и Dex config); при
-    восстановлении их нужно восстанавливать из репозитория/документации.
-    Стоит добавить в бэкап или IaC.
-11. **ADS: покрытие алертами.** Настроены только `import_paused > 0` и
-    `queue_failed > 0`. Нет алертов на `market_ads_success_rate_24h < 90`,
-    устаревание `market_ads_last_success_timestamp_seconds`, рост
-    `market_ads_queue_pending` и падение `history_progress_percent`; при
-    необходимости добавить (по chart ID, см. §5.6).
+   описаны в §5.6; активных алертов нет (warning 0 / critical 0 на 16:37 UTC;
+   WARNING httpcheck 16:06–16:11 был от рестарта стека).
+   Для будущих регрессий алерт оставлен; stock-порог 2% не менялся. Если
+   появятся другие read-only polling-паттерны, использовать autocommit/
+   read-only соединение, а не `session.commit()` после SELECT.
+7. **HDD заполнится под PG/бэкапы.** PG при 199,45 млн строк ~1,2–1,6 TB;
+   HDD 1,8 TB, из них ~0,2–0,35 TB нужен на full-дамп, а два weekly-full могут
+   не поместиться уже при PG ~1,2–1,4 TB. Guard остановит ADS на 85%
+   (~1,53 TB), но full может быть пропущен; нужен off-host/расширение HDD.
+   См. SERVER_BACKUP §4.5. Не удалять `ocenka_pgdata`/legacy-бэкапы.
+8. **RPO:** операционные данные — до 24 ч; bulk ADS — до 7 дней (weekly full)
+   или повторный импорт (~3–3,5 недели); CH данные не бэкапятся. WAL/PITR и
+   репликации нет. Full weekly конкурирует с backfill за HDD I/O.
+9. **Проверка восстановления:** core и full PostgreSQL проверены на временных
+   контейнерах (16:29–16:30 UTC; 7 с и 49 с; row counts/роли; см. §6 и
+   SERVER_BACKUP); на 199 млн строк restore не измерялся. ClickHouse: данные
+   не бэкапятся, rebuild из PG/ADS end-to-end не проверялся; MinIO — только
+   целостность архива, полный restore не проверялся. Полный DR на реальном
+   стеке не выполнялся.
+10. **Конфиги теперь входят в бэкап** (`configs/`, 36 файлов: Caddy, netdata,
+    health, go.d, systemd, compose, scripts), но их restore на чистый хост не
+    проверялся; `configs/` содержат секреты (DSN, Caddy hash), root-only.
+    `health.d`/netdata-конфиги по-прежнему меняются вне репозитория.
+11. **ADS: покрытие алертами.** Есть `import_paused`, `queue_failed` (§5.6),
+    `ocenka_ads_backfill_stalled` (active, но нет роста 30/60 мин; §5.8),
+    disk/SMART/backup (§5.7), guard 85%. Нет алертов на
+    `success_rate_24h < 90`, устаревание `last_success_timestamp_seconds`,
+    рост `queue_pending`, падение `history_progress_percent`, `backfill.status
+    failed`; смотреть админку/SQL (§5.8), при необходимости добавить по chart
+    ID. Guard не заменяет алерты: он только ставит паузу.
 12. **Метрики market/valuation.** У market есть ADS- и доменные метрики, но
     нет generic HTTP-метрик; у valuation — только runtime. При необходимости
     добавить middleware.
-13. **ClickHouse-бэкап не атомарен между таблицами** (последовательное
-    чтение при активном ADS-импорте); PG-дамп консистентен. `row-counts.tsv`
-    хранит физический count до дампа (для `ReplacingMergeTree` не равен
-    `FINAL`); для сверки использовать `FINAL`. См. SERVER_BACKUP.
-14. **SMART-алерты.** SMART-статус и температура собираются, но отдельные
-    кастомные пороги/алерты на SMART не настраивались; доступны stock-алерты
-    и дашборд. При росте критичности стоит добавить явные алерты на
-    Reallocated/Pending/температуру.
-15. **Netdata configs и health.d** изменяются вне репозитория; при обновлении
-    Netdata/восстановлении сервера их нужно восстанавливать. Health.d changes
-    требуют перезапуска Netdata.
-16. **Ребут ещё не проверялся** (на момент документа); ведущий планирует
-    тест. После reboot проверить контейнеры, Netdata, Caddy, таймеры,
-    SMART-сбор и веб-порт (только `192.168.0.28:8080`).
+13. **ClickHouse:** данные не бэкапятся (проекция); CH на SSD растёт (2,4 GB
+    на 16:32 UTC; прогноз на 199 млн строк — десятки–сотни GB), контролируется
+    алертами `/` и guard 85%. Старые Native-снимки CH — только в legacy
+    `/opt/backups/ocenka` (до 15:16 UTC). Восстановление CH — через PG/ADS и
+    пересборку; полный rebuild не проверялся.
+14. **SMART-алерты настроены** (`sdb`: статус, температура 50/55°C, pending/
+    reallocated/offline); текущие 34–35°C, все счётчики 0, PASSED. Порог 50°C
+    выбран для HDD; при необходимости калибровать. Алерты требуют рестарта
+    Netdata после изменения `health.d`.
+15. **Netdata configs/health.d** меняются вне репозитория; теперь копируются
+    в бэкап (`configs/`), но восстанавливать их нужно вручную. Health.d
+    changes требуют перезапуска Netdata; selftest-файл без `every:` не
+    оценивается (проверено).
+16. **Ребут проверен 15:16 UTC** (uptime/boot; стек/том поднялись; PG после
+    рестарта 16:06 UTC — на HDD; 12 healthy). Осталось проверить после
+    следующего планового ребута: fstab/mount, PG на HDD, таймеры, Netdata,
+    Caddy, ADS и disk-guard.
+17. **Auto-pause ADS:** guard ставит паузу при >85% и не возобновляет;
+    resume вручную. Возможны ложные срабатывания при кратком всплеске; после
+    очистки — проверить `alerts.log`/журнал и запустить импорт. Guard зависит
+    от market API/service token/tenant; при ошибке — ERROR в `alerts.log` и
+    повтор через 5 мин. Отключение guard — остановить
+    `ocenka-disk-guard.timer` (осознанно, с контролем свободного места).
+18. **Full preflight / ёмкость:** full может быть пропущен при нехватке места
+    (`full_failed`/`full_stale`); это защита от переполнения. В `full`-дампе
+    все ADS-данные + хеши ролей + MinIO-маркеры; только root/0600, шифровать
+    при выносе. Время/место full на 1,2–1,6 TB не измерялись.
+19. **Core — не полный бэкап ADS:** после core-restore ADS bulk пуст;
+    `ads_backfill_scans`/`ads_state` из снимка могут продолжить старый курсор —
+    проверить/сбросить. Для полного восстановления ADS нужен weekly full или
+    повторный импорт.
+20. **Скрипты/units/docs не закоммичены** (коммит — ведущий); legacy
+    `/opt/backups/ocenka` (219M) и `ocenka_pgdata` (608M) сохранены; не
+    удалять без решения.
 
 ## 9. Следующие шаги
 
-1. Настроить TLS для web/Netdata (Caddy); сохранять
-   `OCENKA_BIND_ADDR=192.168.0.28`, добавить defense-in-depth правило в
-   `DOCKER-USER`; проверить доступ из внешней сети.
-2. Настроить off-host репликацию `/opt/backups/ocenka` (шифрование,
-   ротация, отдельные креды) и оповещение о неуспешном бэкапе/устаревании.
-3. Report fix `9bfacf4` проверен: rollback остановился, алерт CLEAR. На
-   будущее — предпочитать autocommit/read-only соединение для read-only
-   polling; следить за `xact_rollback` после изменений в report.
-4. ADS: добавить алерты на `market_ads_success_rate_24h < 90`, устаревание
-   `last_success_timestamp`, рост `queue_pending`/`history_progress`; после
-   завершения импорта проверить `market_aggregates`/`market_dimensions` и
-   графики `market_ads_*`. При необходимости — HTTP-метрики в market/valuation.
-5. Провести плановый reboot-тест (ведущий планирует) и проверить
-   восстановление стека, Netdata, Caddy, таймеров, SMART-сбора, веб-порта
-   (только `192.168.0.28:8080`) и ADS-импорта после перезагрузки.
-6. Добавить в бэкап (или IaC) конфиги `/etc/netdata`, `/etc/caddy`,
-   systemd units, `health.d/ocenka-ads.conf`; провести полный restore-drill
-   MinIO/ClickHouse на отдельном стенде и зафиксировать RTO.
-7. В `row-counts.tsv` добавить логический `FINAL`-счётчик для
-   `ReplacingMergeTree`; проверить полный restore ClickHouse в отдельный
-   кластер (сейчас проверены пять таблиц в тестовой БД) и MinIO end-to-end.
-8. При необходимости — переключить Docker logging driver на journald в
-   окне обслуживания (после проверки `docker compose logs` под journald) или
-   настроить отдельный log-shipper; без Netdata Cloud SSO логи всё равно
-   смотреть через `journalctl`/`docker compose logs`.
+1. **Off-host бэкапы** до приближения PG к ~1,2–1,4 TB: внешний диск/S3/сеть +
+   шифрование; проверить restore full на целевом объёме. Сейчас PG и бэкапы
+   на одном HDD.
+2. **WAL/PITR** (pgBackRest/WAL-G, `archive_mode=on`, base backup на отдельный
+   носитель) — для RPO < 24 ч и защиты от сбоя между full; требует перезапуска
+   PG и места; отдельная задача.
+3. **ADS backfill:** следить за `ads_backfill_scans`/админкой (§5.8); после
+   завершения всех 7 категорий проверить `status=done`, размеры PG/CH, прогнать
+   full restore на актуальном объёме и пересчитать бюджет HDD.
+4. **Disk-guard:** после первых реальных срабатываний проверить причину,
+   освободить место/вынести бэкапы и вручную запустить ADS; не оставлять
+   импорт на паузе без разбора. При необходимости отключить timer — осознанно.
+5. **ClickHouse rebuild** из PG/ADS на отдельном стенде с замером RTO; при
+   необходимости — бэкап только малых таблиц (`market_aggregates`,
+   `market_dimensions`) или отказ от CH-бэкапа как сейчас.
+6. **MinIO и configs restore-drill** на чистом хосте: распаковка MinIO-архива,
+   восстановление `configs/` (Caddy, netdata, systemd); зафиксировать RTO.
+7. **TLS** для web/Netdata; сохранять `OCENKA_BIND_ADDR=192.168.0.28`,
+   добавить defense-in-depth в `DOCKER-USER`; проверить доступ из внешней сети.
+8. **Наблюдаемость ADS:** stall-алерт `ocenka_ads_backfill_stalled` и
+   графики `market_ads_backfill_*` добавлены (§5.8); осталось добавить
+   алерты на `success_rate_24h < 90`, устаревание
+   `last_success_timestamp_seconds`, `queue_pending`, `history_progress_percent`,
+   `backfill` `failed`; HTTP-метрики market/valuation при необходимости.
+   Полный набор backup/disk/SMART-алертов уже есть (§5.7).
+9. **Report:** фикс `9bfacf4` проверен; следить за `xact_rollback`; для
+   read-only polling предпочитать autocommit/read-only соединение.
+10. **Плановый ребут:** предыдущий ребут 15:16 UTC и рестарт 16:06 UTC прошли;
+    при следующем — проверить fstab/mount, PG на HDD, таймеры, Netdata, Caddy,
+    ADS pause/backfill и disk-guard.
+11. **Docker logging:** при необходимости переключить на journald в окне
+    обслуживания или настроить log-shipper; без Netdata Cloud SSO логи всё
+    равно смотреть через `journalctl`/`docker compose logs`.
 
 ## 10. Быстрые команды проверки
 
 ```bash
+# HDD / PG / ёмкость
+findmnt -T /mnt/ocenka-data -o SOURCE,FSTYPE,OPTIONS,TARGET
+df -hT / /mnt/ocenka-data
+sudo docker inspect ocenka-postgres --format '{{range .Mounts}}{{.Source}} -> {{.Destination}}{{"\n"}}{{end}}'
+docker volume inspect ocenka_pgdata --format '{{.Name}} {{.Mountpoint}}'   # сохранён, не удалять
+sudo du -sh /mnt/ocenka-data/postgres /mnt/ocenka-data/backups/ocenka /opt/backups/ocenka 2>/dev/null
+
 # Доступ к Netdata через Caddy (пароль не печатать)
 PW=$(sudo awk -F': ' '/^password:/{print $2; exit}' /home/igor/ocenka-secrets.txt)
 curl -s -o /dev/null -w '%{http_code}\n' http://192.168.0.28:19998/
@@ -590,25 +836,44 @@ ss -ltnp | grep -E ':19999|:19998|:8080'
 
 # Коллекторы и алерты
 curl -sS http://127.0.0.1:19999/api/v1/info | jq '{alarms, collectors: (.collectors|length)}'
-curl -sS http://127.0.0.1:19999/api/v1/charts | jq -r '.charts|keys[]' | grep -E '^(docker_local|smartctl|postgres_ocenka_postgres|httpcheck_ocenka|prometheus_ocenka|systemdunits)'
-curl -sS http://127.0.0.1:19999/api/v1/charts | jq -r '.charts|keys[]' | grep '^prometheus_ocenka_market\.market_ads_' | wc -l  # 15
 curl -sS http://127.0.0.1:19999/api/v1/alarms | jq '.alarms'
-sudo journalctl --namespace=netdata --since '1 hour ago' | grep -E 'ocenka_ads_|ALERT|netdata (WARNING|CRITICAL|CLEAR)'
+curl -sS http://127.0.0.1:19999/api/v1/alarm_log | jq -c '.[]|select(.name|test("^ocenka_(ads|disk|sdb|backup)"))'
+curl -sS http://127.0.0.1:19999/api/v1/charts | jq -r '.charts|keys[]' | grep -E '^(disk_space\.|smartctl\.device_sdb|statsd_ocenka\.backup)' | head -20
+sudo journalctl --namespace=netdata --since '1 hour ago' | grep -E 'netdata (WARNING|CRITICAL|CLEAR)|ocenka_(backup|disk|sdb)'
 
 # ADS: живые значения
 curl -sS http://127.0.0.1:8083/metrics | grep -E '^market_ads_(import_paused|queue_failed|queue_pending|listings_total|success_rate_24h|history_progress_percent) '
-curl -sS --get 'http://127.0.0.1:19999/api/v1/data' \
-  --data-urlencode 'chart=prometheus_ocenka_market.market_ads_listings_total' \
-  --data-urlencode 'after=-120' --data-urlencode 'points=4' --data-urlencode 'format=json' | jq '.data'
+
+# ADS backfill: SQL и админка (см. §5.8)
+cd /opt/ocenka; set -a; . ./.env; set +a
+docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -c \
+ "SELECT category_id,status,pages,rows_received,next_start_id,updated_at FROM ads_backfill_scans ORDER BY category_id"
+# браузер: http://192.168.0.28:8080 → Администрирование → Импорт объявлений
+# API: GET /api/v1/market/ads/overview (нужна сессия/право market.ads)
+# метрики/графики: curl -sS http://127.0.0.1:8083/metrics | grep '^market_ads_backfill_'
+# Netdata: prometheus_ocenka_market.market_ads_backfill_*; stall:
+curl -sS http://127.0.0.1:19999/api/v1/alarms | jq '.alarms'
+sudo cat /mnt/ocenka-data/backups/ocenka/state/ads-backfill-watch.env
+sudo journalctl -u ocenka-ads-backfill-watch.service -n 10 --no-pager
+
+# Disk guard: dry-run (ничего не меняет) и журнал
+sudo OCENKA_DISK_GUARD_DRY_RUN=1 OCENKA_DISK_GUARD_THRESHOLD=0 /opt/ocenka/scripts/server/ocenka-disk-guard.sh
+sudo journalctl -u ocenka-disk-guard.service -n 20 --no-pager
+sudo tail -5 /var/backups/ocenka-alerts/alerts.log
+# Ручной resume после разбора (админка → старт; или через control API с токеном/tenant)
 
 # Веб-порт должен слушать только LAN IP
 ss -ltnp | grep ':8080'
 nft list ruleset 2>/dev/null | grep -E '8080' | head -5
 
-# Бэкапы и таймеры
+# Бэкапы, heartbeat, таймеры
 systemctl list-timers --all --no-pager | grep -E 'ocenka|NEXT'
 sudo journalctl -u ocenka-backup.service -n 50 --no-pager
-find /opt/backups/ocenka -maxdepth 3 -type f -printf '%s %p\n' | sort -k2
+sudo journalctl -u ocenka-backup-full.service -n 50 --no-pager
+sudo cat /mnt/ocenka-data/backups/ocenka/state/status.env
+DC=$(sudo find /mnt/ocenka-data/backups/ocenka/daily -mindepth 1 -maxdepth 1 -type d -name '20*T*Z' | sort | tail -1)
+(cd "$DC" && sudo sha256sum -c SHA256SUMS)
+sudo find /mnt/ocenka-data/backups/ocenka -maxdepth 3 -type f -printf '%s %p\n' | sort -k2
 
 # Логи
 sudo journalctl --namespace=netdata --since '1 hour ago' | grep -E 'ALERT|netdata (WARNING|CRITICAL|CLEAR)'

@@ -1,0 +1,17 @@
+[Unit]
+Description=Ocenka disk guard: pause ADS import when disk usage is above threshold
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+After=docker.service network.target
+Wants=docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/opt/ocenka/scripts/server/ocenka-disk-guard.sh
+Nice=10
+TimeoutStartSec=60s
+SyslogIdentifier=ocenka-disk-guard
+StandardOutput=journal
+StandardError=journal
