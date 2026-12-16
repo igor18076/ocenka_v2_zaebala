@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"ocenka/libs/go/httpx"
-	"ocenka/services/market/internal/search"
 )
 
 // handleAnalyticsSeries — POST /internal/v1/analytics/series: ряды по месяцам и
@@ -18,19 +17,7 @@ func (a *API) handleAnalyticsSeries(w http.ResponseWriter, r *http.Request) {
 	p := principal(r)
 	ctx, cancel := a.queryContext(r)
 	defer cancel()
-	domainReq, _, err := a.Search.BuildAnalyticsRequest(ctx, p.TenantID, search.Request{
-		Domain: body.Domain,
-		Scope:  body.Scope,
-		Sort:   []string{"observed_at_desc"},
-		Limit:  1,
-		Filters: search.Filters{
-			PropertyType: body.Filters.PropertyType,
-			DealType:     body.Filters.DealType,
-			ObservedFrom: body.Filters.ObservedFrom,
-			ObservedTo:   body.Filters.ObservedTo,
-			Currency:     body.Filters.Currency,
-		},
-	})
+	domainReq, _, err := a.Search.BuildAnalyticsRequest(ctx, p.TenantID, analyticsSearchRequest(body))
 	if err != nil {
 		writeErr(w, r, err)
 		return
