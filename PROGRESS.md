@@ -204,7 +204,8 @@
 - **Транспорт** ещё не загружен; в снимке только `domain=real_estate`.
 - **v4 нормализации (18:51 UTC):** обнаружено, что JSON-числа
   `24.600000000000001` не матчились с «24.6 сот.» в заголовке → unverified
-  (provider 251633378: 24.6 / 28 455 ₽/м² вместо 2460 м² / 284.55 ₽/м²).
+  (provider 251633378: было 24.6 / 28 455 ₽/м²; после v4-обработки по
+  unit-тесту — 2460 м² / 284.55 ₽/м²; repair идёт по UUID-порядку).
   `areaNumberPattern` округляет число до 2 знаков; `CurrentNormalizationVersion=4`;
   renormalizeBatch обрабатывает землю v2 → v4 и repair v3 unverified → v4,
   успешные v3 не трогает; verify pending = земля v2 + v3 unverified. На 18:52:
