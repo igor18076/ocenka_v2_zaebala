@@ -166,11 +166,15 @@ func (s *Store) LogRequest(ctx context.Context, m RequestMeta) {
 	if len(errText) > 1000 {
 		errText = errText[:1000]
 	}
+	started := m.StartedAt
+	if started.IsZero() {
+		started = time.Now()
+	}
 	if _, err := s.pool.Exec(ctx, `
 		INSERT INTO ads_api_requests
 			(requested_at, method, params, http_status, api_code, duration_ms, rows, outcome, error)
-		VALUES (now(), $1, $2, $3, $4, $5, $6, $7, $8)`,
-		m.Method, params, m.HTTPStatus, m.APICode, int(m.Duration/time.Millisecond), m.Rows, m.Outcome, errText); err != nil {
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+		started.UTC(), m.Method, params, m.HTTPStatus, m.APICode, int(m.Duration/time.Millisecond), m.Rows, m.Outcome, errText); err != nil {
 		s.log.Warn("ads request log insert failed", "error", err)
 	}
 }

@@ -232,3 +232,79 @@ func TestBatchForVersionsDeterministic(t *testing.T) {
 	c := batchForVersions([]*Normalized{v1, v2})
 	require.NotEqual(t, a, c, "изменение содержимого меняет batch")
 }
+
+func TestNormalizeHumanReadableParams(t *testing.T) {
+	// Фактический формат ответа API (например, cian): params с названиями.
+	raw := json.RawMessage(`{
+		"id": 690908334, "avitoid": "337805208", "source_id": 4, "type": "sale",
+		"time": "2026-12-16 16:05:17", "price": 14200000, "cat1_id": 1, "cat2_id": 2,
+		"title": "2-к кв. Самарская область, Самара Волжский просп., 45 (61.4 м²)",
+		"city": "Самарская область, Самара", "city1": "Самара", "region": "Самарская область",
+		"coords": {"lat": "53.210258", "lng": "50.120783"},
+		"params": {
+			"Тип объявления": "Продам",
+			"Площадь": 61.4,
+			"Количество комнат": 2,
+			"Этаж": 5,
+			"Этажей в доме": 12,
+			"Тип дома": "Кирпичный",
+			"Вид объекта": "Вторичка",
+			"Площадь кухни": 9.5,
+			"Жилая площадь": 37
+		}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "apartment", n.PropertyType)
+	require.Equal(t, "sale", n.DealType)
+	require.NotNil(t, n.AreaM2)
+	require.Equal(t, "61.4", n.AreaM2.String())
+	require.NotNil(t, n.Rooms)
+	require.Equal(t, 2, *n.Rooms)
+	require.NotNil(t, n.PricePerM2)
+	require.NotNil(t, n.Floor)
+	require.Equal(t, 5, *n.Floor)
+	require.Equal(t, "Кирпичный", n.WallMaterial)
+	require.Equal(t, "61.4", n.Attributes["Площадь"])
+	require.Equal(t, "2", n.Attributes["Количество комнат"])
+	require.Equal(t, "Самарская область", n.Region)
+	require.Equal(t, "Самара", n.City)
+	require.NotContains(t, n.QualityFlags, "missing_area")
+	require.NotContains(t, n.QualityFlags, "missing_rooms")
+	require.NotContains(t, n.QualityFlags, "unknown_deal")
+}
+
+func TestNormalizeTitleFallback(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": 10, "avitoid": "100", "source_id": 4, "time": "2026-12-16 10:00:00",
+		"price": 9000000, "nedvigimost_type_id": 1, "cat1_id": 1, "cat2_id": 2,
+		"region": "Москва", "city1": "Москва",
+		"title": "Студия, 24.5 м², 3/9 эт.",
+		"coords": {"lat": 55.7, "lng": 37.6}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, n.AreaM2)
+	require.Equal(t, "24.5", n.AreaM2.String())
+	require.Contains(t, n.QualityFlags, "area_from_title")
+	require.NotNil(t, n.Rooms)
+	require.Equal(t, 0, *n.Rooms)
+	require.Equal(t, "true", n.Attributes["studio"])
+	require.Contains(t, n.QualityFlags, "rooms_from_title")
+}
+
+func TestTitleParsers(t *testing.T) {
+	v, ok := titleArea("2-к кв. ... (61.4 м²)")
+	require.True(t, ok)
+	require.Equal(t, "61.4", v)
+	rooms, studio, ok := titleRooms("2-к кв. ...")
+	require.True(t, ok)
+	require.False(t, studio)
+	require.Equal(t, 2, rooms)
+	rooms, studio, ok = titleRooms("Студия, 24.5 м²")
+	require.True(t, ok)
+	require.True(t, studio)
+	require.Equal(t, 0, rooms)
+	_, ok = titleArea("Квартира без площади")
+	require.False(t, ok)
+}

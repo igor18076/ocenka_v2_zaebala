@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,15 +23,20 @@ import (
 // mskLocation — московское время (UTC+3, без перехода на летнее время).
 var mskLocation = time.FixedZone("MSK", 3*3600)
 
+// CurrentNormalizationVersion — версия правил нормализации. При изменении
+// правил увеличивается; воркер переобрабатывает сохранённые raw-версии.
+const CurrentNormalizationVersion = 2
+
 // Normalized — результат нормализации одного объявления-версии.
 type Normalized struct {
-	SourceID     int
-	SourceCode   string
-	Avitoid      string
-	ProviderID   string
-	VersionMonth time.Time
-	ObservedAt   time.Time
-	APITime      string
+	NormalizationVersion int
+	SourceID             int
+	SourceCode           string
+	Avitoid              string
+	ProviderID           string
+	VersionMonth         time.Time
+	ObservedAt           time.Time
+	APITime              string
 
 	SourceCreatedAt *time.Time
 	SourceUpdatedAt *time.Time
@@ -217,22 +223,23 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 	versionMonth := time.Date(observedMSK.Year(), observedMSK.Month(), 1, 0, 0, 0, 0, time.UTC)
 
 	n := &Normalized{
-		SourceID:     sourceID,
-		SourceCode:   sourceCodeByID(sourceID),
-		Avitoid:      avitoid,
-		ProviderID:   strings.TrimSpace(asString(src["id"])),
-		VersionMonth: versionMonth,
-		ObservedAt:   observedAt,
-		APITime:      apiTimeRaw,
-		CategoryID:   asInt(src["cat2_id"]),
-		Cat1ID:       asInt(src["cat1_id"]),
-		Cat2ID:       asInt(src["cat2_id"]),
-		PriceKind:    domain.PriceOffer,
-		Currency:     "RUB",
-		IsActive:     true,
-		Raw:          sanitizeRaw(src, 0),
-		Attributes:   map[string]string{},
-		QualityFlags: []string{},
+		NormalizationVersion: CurrentNormalizationVersion,
+		SourceID:             sourceID,
+		SourceCode:           sourceCodeByID(sourceID),
+		Avitoid:              avitoid,
+		ProviderID:           strings.TrimSpace(asString(src["id"])),
+		VersionMonth:         versionMonth,
+		ObservedAt:           observedAt,
+		APITime:              apiTimeRaw,
+		CategoryID:           asInt(src["cat2_id"]),
+		Cat1ID:               asInt(src["cat1_id"]),
+		Cat2ID:               asInt(src["cat2_id"]),
+		PriceKind:            domain.PriceOffer,
+		Currency:             "RUB",
+		IsActive:             true,
+		Raw:                  sanitizeRaw(src, 0),
+		Attributes:           map[string]string{},
+		QualityFlags:         []string{},
 	}
 	if n.CategoryID <= 0 {
 		n.CategoryID = n.Cat1ID
@@ -302,6 +309,25 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 	params, _ := src["params"].(map[string]any)
 	roles := extractParamRoles(params, defs)
 	n.Attributes = buildAttributes(params, defs, roles)
+	// Фолбэк из заголовка: часть источников не отдаёт площадь/комнаты в params.
+	if strings.TrimSpace(roles["area"]) == "" {
+		if v, ok := titleArea(n.Title); ok {
+			roles["area"] = v
+			n.Attributes["Площадь (из заголовка)"] = v
+			n.addFlag("area_from_title")
+		}
+	}
+	if strings.TrimSpace(roles["rooms"]) == "" {
+		if v, isStudio, ok := titleRooms(n.Title); ok {
+			if isStudio {
+				roles["rooms"] = "Студия"
+				n.Attributes["studio"] = "true"
+			} else {
+				roles["rooms"] = strconv.Itoa(v)
+			}
+			n.addFlag("rooms_from_title")
+		}
+	}
 	if p2, ok := src["params2"].(map[string]any); ok {
 		for k, v := range p2 {
 			if s := strings.TrimSpace(asString(v)); s != "" {
@@ -409,26 +435,27 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 
 	// Нормализованная проекция для хранения/повторной обработки.
 	n.Normalized = map[string]any{
-		"version_month":  versionMonth.Format("2006-01"),
-		"observed_at":    observedAt.Format(time.RFC3339),
-		"category_id":    n.CategoryID,
-		"property_type":  n.PropertyType,
-		"deal_type":      n.DealType,
-		"price":          decimalString(n.Price),
-		"price_per_m2":   decimalString(n.PricePerM2),
-		"area_m2":        decimalString(n.AreaM2),
-		"rooms":          n.Rooms,
-		"floor":          n.Floor,
-		"floors_total":   n.FloorsTotal,
-		"year_built":     n.YearBuilt,
-		"region":         n.Region,
-		"city":           n.City,
-		"coords":         map[string]any{"lat": n.Lat, "lon": n.Lon},
-		"attributes":     n.Attributes,
-		"quality_score":  n.QualityScore,
-		"quality_flags":  n.QualityFlags,
-		"listing_id":     n.ListingID(),
-		"observation_id": n.ObservationID(),
+		"normalization_version": CurrentNormalizationVersion,
+		"version_month":         versionMonth.Format("2006-01"),
+		"observed_at":           observedAt.Format(time.RFC3339),
+		"category_id":           n.CategoryID,
+		"property_type":         n.PropertyType,
+		"deal_type":             n.DealType,
+		"price":                 decimalString(n.Price),
+		"price_per_m2":          decimalString(n.PricePerM2),
+		"area_m2":               decimalString(n.AreaM2),
+		"rooms":                 n.Rooms,
+		"floor":                 n.Floor,
+		"floors_total":          n.FloorsTotal,
+		"year_built":            n.YearBuilt,
+		"region":                n.Region,
+		"city":                  n.City,
+		"coords":                map[string]any{"lat": n.Lat, "lon": n.Lon},
+		"attributes":            n.Attributes,
+		"quality_score":         n.QualityScore,
+		"quality_flags":         n.QualityFlags,
+		"listing_id":            n.ListingID(),
+		"observation_id":        n.ObservationID(),
 	}
 	if b, merr := json.Marshal(n.Normalized); merr == nil {
 		n.NormalizedJSON = b
@@ -605,6 +632,40 @@ func asIntOK(v any) (int, bool) {
 	return 0, false
 }
 
+var (
+	titleAreaRe    = regexp.MustCompile(`(\d+(?:[.,]\d+)?)\s*(?:м²|м2|кв\.?\s*м)`)
+	titleRoomsKomn = regexp.MustCompile(`(?i)(\d+)\s*-?\s*комн`)
+	titleRoomsK    = regexp.MustCompile(`(?i)(\d+)\s*-\s*к(?:\.|\s|$)`)
+)
+
+// titleArea вытаскивает площадь из заголовка вида «2-к. квартира, 54 м²».
+func titleArea(title string) (string, bool) {
+	m := titleAreaRe.FindStringSubmatch(title)
+	if len(m) < 2 {
+		return "", false
+	}
+	return strings.ReplaceAll(m[1], ",", "."), true
+}
+
+// titleRooms вытаскивает комнаты из заголовка; студия возвращается отдельно.
+func titleRooms(title string) (int, bool, bool) {
+	low := strings.ToLower(title)
+	if strings.Contains(low, "студия") {
+		return 0, true, true
+	}
+	for _, re := range []*regexp.Regexp{titleRoomsKomn, titleRoomsK} {
+		m := re.FindStringSubmatch(title)
+		if len(m) < 2 {
+			continue
+		}
+		v, err := strconv.Atoi(m[1])
+		if err == nil && v >= 1 && v <= 20 {
+			return v, false, true
+		}
+	}
+	return 0, false, false
+}
+
 func parsePositive(v string) (float64, bool) {
 	s := strings.TrimSpace(strings.ReplaceAll(v, ",", "."))
 	if s == "" {
@@ -766,17 +827,33 @@ func dealFromParams(rawParams any) int {
 	if !ok {
 		return 0
 	}
-	for _, key := range []string{"param_1943", "param_2517", "param_3000"} {
-		v := strings.ToLower(strings.TrimSpace(asString(params[key])))
+	check := func(v string) int {
+		v = strings.ToLower(strings.TrimSpace(v))
 		switch {
-		case strings.Contains(v, "продам"):
+		case strings.Contains(v, "продам"), strings.Contains(v, "продажа"):
 			return 1
-		case strings.Contains(v, "сдам"):
+		case strings.Contains(v, "сдам"), strings.Contains(v, "аренда"):
 			return 2
 		case strings.Contains(v, "куплю"):
 			return 3
 		case strings.Contains(v, "сниму"):
 			return 4
+		}
+		return 0
+	}
+	// Сначала — известные ключи (коды и человекочитаемые названия).
+	for key, raw := range params {
+		kl := strings.ToLower(strings.TrimSpace(key))
+		if kl == "тип объявления" || kl == "param_1943" || kl == "param_2517" {
+			if d := check(asString(raw)); d > 0 {
+				return d
+			}
+		}
+	}
+	// Фолбэк: значение «Тип объявления» могло прийти под другим ключом.
+	for _, raw := range params {
+		if d := check(asString(raw)); d > 0 {
+			return d
 		}
 	}
 	return 0
@@ -854,12 +931,20 @@ func extractParamRoles(params map[string]any, defs map[string]string) map[string
 	for _, key := range codes {
 		code := codeFromParamKey(key)
 		role := staticParamRoles[code]
+		name := ""
+		if defs != nil {
+			name = defs[code]
+		}
+		// Реальный ответ API может отдавать params с человекочитаемыми
+		// ключами ("Площадь", "Количество комнат"), а не param_xxx.
+		if name == "" && !strings.HasPrefix(strings.TrimSpace(key), "param_") {
+			name = strings.TrimSpace(key)
+		}
 		if role == "" {
-			name := ""
-			if defs != nil {
-				name = defs[code]
-			}
 			role = roleByName(name)
+		}
+		if role == "" {
+			role = roleByName(key)
 		}
 		if role == "" {
 			continue
@@ -888,7 +973,11 @@ func buildAttributes(params map[string]any, defs map[string]string, roles map[st
 			name = strings.TrimSpace(defs[code])
 		}
 		if name == "" {
-			name = "param_" + code
+			if strings.HasPrefix(strings.TrimSpace(k), "param_") {
+				name = "param_" + code
+			} else {
+				name = strings.TrimSpace(k)
+			}
 		}
 		key := name
 		if _, exists := out[key]; exists {

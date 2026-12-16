@@ -30,6 +30,7 @@ const maxResponseBytes = 64 << 20
 type RequestMeta struct {
 	Method     string
 	Params     map[string]string
+	StartedAt  time.Time
 	HTTPStatus int
 	APICode    int
 	Duration   time.Duration
@@ -155,7 +156,7 @@ func (c *Client) scrubError(s string) string {
 
 // call выполняет GET с ретраями и rate limiter. Возвращает тело успешного
 // ответа (code=200). Ретраи не обходят лимитер: каждый запрос ждёт слот.
-func (c *Client) call(ctx context.Context, label, endpoint string, params url.Values, sanitized map[string]string) ([]byte, error) {
+func (c *Client) call(ctx context.Context, label, endpoint string, params url.Values, sanitized map[string]string, rowsOf func([]byte) int) ([]byte, error) {
 	var lastErr error
 	for attempt := 0; attempt <= c.maxRetries; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -179,7 +180,7 @@ func (c *Client) call(ctx context.Context, label, endpoint string, params url.Va
 		req.Header.Set("User-Agent", "Ocenka-Market/1.0")
 		start := time.Now()
 		resp, err := c.httpClient.Do(req)
-		meta := RequestMeta{Method: label, Params: sanitized, Attempt: attempt}
+		meta := RequestMeta{Method: label, Params: sanitized, Attempt: attempt, StartedAt: start}
 		if err != nil {
 			meta.Duration = time.Since(start)
 			meta.Outcome = "network"
@@ -264,6 +265,9 @@ func (c *Client) call(ctx context.Context, label, endpoint string, params url.Va
 			return nil, apiErr
 		default:
 			meta.Outcome = "ok"
+			if rowsOf != nil {
+				meta.Rows = rowsOf(body)
+			}
 			c.emit(meta)
 			_ = c.limiter.Success(ctx)
 			return body, nil
@@ -356,7 +360,7 @@ func (c *Client) Listings(ctx context.Context, q ListingsQuery) ([]json.RawMessa
 		p.Set("date2", formatAPITime(q.To))
 	}
 	san := sanitizeParams(q.CategoryID, q.SourceID, q.Region, q.From, q.To, limit)
-	body, err := c.call(ctx, "listings", MethodListings, p, san)
+	body, err := c.call(ctx, "listings", MethodListings, p, san, countRows)
 	if err != nil {
 		return nil, err
 	}
@@ -382,7 +386,7 @@ func (c *Client) CheckFeed(ctx context.Context, q CheckQuery) ([]json.RawMessage
 		p.Set("date2", formatAPITime(q.To))
 	}
 	san := sanitizeParams(0, q.SourceID, "", q.From, q.To, limit)
-	body, err := c.call(ctx, "checkfeed", MethodCheck, p, san)
+	body, err := c.call(ctx, "checkfeed", MethodCheck, p, san, countRows)
 	if err != nil {
 		return nil, err
 	}
@@ -393,7 +397,7 @@ func (c *Client) CheckFeed(ctx context.Context, q CheckQuery) ([]json.RawMessage
 func (c *Client) GetOne(ctx context.Context, id string) (json.RawMessage, error) {
 	p := url.Values{}
 	p.Set("id", id)
-	body, err := c.call(ctx, "getone", MethodGetOne, p, map[string]string{"id": id})
+	body, err := c.call(ctx, "getone", MethodGetOne, p, map[string]string{"id": id}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -410,7 +414,7 @@ func (c *Client) GetOne(ctx context.Context, id string) (json.RawMessage, error)
 func (c *Client) GetParams(ctx context.Context, categoryID int) (json.RawMessage, error) {
 	p := url.Values{}
 	p.Set("category_id", strconv.Itoa(categoryID))
-	body, err := c.call(ctx, "params", MethodParams, p, map[string]string{"category_id": strconv.Itoa(categoryID)})
+	body, err := c.call(ctx, "params", MethodParams, p, map[string]string{"category_id": strconv.Itoa(categoryID)}, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -428,7 +432,7 @@ func (c *Client) AddLink(ctx context.Context, link string) ([]string, error) {
 	p := url.Values{}
 	p.Set("url", link)
 	san := map[string]string{"url": link}
-	body, err := c.call(ctx, "add_link", MethodAddLink, p, san)
+	body, err := c.call(ctx, "add_link", MethodAddLink, p, san, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -439,6 +443,15 @@ func (c *Client) AddLink(ctx context.Context, link string) ([]string, error) {
 		return nil, fmt.Errorf("decode add_link: %w", err)
 	}
 	return env.Added, nil
+}
+
+// countRows считает элементы data[] для журнала запросов.
+func countRows(body []byte) int {
+	rows, err := parseRows(body)
+	if err != nil {
+		return 0
+	}
+	return len(rows)
 }
 
 func sanitizeParams(categoryID, sourceID int, region string, from, to time.Time, limit int) map[string]string {

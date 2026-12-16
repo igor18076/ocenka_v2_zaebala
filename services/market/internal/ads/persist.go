@@ -91,10 +91,11 @@ func upsertVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) (UpsertResul
 
 	var existingID uuid.UUID
 	var existingHash string
+	var existingNorm int
 	err = tx.QueryRow(ctx, `
-		SELECT id, raw_sha256 FROM ads_versions
+		SELECT id, raw_sha256, normalization_version FROM ads_versions
 		WHERE source_id = $1 AND avitoid = $2 AND version_month = $3`,
-		n.SourceID, n.Avitoid, n.VersionMonth).Scan(&existingID, &existingHash)
+		n.SourceID, n.Avitoid, n.VersionMonth).Scan(&existingID, &existingHash, &existingNorm)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		id, ierr := insertVersionTx(ctx, tx, listingID, n)
@@ -109,7 +110,7 @@ func upsertVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) (UpsertResul
 		}
 	case err != nil:
 		return res, fmt.Errorf("ads version select: %w", err)
-	case existingHash != n.RawSHA256:
+	case existingHash != n.RawSHA256 || existingNorm != n.NormalizationVersion:
 		if uerr := updateVersionTx(ctx, tx, existingID, n); uerr != nil {
 			return res, uerr
 		}
@@ -163,6 +164,7 @@ func versionArgs(listingID uuid.UUID, n *Normalized) []any {
 		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, n.Description, n.URL,
 		n.Region, n.City, n.District, n.Address, n.Metro, n.Lat, n.Lon, n.PersonTypeID, n.APIIsActual,
 		string(n.RawJSON), string(n.NormalizedJSON), n.RawSHA256, n.QualityScore, n.QualityFlags,
+		n.NormalizationVersion,
 	}
 }
 
@@ -173,9 +175,9 @@ const versionInsertSQL = `
 		 property_type, deal_type, price_kind, price, currency, price_metric, price_per_m2, area_m2,
 		 rooms, floor, floors_total, year_built, title, description, url,
 		 region, city, district, address, metro, lat, lon, person_type_id, api_is_actual,
-		 raw, normalized, raw_sha256, quality_score, quality_flags)
+		 raw, normalized, raw_sha256, quality_score, quality_flags, normalization_version)
 	VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,
-		$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41)
+		$21,$22,$23,$24,$25,$26,$27,$28,$29,$30,$31,$32,$33,$34,$35,$36,$37,$38,$39,$40,$41,$42)
 	RETURNING id`
 
 const versionUpdateSQL = `
@@ -186,7 +188,7 @@ const versionUpdateSQL = `
 		rooms = $18, floor = $19, floors_total = $20, year_built = $21, title = $22, description = $23,
 		url = $24, region = $25, city = $26, district = $27, address = $28, metro = $29, lat = $30, lon = $31,
 		person_type_id = $32, api_is_actual = $33, raw = $34, normalized = $35, raw_sha256 = $36,
-		quality_score = $37, quality_flags = $38, normalized_at = now(), updated_at = now()
+		quality_score = $37, quality_flags = $38, normalization_version = $39, normalized_at = now(), updated_at = now()
 	WHERE id = $1`
 
 func insertVersionTx(ctx context.Context, tx pgx.Tx, listingID uuid.UUID, n *Normalized) (uuid.UUID, error) {
@@ -205,7 +207,7 @@ func updateVersionTx(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, n *Nor
 		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, n.Description, n.URL,
 		n.Region, n.City, n.District, n.Address, n.Metro, n.Lat, n.Lon,
 		n.PersonTypeID, n.APIIsActual, string(n.RawJSON), string(n.NormalizedJSON), n.RawSHA256,
-		n.QualityScore, n.QualityFlags,
+		n.QualityScore, n.QualityFlags, n.NormalizationVersion,
 	}
 	if _, err := tx.Exec(ctx, versionUpdateSQL, args...); err != nil {
 		return fmt.Errorf("ads version update: %w", err)

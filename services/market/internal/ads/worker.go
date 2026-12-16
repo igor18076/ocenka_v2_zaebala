@@ -34,6 +34,8 @@ type Worker struct {
 	nextMetricsAt     time.Time
 	nextMaintenanceAt time.Time
 	nextDuplicatesAt  time.Time
+	nextRenormalizeAt time.Time
+	defsCache         map[int]map[string]string
 }
 
 // NewWorker создаёт воркер и подключает журнал запросов.
@@ -110,6 +112,9 @@ func (w *Worker) tick(ctx context.Context) {
 	} else if iv != nil {
 		w.processInterval(ctx, iv)
 	}
+	// Фоновая переобработка сохранённых raw после изменения правил
+	// нормализации (без повторных запросов к API).
+	w.renormalizeIfNeeded(ctx)
 
 	now := time.Now()
 	if now.After(w.nextMetricsAt) {
@@ -583,6 +588,7 @@ func (w *Worker) projectClickHouse(ctx context.Context, versions []*Normalized) 
 
 func batchForVersions(versions []*Normalized) uuid.UUID {
 	h := sha256.New()
+	_, _ = h.Write([]byte(fmt.Sprintf("normalization:%d\n", CurrentNormalizationVersion)))
 	parts := make([]string, 0, len(versions))
 	for _, n := range versions {
 		parts = append(parts, n.ObservationID()+"|"+n.RawSHA256)
@@ -594,6 +600,134 @@ func batchForVersions(versions []*Normalized) uuid.UUID {
 	}
 	sum := h.Sum(nil)
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(hex.EncodeToString(sum)))
+}
+
+// renormalizeIfNeeded переобрабатывает версии, нормализованные старой версией
+// правил. Сырые данные уже сохранены, запросы к API не выполняются.
+func (w *Worker) renormalizeIfNeeded(ctx context.Context) {
+	if time.Now().Before(w.nextRenormalizeAt) {
+		return
+	}
+	n, more, err := w.renormalizeBatch(ctx, 500)
+	if err != nil {
+		if ctx.Err() == nil {
+			w.log.Warn("ads renormalization batch failed", "error", err)
+		}
+		w.nextRenormalizeAt = time.Now().Add(5 * time.Minute)
+		return
+	}
+	if n > 0 {
+		w.log.Info("ads versions renormalized", "count", n, "normalization_version", CurrentNormalizationVersion)
+	}
+	if more {
+		w.nextRenormalizeAt = time.Now().Add(2 * time.Second)
+	} else {
+		w.nextRenormalizeAt = time.Now().Add(10 * time.Minute)
+	}
+}
+
+func (w *Worker) renormalizeBatch(ctx context.Context, limit int) (int, bool, error) {
+	if limit <= 0 {
+		limit = 500
+	}
+	rows, err := w.store.Pool().Query(ctx, `
+		SELECT id, listing_id, category_id, raw::text
+		FROM ads_versions
+		WHERE normalization_version < $1
+		ORDER BY id LIMIT $2`, CurrentNormalizationVersion, limit)
+	if err != nil {
+		return 0, false, fmt.Errorf("select outdated versions: %w", err)
+	}
+	type item struct {
+		id, listingID uuid.UUID
+		categoryID    *int
+		raw           string
+	}
+	var items []item
+	for rows.Next() {
+		var it item
+		if err := rows.Scan(&it.id, &it.listingID, &it.categoryID, &it.raw); err != nil {
+			rows.Close()
+			return 0, false, err
+		}
+		items = append(items, it)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, false, err
+	}
+	if len(items) == 0 {
+		return 0, false, nil
+	}
+	now := time.Now()
+	type upd struct {
+		id, listingID uuid.UUID
+		n             *Normalized
+	}
+	var updates []upd
+	for _, it := range items {
+		var defs map[string]string
+		if it.categoryID != nil {
+			if cached, ok := w.defsCache[*it.categoryID]; ok {
+				defs = cached
+			} else {
+				loaded, lerr := w.store.LoadParamDefs(ctx, *it.categoryID)
+				if lerr == nil {
+					defs = loaded
+					if w.defsCache == nil {
+						w.defsCache = map[int]map[string]string{}
+					}
+					w.defsCache[*it.categoryID] = loaded
+				}
+			}
+		}
+		n, nerr := Normalize(json.RawMessage(it.raw), defs, now)
+		if nerr != nil {
+			w.log.Warn("ads renormalization skipped invalid raw", "version_id", it.id, "error", nerr)
+			continue
+		}
+		updates = append(updates, upd{id: it.id, listingID: it.listingID, n: n})
+	}
+	if len(updates) == 0 {
+		return 0, false, nil
+	}
+	versions := make([]*Normalized, 0, len(updates))
+	for _, u := range updates {
+		versions = append(versions, u.n)
+	}
+	if err := w.projectClickHouse(ctx, versions); err != nil {
+		return 0, false, fmt.Errorf("clickhouse re-projection: %w", err)
+	}
+	tx, err := w.store.Pool().Begin(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	for _, u := range updates {
+		if err := updateVersionTx(ctx, tx, u.id, u.n); err != nil {
+			return 0, false, err
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE ads_price_history SET price_per_m2 = $2
+			WHERE version_id = $1 AND price IS NOT DISTINCT FROM $3`,
+			u.id, u.n.PricePerM2, u.n.Price); err != nil {
+			return 0, false, fmt.Errorf("update price history: %w", err)
+		}
+		if _, err := tx.Exec(ctx, `
+			UPDATE ads_listings l
+			SET current_price = v.price, current_price_per_m2 = v.price_per_m2, current_area_m2 = v.area_m2,
+				current_region = v.region, current_city = v.city, current_property_type = v.property_type,
+				current_deal_type = v.deal_type, updated_at = now()
+			FROM ads_versions v
+			WHERE l.id = $1 AND v.id = $2 AND l.current_version_id = $2`,
+			u.listingID, u.id); err != nil {
+			return 0, false, fmt.Errorf("update listing current: %w", err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return 0, false, err
+	}
+	return len(updates), len(items) >= limit, nil
 }
 
 func (w *Worker) updateMetrics(ctx context.Context) {
