@@ -1,0 +1,17 @@
+[Unit]
+Description=Ocenka Docker restart counters to Netdata StatsD
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+After=docker.service netdata.service
+Wants=docker.service netdata.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/opt/ocenka/scripts/server/netdata-docker-restarts.sh
+Nice=10
+TimeoutStartSec=30s
+SyslogIdentifier=ocenka-docker-restarts
+StandardOutput=journal
+StandardError=journal

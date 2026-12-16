@@ -1,0 +1,11 @@
+[Unit]
+Description=Publish Ocenka Docker restart counters to Netdata every minute
+Documentation=file:/opt/ocenka/docs/infrastructure/SERVER_INFRA.md
+
+[Timer]
+OnCalendar=*-*-* *:*:00
+AccuracySec=10s
+Unit=ocenka-docker-restarts.service
+
+[Install]
+WantedBy=timers.target

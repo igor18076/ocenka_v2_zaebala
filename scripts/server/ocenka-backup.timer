@@ -1,0 +1,14 @@
+[Unit]
+Description=Daily Ocenka backup at 03:00 Europe/Moscow
+Documentation=file:/opt/ocenka/docs/runbooks/SERVER_BACKUP.md
+
+[Timer]
+# Server timezone is UTC. 03:00 Europe/Moscow (UTC+3) == 00:00 UTC.
+# systemd 259 supports an explicit timezone in OnCalendar.
+OnCalendar=*-*-* 03:00:00 Europe/Moscow
+Persistent=true
+AccuracySec=1min
+Unit=ocenka-backup.service
+
+[Install]
+WantedBy=timers.target
