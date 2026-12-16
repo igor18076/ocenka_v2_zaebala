@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -138,13 +139,20 @@ func formatAPITime(t time.Time) string {
 	return t.In(mskLocation).Format("2006-01-02 15:04:05")
 }
 
-// scrubError удаляет секреты из текста ошибки и ограничивает длину.
+// urlPattern вырезает полные URL из текстов ошибок: сетевые ошибки Go
+// содержат URL запроса с параметрами (user/token), а их нельзя писать в логи.
+var urlPattern = regexp.MustCompile(`https?://[^\s"']+`)
+
+// scrubError удаляет URL и секреты из текста ошибки и ограничивает длину.
 func (c *Client) scrubError(s string) string {
+	s = urlPattern.ReplaceAllString(s, "[url]")
 	if c.token != "" {
 		s = strings.ReplaceAll(s, c.token, "***")
+		s = strings.ReplaceAll(s, url.QueryEscape(c.token), "***")
 	}
 	if c.user != "" {
 		s = strings.ReplaceAll(s, c.user, "***")
+		s = strings.ReplaceAll(s, url.QueryEscape(c.user), "***")
 	}
 	s = strings.ReplaceAll(s, "token=", "token=***")
 	s = strings.ReplaceAll(s, "user=", "user=***")

@@ -618,3 +618,54 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   (`wsl --shutdown` + `Optimize-VHD`/`diskpart compact vdisk`) — команды в
   `docs/runbooks/DISK_CLEANUP.md`. Ожидаемо освободится ≈230 ГБ.
 > **Примечание.** Сгенерированные артефакты тестовых прогонов (JSON-отчёты и образцы отчётов) удалены из репозитория по требованию владельца: данные будут загружаться из реального источника. Числа и методика в этом документе сохранены как исторические результаты тестового стенда.
+
+### Домашний сервер и ADS API (2026-12-16)
+
+Развёртывание на домашнем сервере `home` (192.168.0.28) и импорт реальных
+объявлений ADS API. Инфраструктура/бэкапы — `docs/infrastructure/SERVER_INFRA.md`,
+`docs/runbooks/SERVER_BACKUP.md`; ADS — `docs/architecture/ADS_IMPORT.md`.
+
+- Сервер: Ubuntu 26.04.1 LTS, Xeon E5-2680 v4 (28 потоков), 61 ГиБ RAM, SSD
+  477 ГБ (корневой LVM расширен 100 → 466 ГБ), SMART обоих дисков PASSED.
+  Docker 29.1.3 + Compose v2.40.3, Go 1.26.8, Netdata 2.13.0, Caddy 2.6.2,
+  smartmontools, lm-sensors. Секреты — только в `/opt/ocenka/.env` (0600).
+- Проект развёрнут в `/opt/ocenka` из публичного репозитория; 12 контейнеров
+  healthy, Caddy опубликован только на LAN-IP (`OCENKA_BIND_ADDR=192.168.0.28`),
+  UFW разрешает 22/8080/19998 из `192.168.0.0/24`. URL:
+  <http://192.168.0.28:8080>. Smoke 4/4; OIDC-вход и route-sweep 10/10;
+  панель «Импорт объявлений» и экран аналитики проверены в Chrome (реальные
+  данные; панель — под `orgadmin@ocenka.local`, аналитика — под лицензированным
+  `appraiser@ocenka.local`).
+- Мониторинг: Netdata (CPU/температура, RAM/swap, диски/IOPS, SMART, сеть,
+  Docker, systemd, PostgreSQL, HTTP-проверки web/OIDC/API) за Caddy basic auth
+  <http://192.168.0.28:19998>; retention 14д/90д/1г; health-алерты в syslog и
+  `/var/backups/ocenka-alerts/alerts.log`, добавлены ADS-алерты
+  (`market_ads_import_paused`, `market_ads_queue_failed`). Prometheus-метрики
+  `market_ads_*` видны в Netdata.
+- ADS-импорт (Market Service, седьмого сервиса нет): клиент `ads-api.ru`,
+  PostgreSQL rate limiter (≥5 с, по умолчанию 6 с), `withphone=0`, лимит 1000,
+  429/сетевые ретраи, пауза при 401/402/403/452/455, историческая и
+  инкрементальная загрузка с разбиением интервалов и курсорами, проверка
+  актуальности, идемпотентная запись (source_id+avitoid, месячная версия),
+  нормализация и quality flags, проекция в ClickHouse scope=system,
+  пересборка агрегатов/срезов, админ-панель и Prometheus-метрики.
+  Миграции `market` 0005_ads, 0006_ads_normalization_version; `control` 0005
+  (`market.ads`, licenseExempt; platform_admin + org_admin).
+- Фактические результаты на сервере (2026-12-16 14:40 UTC): 27 918 объявлений,
+  24 906 версий, 25 147 записей истории цен, 3 015 проверок актуальности;
+  123 запроса к API — все `ok`; минимальный интервал между стартами запросов
+  **6,20 с**; 0 дублей по `(source_id, avitoid)` и
+  `(source_id, avitoid, version_month)`; повторная историческая загрузка того
+  же окна: 3 157 строк пропущено, 563 обновлено, 8 новых; покрытие площади
+  24 892/24 906, комнат 15 315/24 906, средний quality_score 99,2;
+  актуальность: 27 063 actual / 855 inactive (проверки — 3 015);
+  агрегаты: 2 736 строк, срезы: 243. Поиск и аналитика отвечают 200 на реальных
+  данных (медиана ₽/м² по квартирам Москвы ~160 тыс.; см. выдачу API).
+- Бэкапы: `pg_dumpall` + ClickHouse Native + MinIO tar + секреты, systemd
+  timer 03:00 МСК, 7 daily/4 weekly; восстановление PostgreSQL проверено на
+  текущих данных (см. SERVER_BACKUP.md).
+- Известные ограничения: ClickHouse хранит несколько наблюдений одного
+  объявления за месяц при обновлении `raw` поставщиком (PG — одна версия);
+  Netdata Logs без Cloud SSO недоступен (системные логи — `journalctl`, логи
+  сервисов — `docker compose logs`); при 1000+ строках на одной секунде без
+  возможности деления интервал получает `incomplete`.
