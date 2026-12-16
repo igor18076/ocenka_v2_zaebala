@@ -12,7 +12,7 @@ func TestScrubErrorRemovesURLAndCredentials(t *testing.T) {
 	msg := `Get "https://ads-api.ru/main/api?category_id=2&user=user%40example.test&token=secret-token-123&withphone=0": dial tcp: i/o timeout`
 	out := c.scrubError(msg)
 	require.NotContains(t, out, "secret-token-123")
-	require.NotContains(t, out, "igor18076")
+	require.NotContains(t, out, "example.test")
 	require.NotContains(t, out, "gmail")
 	require.NotContains(t, out, "https://")
 	require.NotContains(t, out, "ads-api.ru")
