@@ -521,9 +521,21 @@ func (s *Store) RebuildAggregates(ctx context.Context, scopeKey string, month ti
 			sum(toFloat64(assumeNotNull(price))) AS price_sum,
 			sum(toFloat64(assumeNotNull(price_per_m2))) AS ppm_sum,
 			now64(3) AS rebuilt_at
-		FROM market.listings_history FINAL
-		WHERE scope_key = ? AND observed_at >= ? AND observed_at < ?
-		  AND price IS NOT NULL AND price_per_m2 IS NOT NULL
+		FROM (
+			-- Один observation_id (версия месяца) может иметь несколько строк
+			-- истории: поставщик обновляет объявление внутри месяца, и каждая
+			-- перепроекция добавляет payload с тем же observation_id. Для
+			-- аналитики берём самую свежую строку на observation_id, иначе
+			-- медианы и наблюдения задваиваются. Все версии остаются в
+			-- listings_history и ads_version_extras.
+			SELECT scope_key, domain, region_id, city_id, property_type, deal_type,
+			       price_kind, currency, listing_id, price, price_per_m2, observation_id
+			FROM market.listings_history FINAL
+			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ?
+			  AND price IS NOT NULL AND price_per_m2 IS NOT NULL
+			ORDER BY observation_id, observed_at DESC, ingested_at DESC
+			LIMIT 1 BY observation_id
+		)
 		GROUP BY scope_key, domain, region_id, city_id, property_type, deal_type, price_kind, currency`
 	if err := s.conn.Exec(ctx, query, monthStart.Format("2006-01-02"), scopeKey, monthStart, monthEnd); err != nil {
 		return 0, fmt.Errorf("rebuild aggregates: %w", err)
@@ -549,7 +561,7 @@ func (s *Store) RebuildDimensions(ctx context.Context, scopeKey string, month ti
 			(scope_key, domain, dimension, value, month, observations, ppm_sum,
 			 median_price_per_m2, min_price_per_m2, max_price_per_m2, currency,
 			 property_type, deal_type, rebuilt_at)
-		SELECT scope_key, domain, dimension, value, toDate(?) AS month,
+		SELECT scope_key, domain, d.1 AS dimension, d.2 AS value, toDate(?) AS month,
 		       toInt64(count()) AS observations,
 		       sum(toFloat64(assumeNotNull(price_per_m2))) AS ppm_sum,
 		       quantileTDigestState(0.5)(toFloat64(assumeNotNull(price_per_m2))) AS median_price_per_m2,
@@ -558,68 +570,41 @@ func (s *Store) RebuildDimensions(ctx context.Context, scopeKey string, month ti
 		       currency, property_type, deal_type,
 		       now64(3) AS rebuilt_at
 		FROM (
-			SELECT scope_key, domain, 'walls' AS dimension,
-			       if(wall_material = '', 'не указано', wall_material) AS value,
-			       price_per_m2, property_type, deal_type, currency
+			-- Одна (самая свежая) строка на observation_id, иначе обновления
+			-- внутри месяца задваивают наблюдения и срезы.
+			SELECT scope_key, domain, observation_id, wall_material, condition, year_built,
+			       rooms, price, area_m2, district, price_per_m2, property_type, deal_type, currency
 			FROM market.listings_history FINAL
 			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'condition' AS dimension,
-			       if(condition = '', 'не указано', condition) AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'era' AS dimension,
-			       multiIf(year_built IS NULL, 'не указано',
-			               year_built < 1940, 'до 1940',
-			               year_built < 1970, '1940-1969',
-			               year_built < 1991, '1970-1990',
-			               year_built < 2011, '1991-2010',
-			               'после 2010') AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'rooms' AS dimension,
-			       if(rooms IS NULL, 'не указано', toString(rooms)) AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'price_band' AS dimension,
-			       multiIf(price IS NULL, 'не указано',
-			               price < 5000000, 'до 5 млн',
-			               price < 10000000, '5–10 млн',
-			               price < 20000000, '10–20 млн',
-			               price < 50000000, '20–50 млн',
-			               'свыше 50 млн') AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'area_band' AS dimension,
-			       multiIf(area_m2 IS NULL, 'не указано',
-			               area_m2 < 50, 'до 50 м²',
-			               area_m2 < 100, '50–100 м²',
-			               area_m2 < 200, '100–200 м²',
-			               'свыше 200 м²') AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
-			UNION ALL
-			SELECT scope_key, domain, 'district' AS dimension,
-			       if(district = '', 'не указано', district) AS value,
-			       price_per_m2, property_type, deal_type, currency
-			FROM market.listings_history FINAL
-			WHERE scope_key = ? AND observed_at >= ? AND observed_at < ? AND price_per_m2 IS NOT NULL
+			ORDER BY observation_id, observed_at DESC, ingested_at DESC
+			LIMIT 1 BY observation_id
 		)
-		GROUP BY scope_key, domain, dimension, value, property_type, deal_type, currency`
+		ARRAY JOIN [
+			('walls', if(wall_material = '', 'не указано', wall_material)),
+			('condition', if(condition = '', 'не указано', condition)),
+			('era', multiIf(year_built IS NULL, 'не указано',
+			                year_built < 1940, 'до 1940',
+			                year_built < 1970, '1940-1969',
+			                year_built < 1991, '1970-1990',
+			                year_built < 2011, '1991-2010',
+			                'после 2010')),
+			('rooms', if(rooms IS NULL, 'не указано', toString(rooms))),
+			('price_band', multiIf(price IS NULL, 'не указано',
+			                       price < 5000000, 'до 5 млн',
+			                       price < 10000000, '5–10 млн',
+			                       price < 20000000, '10–20 млн',
+			                       price < 50000000, '20–50 млн',
+			                       'свыше 50 млн')),
+			('area_band', multiIf(area_m2 IS NULL, 'не указано',
+			                      area_m2 < 50, 'до 50 м²',
+			                      area_m2 < 100, '50–100 м²',
+			                      area_m2 < 200, '100–200 м²',
+			                      'свыше 200 м²')),
+			('district', if(district = '', 'не указано', district))
+		] AS d
+		GROUP BY scope_key, domain, d.1, d.2, currency, property_type, deal_type`
 
-	args := []any{monthStart.Format("2006-01-02")}
-	for i := 0; i < 7; i++ {
-		args = append(args, scopeKey, monthStart, monthEnd)
-	}
+	args := []any{monthStart.Format("2006-01-02"), scopeKey, monthStart, monthEnd}
 	if err := s.conn.Exec(ctx, query, args...); err != nil {
 		return 0, fmt.Errorf("rebuild dimensions: %w", err)
 	}
