@@ -238,6 +238,9 @@ func ownerDSN(svc string) string {
 //  6. сборка и запуск прикладных сервисов с ожиданием health;
 //  7. smoke-проверки через Caddy.
 func up() error {
+	// OCENKA_SKIP_BUILD=1 — не пересобирать образы (нужно на сервере, когда
+	// образы уже собраны/загружены; миграции и запуск при этом выполняются).
+	skipBuild := envOr("OCENKA_SKIP_BUILD", "") == "1"
 	steps := []struct {
 		name string
 		fn   func() error
@@ -254,6 +257,10 @@ func up() error {
 				"postgres", "rabbitmq", "minio", "clickhouse", "dex")
 		}},
 		{"сборка образов", func() error {
+			if skipBuild {
+				fmt.Println("   OCENKA_SKIP_BUILD=1 — пропускаю сборку образов")
+				return nil
+			}
 			return run("docker", "compose", "build")
 		}},
 		{"бакеты S3", ensureBuckets},
@@ -263,7 +270,11 @@ func up() error {
 				"-e", "MIGRATE_DB_URL="+ownerDSN("control"), "control", "seed-demo")
 		}},
 		{"сборка и запуск сервисов", func() error {
-			return run("docker", "compose", "up", "-d", "--build", "--wait", "--wait-timeout", "600")
+			args := []string{"compose", "up", "-d", "--wait", "--wait-timeout", "600"}
+			if !skipBuild {
+				args = append(args, "--build")
+			}
+			return run("docker", args...)
 		}},
 		{"smoke-проверки", smoke},
 	}
@@ -274,7 +285,7 @@ func up() error {
 			return fmt.Errorf("шаг %d (%s): %w", i+1, step.name, err)
 		}
 	}
-	fmt.Println("\nПлатформа запущена: http://localhost:8080")
+	fmt.Println("\nПлатформа запущена: " + envOr("PUBLIC_BASE_URL", "http://localhost:8080"))
 	return nil
 }
 
