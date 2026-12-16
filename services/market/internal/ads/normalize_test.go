@@ -141,6 +141,27 @@ func TestNormalizeRentStudioAndParamDictionary(t *testing.T) {
 	require.NotNil(t, n.PricePerM2)
 }
 
+func TestNormalizeTransport(t *testing.T) {
+	// Транспорт (cat1=21, cat2=22) храним в домене vehicle; поиск/аналитика
+	// недвижимости фильтруют domain=real_estate и не смешиваются с ним.
+	raw := json.RawMessage(`{
+		"id": 670000001, "avitoid": "1234567890123456789", "source_id": 1,
+		"time": "2026-12-10 10:00:00", "price": 2500000, "nedvigimost_type_id": 1,
+		"cat1_id": 21, "cat2_id": 22, "region": "Иркутская область", "city1": "Иркутск",
+		"title": "Toyota Camry 2.5 AT, 2022",
+		"coords": {"lat": 52.28, "lng": 104.28},
+		"params": {"Год выпуска": "2022", "Пробег": "45000"}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "vehicle", n.Domain)
+	require.Equal(t, "car", n.PropertyType)
+	require.Equal(t, "sale", n.DealType)
+	require.NotNil(t, n.Price)
+	require.Equal(t, "2500000", n.Price.String())
+	require.NotNil(t, n.Lat)
+}
+
 func TestNormalizeOutOfRangeAreaPricePPM(t *testing.T) {
 	// Реальный кейс ADS id 679988647: «Площадь» 380611141817931 (соток)
 	// раньше роняла вставку numeric(14,2) и блокировала страницу скана.
