@@ -30,6 +30,29 @@ func TestBackfillNext(t *testing.T) {
 	})
 }
 
+func TestBackfillPlanPriorityRegion(t *testing.T) {
+	w := &Worker{cfg: Config{
+		BackfillCategoryOrder:  []int{5, 2, 4},
+		BackfillPriorityRegion: "Иркутская область",
+		BackfillCategories:     []int{2, 3},
+	}}
+	plan := w.backfillPlan()
+	require.Len(t, plan, 6)
+	require.Equal(t, BackfillPlanItem{CategoryID: 5, Region: "Иркутская область", Priority: 1}, plan[0])
+	require.Equal(t, BackfillPlanItem{CategoryID: 2, Region: "Иркутская область", Priority: 2}, plan[1])
+	require.Equal(t, BackfillPlanItem{CategoryID: 4, Region: "Иркутская область", Priority: 3}, plan[2])
+	require.Equal(t, BackfillPlanItem{CategoryID: 5, Region: "", Priority: 100}, plan[3])
+	require.Equal(t, BackfillPlanItem{CategoryID: 4, Region: "", Priority: 102}, plan[5])
+}
+
+func TestBackfillPlanWithoutRegion(t *testing.T) {
+	w := &Worker{cfg: Config{BackfillCategoryOrder: []int{5, 2}}}
+	plan := w.backfillPlan()
+	require.Len(t, plan, 2)
+	require.Equal(t, BackfillPlanItem{CategoryID: 5, Region: "", Priority: 1}, plan[0])
+	require.Equal(t, BackfillPlanItem{CategoryID: 2, Region: "", Priority: 2}, plan[1])
+}
+
 func TestMaxProviderID(t *testing.T) {
 	rows := []json.RawMessage{
 		json.RawMessage(`{"id": "260560", "time": "2023-06-11 05:27:54"}`),

@@ -45,6 +45,13 @@ type Config struct {
 	// слотах rate limiter, уступая инкрементальной загрузке и checkfeed.
 	BackfillEnabled    bool
 	BackfillCategories []int
+	// BackfillCategoryOrder — приоритетный порядок категорий (например,
+	// 5,2,4,7,6,3,8: земля, квартиры, остальное). Пусто — BackfillCategories.
+	BackfillCategoryOrder []int
+	// BackfillPriorityRegion — регион, который сканируется первым отдельным
+	// проходом (например, «Иркутская область»); затем идёт проход по всем
+	// регионам. Пусто — только общий проход.
+	BackfillPriorityRegion string
 	// BackfillExpectedRows — оценка общего числа строк для прогресса
 	// (0 — прогресс считается по диапазону id). Задаётся вручную/по разведке.
 	BackfillExpectedRows int64
@@ -83,6 +90,8 @@ func LoadConfig() Config {
 		CheckfeedInitialLookback: time.Duration(envInt("ADS_CHECKFEED_INITIAL_LOOKBACK_HOURS", 24, 1, 720)) * time.Hour,
 		BackfillEnabled:          envx.GetBool("ADS_BACKFILL_ENABLED", false),
 		BackfillCategories:       parseIntList(envx.Get("ADS_BACKFILL_CATEGORIES", envx.Get("ADS_CATEGORIES", "2,3,4,5,6,7,8"))),
+		BackfillCategoryOrder:    parseIntList(envx.Get("ADS_BACKFILL_CATEGORY_ORDER", "")),
+		BackfillPriorityRegion:   strings.TrimSpace(envx.Get("ADS_BACKFILL_PRIORITY_REGION", "")),
 		BackfillExpectedRows:     int64(envInt("ADS_BACKFILL_EXPECTED_ROWS", 0, 0, 2_000_000_000)),
 		ParamsRefresh:            time.Duration(envInt("ADS_PARAMS_REFRESH_HOURS", 24, 1, 720)) * time.Hour,
 		RequestLogRetention:      time.Duration(envInt("ADS_REQUEST_LOG_RETENTION_DAYS", 30, 1, 3650)) * 24 * time.Hour,

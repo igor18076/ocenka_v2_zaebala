@@ -264,6 +264,7 @@
         header: 'Категория',
         render: function (row) { return h('div', null, h('strong', null, row.category_name || ('#' + row.category_id)), h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'category_id=' + row.category_id)); }
       },
+      { key: 'region', header: 'Регион', width: 170, render: function (row) { return row.region || 'Все регионы'; } },
       {
         key: 'status',
         header: 'Статус',
@@ -352,7 +353,8 @@
                 (bf.categories_failed ? ' · ошибок: ' + n(bf.categories_failed) : '')),
               bf.current_category_id
                 ? h('span', { style: { color: 'var(--text-muted)', fontSize: 12 } },
-                    'Сейчас: ' + (bf.current_category_name || ('#' + bf.current_category_id)) +
+                    'Сейчас: ' + (bf.current_region ? bf.current_region + ' · ' : '') +
+                    (bf.current_category_name || ('#' + bf.current_category_id)) +
                     ' · ID ' + n(bf.next_start_id) + (bf.upper_id ? ' / ~' + n(bf.upper_id) : ''))
                 : null
             ),

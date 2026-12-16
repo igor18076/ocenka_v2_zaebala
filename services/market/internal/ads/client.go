@@ -379,7 +379,7 @@ func (c *Client) Listings(ctx context.Context, q ListingsQuery) ([]json.RawMessa
 // (параметр startid). API возвращает все версии объявлений с id >= startid,
 // включая несколько версий одного объявления; date1/date2 при startid
 // игнорируются, поэтому страницы не зависят от 30-минутной задержки ленты.
-func (c *Client) ScanListings(ctx context.Context, categoryID int, startID int64, limit int) ([]json.RawMessage, error) {
+func (c *Client) ScanListings(ctx context.Context, categoryID int, region string, startID int64, limit int) ([]json.RawMessage, error) {
 	p := url.Values{}
 	if limit <= 0 || limit > 1000 {
 		limit = 1000
@@ -398,6 +398,10 @@ func (c *Client) ScanListings(ctx context.Context, categoryID int, startID int64
 	if categoryID > 0 {
 		p.Set("category_id", strconv.Itoa(categoryID))
 		san["category_id"] = strconv.Itoa(categoryID)
+	}
+	if region = strings.TrimSpace(region); region != "" {
+		p.Set("city", region)
+		san["city"] = region
 	}
 	body, err := c.call(ctx, "scan", MethodListings, p, san, countRows)
 	if err != nil {

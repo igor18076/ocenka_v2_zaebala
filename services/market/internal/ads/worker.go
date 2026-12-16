@@ -76,8 +76,9 @@ func (w *Worker) run(ctx context.Context) {
 	} else if n > 0 {
 		w.log.Info("ads running intervals returned to queue after restart", "count", n)
 	}
-	if w.cfg.BackfillEnabled && len(w.cfg.BackfillCategories) > 0 {
-		if err := w.store.EnsureBackfillScans(ctx, w.cfg.BackfillCategories); err != nil {
+	plan := w.backfillPlan()
+	if w.cfg.BackfillEnabled && len(plan) > 0 {
+		if err := w.store.EnsureBackfillScans(ctx, plan); err != nil {
 			w.log.Warn("ads backfill init failed", "error", err)
 		} else {
 			if w.cfg.BackfillExpectedRows > 0 {
@@ -86,7 +87,9 @@ func (w *Worker) run(ctx context.Context) {
 					w.log.Warn("ads backfill expected rows save failed", "error", err)
 				}
 			}
-			w.log.Info("ads full backfill enabled (startid)", "categories", w.cfg.BackfillCategories,
+			w.log.Info("ads full backfill enabled (startid)", "plan_items", len(plan),
+				"priority_region", w.cfg.BackfillPriorityRegion,
+				"category_order", w.cfg.BackfillCategoryOrder,
 				"expected_rows", w.cfg.BackfillExpectedRows)
 			w.updateBackfillUpper(ctx)
 		}

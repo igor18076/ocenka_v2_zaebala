@@ -198,6 +198,7 @@ type BackfillStats struct {
 	CategoriesFailed    int            `json:"categories_failed"`
 	CurrentCategoryID   int            `json:"current_category_id,omitempty"`
 	CurrentCategoryName string         `json:"current_category_name,omitempty"`
+	CurrentRegion       string         `json:"current_region,omitempty"`
 	NextStartID         int64          `json:"next_start_id,omitempty"`
 	UpperID             int64          `json:"upper_id,omitempty"`
 	ExpectedRows        int64          `json:"expected_rows,omitempty"`
@@ -513,6 +514,7 @@ func (s *Store) Overview(ctx context.Context, interval time.Duration) (*Overview
 				if bs.CurrentCategoryID == 0 {
 					bs.CurrentCategoryID = sc.CategoryID
 					bs.CurrentCategoryName = sc.CategoryName
+					bs.CurrentRegion = sc.Region
 					bs.NextStartID = sc.NextStartID
 				}
 				if upper > 0 && sc.NextStartID > 0 {
@@ -529,6 +531,7 @@ func (s *Store) Overview(ctx context.Context, interval time.Duration) (*Overview
 				if bs.CurrentCategoryID == 0 && !hasRunning {
 					bs.CurrentCategoryID = sc.CategoryID
 					bs.CurrentCategoryName = sc.CategoryName
+					bs.CurrentRegion = sc.Region
 					bs.NextStartID = sc.NextStartID
 				}
 			}
