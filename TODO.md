@@ -90,10 +90,13 @@
       `template_requires_review; neutral_template_requires_review` (без
       template_not_found); DOCX «Шаблон valuation_report_v1 (версия 1)»;
       проект остался FINALIZED. Старый final-отчёт остался на system.neutral.
+- [x] B9 (warnings): core `GET /reports` отдаёт `warnings`, UI показывает их
+      под статусом отчёта; проверено: draft `a1280864-…` — «шаблон требует
+      проверки; нейтральный шаблон требует проверки», старый final
+      `df60b0ca-…` — исторические `template_not_found…`
 - [ ] B9 (остаток): собственно методический шаблон вместо встроенного
-      нейтрального рендерера; отдавать warnings в core `GET /reports`/UI;
-      перегенерировать финальные отчёты при необходимости (только из
-      FINALIZING).
+      нейтрального рендерера; перегенерировать финальные отчёты при
+      необходимости (только из FINALIZING).
 - [ ] Мелочи: rooms/floor в кандидатах, карта в UI, fact_values в валидации,
       calculation.status/ID отчёта; failed-версии в истории проекта 1,
       дополнительный draft-отчёт B9 в истории проекта 2.

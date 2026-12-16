@@ -691,7 +691,9 @@ run `e6ce1873-1256-450b-9dce-fd541ba1c2b0`, template_code
 neutral_template_requires_review` (без `template_not_found` и
 `neutral_template_used`); в DOCX — «Шаблон valuation_report_v1 (версия 1)» и
 честная пометка о встроенном нейтральном рендерере. Проект остался FINALIZED,
-ревизия 30. Остаётся: собственно методический шаблон вместо встроенного
-нейтрального рендерера; warnings пока не отдаются в core `GET /reports`/UI
-(видны в `error_detail` job и report DB); старые final-отчёты остались на
-`system.neutral`.
+ревизия 30. Дополнительно (17:27 UTC) warnings отчётов отдаются в core `GET /reports`
+(поле `warnings`) и показываются в UI под статусом отчёта: у нового draft —
+«шаблон требует проверки; нейтральный шаблон требует проверки», у старого
+final — исторические `template_not_found…`. Остаётся: собственно методический
+шаблон вместо встроенного нейтрального рендерера и перегенерация старых
+final-отчётов (они остались на `system.neutral`).
