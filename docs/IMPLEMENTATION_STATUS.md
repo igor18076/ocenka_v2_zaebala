@@ -728,9 +728,13 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   (сотки ×100, га ×10000, м² ×1), флаг `land_area_unit_converted`; guard
   maxAreaM2; `CurrentNormalizationVersion=3`; renormalizeBatch
   переобрабатывает землю (category=5) до v3, не-земельные v2 не трогает;
-  unit-тесты; на 18:19 UTC переобработано 11 073 земельных версии, идёт
-  в фоне (~1,5 ч); примеры: 400 м²/750 000 ₽ → 1875 ₽/м², 1000 м²/989 500 ₽
-  → 842 ₽/м².
+  unit-тесты; примеры: 400 м²/750 000 ₽ → 1875 ₽/м², 1000 м²/989 500 ₽
+  → 842 ₽/м². **v4 (18:51 UTC):** JSON-числа `24.600000000000001` не матчились
+  с «24.6 сот.» в заголовке; `areaNumberPattern` округляет до 2 знаков,
+  `CurrentNormalizationVersion=4`; renormalizeBatch: земля v2 → v4, v3
+  `unverified` → repair v4, успешные v3 не трогает; verify pending = v2 + v3
+  unverified. На 18:52 UTC: pending 124 733, v4 2 522, v3 converted 71 397,
+  всего converted 73 889; скан после деплоя продолжился (277 стр.).
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

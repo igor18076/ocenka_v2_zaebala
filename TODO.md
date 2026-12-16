@@ -111,9 +111,13 @@
       100× больше; успешные — `land_area_unit_converted`, нераспознанные —
       unverified; unit-тесты; renormalizeBatch переобрабатывает землю
       (category=5) до v3, не-земельные v2 не трогает
-- [ ] Дождаться завершения переобработки земли (~198k, 500/батч, ~1,5 ч):
-      проверить converted/unverified, area_out_of_range, медианы; обновить
-      data quality snapshot
+- [x] v4 (18:51 UTC): areaNumberPattern округляет JSON-число до 2 знаков
+      (24.600000000000001 ↔ «24.6 сот.»); repair v3 unverified → v4, земля
+      v2 → v4, успешные v3 не трогаются; verify pending = v2 + v3 unverified;
+      unit-тест; deploy; на 18:52 pending 124 733, v4 2 522, converted 73 889
+- [ ] Дождаться завершения переобработки земли v3/v4: проверить
+      converted/unverified, area_out_of_range, медианы; обновить data quality
+      snapshot и verify (pending=0)
 - [ ] Решить судьбу 3 002 осиротевших listings (не удалять без разрешения)
 - [x] Анализ потенциала `year_built` из описаний (18:44 UTC): выборка 1 100
       (800 квартир, 300 домов), явные паттерны года — ~3–4% (49 строк, в
@@ -198,8 +202,8 @@
 - [x] Скрипт проверки полноты `scripts/server/ocenka-backfill-verify.sh` и
       runbook `docs/runbooks/ADS_BACKFILL_COMPLETION.md` (критерии завершения,
       пересборка, failed-задачи, пост-проверки); протестированы на сервере;
-      добавлена проверка остатка переобработки земли v3 (`land_pending=0`),
-      проверено 18:45 UTC (pending 137 433 → FAIL как и должно быть)
+      добавлена проверка остатка переработки земли v3/v4 (`pending=0`),
+      проверено 18:52 UTC (pending 124 733 → FAIL как и должно быть)
 - [x] Data quality скрипт/отчёт и исправление единиц земли (v3); обновить
       PROGRESS/TODO/IMPLEMENTATION_STATUS/ADS_IMPORT
 - [ ] После завершения: прогнать verify (должен быть COMPLETE), полная
