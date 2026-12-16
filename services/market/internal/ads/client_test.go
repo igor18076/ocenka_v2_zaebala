@@ -8,8 +8,8 @@ import (
 )
 
 func TestScrubErrorRemovesURLAndCredentials(t *testing.T) {
-	c := &Client{user: "igor18076@gmail.com", token: "secret-token-123"}
-	msg := `Get "https://ads-api.ru/main/api?category_id=2&user=igor18076%40gmail.com&token=secret-token-123&withphone=0": dial tcp: i/o timeout`
+	c := &Client{user: "user@example.test", token: "secret-token-123"}
+	msg := `Get "https://ads-api.ru/main/api?category_id=2&user=user%40example.test&token=secret-token-123&withphone=0": dial tcp: i/o timeout`
 	out := c.scrubError(msg)
 	require.NotContains(t, out, "secret-token-123")
 	require.NotContains(t, out, "igor18076")
