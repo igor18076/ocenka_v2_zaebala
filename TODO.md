@@ -54,9 +54,14 @@
       проверено 18:33 UTC (52+53 файла OK, 505 577 520 Б, sha256 e8f60a06…;
       тестовый каталог удалён); команда Task Scheduler — в README-RESTORE и
       SERVER_BACKUP §6.6
-- [ ] Поставить off-host pull в расписание (Task Scheduler; нужен пароль
-      Windows/решение владельца); продублировать ключ отдельно от архива и/или
-      вынести архив на внешний носитель; при внешнем доступе — домен/
+- [x] Task Scheduler `Ocenka Offhost Backup`: вс 10:00 местного, wrapper
+      D:\ocenka-offhost\pull-offhost.cmd, лог pull.log, StartWhenAvailable,
+      2 ч, interactive; тестовый запуск 18:40 UTC — LastTaskResult=0, архив
+      20261216T184020Z (505 577 520 Б, sha256 bed3c1ac…); следующий
+      2026-12-20 10:00; README-RESTORE обновлён
+- [ ] Продублировать ключ отдельно от архива и/или вынести архив на внешний
+      носитель/off-site; при необходимости перевести задачу в режим «вне
+      зависимости от входа» с паролем Windows; при внешнем доступе — домен/
       публичный сертификат + Secure-cookie/VPN.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
 

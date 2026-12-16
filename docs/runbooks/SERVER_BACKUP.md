@@ -513,11 +513,16 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup\pull-offhost.ps1 `
   -Destination 'D:\ocenka-offhost' -Encrypt -KeepArchives 5 `
   -PassphraseFile 'C:\Users\igor1\.ocenka\offhost-passphrase.txt'
 ```
-Task Scheduler: еженедельно в воскресенье после 09:00 местного (full на сервере
-— 01:00 UTC = 09:00 Irkutsk), «только при входе пользователя» или с паролем
-Windows для «вне зависимости от входа»; вывод перенаправить в
-`D:\ocenka-offhost\pull.log`. Расписание пока не создано (нужен пароль/решение
-владельца).
+**Task Scheduler создан и проверен 18:40 UTC:** `Ocenka Offhost Backup`,
+еженедельно вс 10:00 местного (full на сервере — 01:00 UTC = 09:00 Irkutsk),
+действие `D:\ocenka-offhost\pull-offhost.cmd`, лог
+`D:\ocenka-offhost\pull.log`, `StartWhenAvailable=true`, таймаут 2 ч,
+LogonType=Interactive (запуск при входе пользователя; пропущенный запуск —
+при следующем входе; если ПК выключен — пропуск). Тестовый запуск:
+`LastTaskResult=0`, создан `ocenka-backup-20261216T184020Z.tar.gz.enc`
+(505 577 520 Б, sha256 `bed3c1ac…`); следующий запуск — 2026-12-20 10:00.
+Для режима «вне зависимости от входа» нужно перерегистрировать задачу с
+паролем Windows.
 
 - Без `-Encrypt` скрипт оставляет распакованные бэкапы (содержат `secrets/env`
   и Dex-конфиг) — только на зашифрованном томе (BitLocker/VeraCrypt).
@@ -579,13 +584,16 @@ curl -sS http://127.0.0.1:8083/metrics | grep -E '^market_ads_(import_paused|que
 
 ## 8. Ограничения и риски
 
-1. **Регулярной off-host копии пока нет (механизм готов).** PG и новые бэкапы
-   — на одном HDD `/mnt/ocenka-data`; потеря диска/сервера уничтожит оба.
-   `scripts/backup/pull-offhost.ps1` (§6.6) умеет забирать weekly+daily,
-   проверять SHA256SUMS и шифровать AES-256; первая реальная копия создана
-   18:31 UTC на рабочей станции (`D:\ocenka-offhost`, 505 МБ). Осталось:
-   поставить в расписание, продублировать ключ отдельно и при возможности
-   вынести архив на внешний носитель/off-site (или S3/сеть). Legacy-бэкапы на
+1. **Off-host копии: механизм и расписание готовы, есть копии; остаётся
+   независимость от одной станции.** PG и новые бэкапы — на одном HDD
+   `/mnt/ocenka-data`; потеря диска/сервера без off-host уничтожит оба.
+   `scripts/backup/pull-offhost.ps1` (§6.6) забирает weekly+daily, проверяет
+   SHA256SUMS, шифрует AES-256; реальные копии: 18:31 UTC (ручная) и 18:40 UTC
+   (Task Scheduler `Ocenka Offhost Backup`, вс 10:00, interactive; тест
+   `LastTaskResult=0`) в `D:\ocenka-offhost` (505 МБ каждая). Осталось:
+   продублировать ключ отдельно от архива, при возможности вынести архив на
+   внешний носитель/off-site (или S3/сеть), при необходимости перевести задачу
+   в режим «вне зависимости от входа» с паролем Windows. Legacy-бэкапы на
    SSD — только старый снимок (219M), не замена.
 2. **RPO ADS до 7 дней, а не 24 ч.** Daily core не содержит bulk ADS; weekly
    full может быть пропущен при нехватке места (см. §4.5). В худшем случае

@@ -777,8 +777,12 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   18:31 UTC:** `D:\ocenka-offhost\encrypted\ocenka-backup-20261216T183124Z.tar.gz.enc`
   (505 577 520 Б, sha256 `82c8d52d…`; weekly+daily, SHA OK); ключ —
   `C:\Users\igor1\.ocenka\offhost-passphrase.txt` (вне git; ACL user/SYSTEM/
-  Administrators), `README-RESTORE.txt` рядом; запуск пока ручной, не по
-  расписанию; ключ и архив на одной станции (ключ продублировать отдельно).
+  Administrators), `README-RESTORE.txt` рядом. Task Scheduler
+  `Ocenka Offhost Backup` создан/проверен 18:40 UTC: вс 10:00 местного,
+  interactive, `StartWhenAvailable`, лог `D:\ocenka-offhost\pull.log`;
+  тестовый запуск `LastTaskResult=0`, архив `20261216T184020Z` (505 577 520 Б,
+  sha256 `bed3c1ac…`), следующий 2026-12-20 10:00; ключ и архив на одной
+  станции (ключ продублировать отдельно, архив — на внешний носитель).
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).

@@ -261,6 +261,16 @@
   файла OK, архив 505 577 520 Б, sha256 `e8f60a06…`, тестовый каталог удалён.
   Команда для расписания — в `D:\ocenka-offhost\README-RESTORE.txt` и
   SERVER_BACKUP §6.6.
+- **Task Scheduler `Ocenka Offhost Backup` создан и проверен 18:40 UTC:**
+  еженедельно вс 10:00 местного (после full на сервере в 01:00 UTC/09:00
+  Irkutsk), действие `D:\ocenka-offhost\pull-offhost.cmd`, лог
+  `D:\ocenka-offhost\pull.log`, `StartWhenAvailable=true`, таймаут 2 ч,
+  LogonType=Interactive (при входе пользователя; пропуск — при следующем
+  входе). Тестовый запуск: `LastTaskResult=0`, создан
+  `ocenka-backup-20261216T184020Z.tar.gz.enc` (505 577 520 Б, sha256
+  `bed3c1ac…`), следующий запуск 2026-12-20 10:00. Осталось: дублирование
+  ключа отдельно от архива, внешний носитель/off-site, при необходимости
+  режим «вне зависимости от входа» с паролем Windows.
 - Disk-guard (`ocenka-disk-guard.timer`, каждые 5 мин): при >85% на `/` или
   `/mnt/ocenka-data` ставит ADS-импорт на паузу через control API и пишет
   причину в alerts.log; resume вручную. Live-тест 16:28 UTC пройден
