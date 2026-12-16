@@ -706,7 +706,12 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   comparables отсутствовали в payload валидации; формат observed_at `+00`
   заменён на RFC3339 `Z`. Второй демо-проект: поиск без фильтров вернул
   20/20 sale-кандидатов, расчёт 21 166 578 ₽ (3 аналога, 358 756 ₽/м²).
-  Финальная проверка DOCX/PDF после последнего фикса — в работе.
+  После фиксов оба проекта **FINALIZED**, отчёты ready, DOCX/PDF/XLSX
+  скачаны и проверены; снимки VALID: comparables=3, sources=3 с URL/датами,
+  только approved sale-аналоги; в DOCX/XLSX нет аренды/отклонённых.
+  Остаются B6 (series/dimensions игнорируют city/region/price/area),
+  B9 (отчёт через `system.neutral` вместо `valuation_report_v1`) и мелочи;
+  подробности — `.cache/valuation-realdata-report.md`.
 - **Тесты:** `go build`/`go test ./services/core/... ./services/market/...` —
   успешно; миграции 0007/0008 применены; браузерная проверка панели импорта
   с блоком полной выгрузки — успешно.
