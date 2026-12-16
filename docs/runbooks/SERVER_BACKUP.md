@@ -502,6 +502,21 @@ powershell -ExecutionPolicy Bypass -File .\scripts\backup\pull-offhost.ps1 `
   -Destination 'D:\ocenka-offhost' -Encrypt -KeepArchives 5
 ```
 
+Для Task Scheduler пароль можно не держать в окружении: `-PassphraseFile`
+читает его из файла (ACL — только пользователь/SYSTEM/Administrators),
+переменная окружения очищается в `finally`; проверено 18:33 UTC
+(`OCENKA_OFFHOST_PASSPHRASE` после запуска не установлена):
+```powershell
+powershell -ExecutionPolicy Bypass -File .\scripts\backup\pull-offhost.ps1 `
+  -Destination 'D:\ocenka-offhost' -Encrypt -KeepArchives 5 `
+  -PassphraseFile 'C:\Users\igor1\.ocenka\offhost-passphrase.txt'
+```
+Task Scheduler: еженедельно в воскресенье после 09:00 местного (full на сервере
+— 01:00 UTC = 09:00 Irkutsk), «только при входе пользователя» или с паролем
+Windows для «вне зависимости от входа»; вывод перенаправить в
+`D:\ocenka-offhost\pull.log`. Расписание пока не создано (нужен пароль/решение
+владельца).
+
 - Без `-Encrypt` скрипт оставляет распакованные бэкапы (содержат `secrets/env`
   и Dex-конфиг) — только на зашифрованном томе (BitLocker/VeraCrypt).
 - Ротация: `-KeepArchives` (encrypted) или `-KeepWeekly`/`-KeepDaily` (plain).

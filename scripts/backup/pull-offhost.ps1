@@ -9,8 +9,9 @@
     SHA256SUMS каждого бэкапа до любых преобразований;
   - с -Encrypt шифрует архив AES-256-CBC/PBKDF2 (OpenSSL из Git for Windows),
     проверяет расшифровку и удаляет открытый текст: на локальном диске остаётся
-    только *.tar.gz.enc и его SHA-256. Пароль передаётся ТОЛЬКО через
-    переменную окружения OCENKA_OFFHOST_PASSPHRASE и не печатается;
+    только *.tar.gz.enc и его SHA-256. Пароль передаётся через переменную
+    окружения OCENKA_OFFHOST_PASSPHRASE или -PassphraseFile (для расписания),
+    не печатается и не попадает в аргументы;
   - без -Encrypt оставляет распакованные бэкапы (содержат secrets/env и
     Dex-конфиг!) — используйте только на зашифрованном томе (BitLocker/VeraCrypt);
   - ротация: -KeepArchives (для -Encrypt) или -KeepWeekly/-KeepDaily.
@@ -21,6 +22,10 @@
 
 .EXAMPLE
   .\scripts\backup\pull-offhost.ps1 -Destination 'E:\ocenka-offhost' -KeepWeekly 2 -KeepDaily 7
+
+.EXAMPLE
+  # для Task Scheduler: пароль читается из файла (ACL: только пользователь)
+  powershell -ExecutionPolicy Bypass -File .\scripts\backup\pull-offhost.ps1 -Destination 'D:\ocenka-offhost' -Encrypt -PassphraseFile 'C:\Users\igor1\.ocenka\offhost-passphrase.txt'
 #>
 [CmdletBinding()]
 param(
@@ -30,7 +35,8 @@ param(
     [int]$KeepArchives = 5,
     [int]$KeepWeekly = 2,
     [int]$KeepDaily = 7,
-    [string]$OpenSSL = ''
+    [string]$OpenSSL = '',
+    [string]$PassphraseFile = ''
 )
 
 $ErrorActionPreference = 'Stop'
@@ -84,8 +90,15 @@ function Resolve-OpenSSL {
     throw 'OpenSSL не найден (нужен для -Encrypt). Укажите -OpenSSL или установите Git for Windows.'
 }
 
+$clearPassphrase = $false
 if ($Encrypt -and -not $env:OCENKA_OFFHOST_PASSPHRASE) {
-    throw 'Для -Encrypt задайте переменную окружения OCENKA_OFFHOST_PASSPHRASE (не передавайте пароль в аргументах).'
+    if ($PassphraseFile) {
+        if (-not (Test-Path -LiteralPath $PassphraseFile)) { throw "PassphraseFile не найден: $PassphraseFile" }
+        $env:OCENKA_OFFHOST_PASSPHRASE = (Get-Content -LiteralPath $PassphraseFile -Raw).Trim()
+        $clearPassphrase = $true
+    } else {
+        throw 'Для -Encrypt задайте OCENKA_OFFHOST_PASSPHRASE или -PassphraseFile (пароль не передавайте в аргументах).'
+    }
 }
 $openssl = if ($Encrypt) { Resolve-OpenSSL } else { '' }
 $stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
@@ -195,5 +208,6 @@ try {
     }
     Write-Host 'DONE.'
 } finally {
+    if ($clearPassphrase) { Remove-Item Env:\OCENKA_OFFHOST_PASSPHRASE -ErrorAction SilentlyContinue }
     Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
 }

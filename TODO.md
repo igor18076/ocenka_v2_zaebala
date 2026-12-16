@@ -46,8 +46,12 @@
       82c8d52d…; AES-256; weekly+daily; SHA OK); ключ —
       C:\Users\igor1\.ocenka\offhost-passphrase.txt (ACL пользователь/SYSTEM/
       Administrators, не в git), README-RESTORE.txt рядом
-- [ ] Поставить off-host pull в расписание (Windows Task Scheduler / вручную
-      после weekly full); продублировать ключ отдельно от архива и/или
+- [x] `-PassphraseFile` в pull-offhost.ps1 (для расписания; env очищается),
+      проверено 18:33 UTC (52+53 файла OK, 505 577 520 Б, sha256 e8f60a06…;
+      тестовый каталог удалён); команда Task Scheduler — в README-RESTORE и
+      SERVER_BACKUP §6.6
+- [ ] Поставить off-host pull в расписание (Task Scheduler; нужен пароль
+      Windows/решение владельца); продублировать ключ отдельно от архива и/или
       вынести архив на внешний носитель; при внешнем доступе — домен/
       публичный сертификат + Secure-cookie/VPN.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
