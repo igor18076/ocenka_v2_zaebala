@@ -116,30 +116,32 @@ func runServe(cfg config.Config, log *slog.Logger) error {
 	datasetSvc.Start(ctx)
 	searchSvc := search.New(cfg, ch, pg)
 
-	// RabbitMQ: команды импорта + relay outbox. Без брокера сервис работает,
-	// но длительные команды из core не доставляются (события копятся в outbox).
+	// RabbitMQ: команды импорта + relay outbox. Брокер обязателен для
+	// длительных команд из core и outbox; после перезагрузки Docker может
+	// поднять market раньше RabbitMQ, поэтому ошибка подключения здесь
+	// возвращается наружу — контейнер перезапустится (restart: unless-stopped)
+	// и подключится, когда брокер будет готов. Иначе команды импорта/поиска
+	// аналогов остались бы отключены до ручного рестарта.
 	var mq *evt.Conn
 	if cfg.RabbitMQEnabled && cfg.RabbitMQURL != "" {
 		mq, err = evt.Connect(ctx, cfg.RabbitMQURL, log)
 		if err != nil {
-			log.Error("rabbitmq unavailable; import commands disabled", "error", err)
-			mq = nil
+			return fmt.Errorf("rabbitmq connect: %w", err)
+		}
+		defer func() { _ = mq.Close() }()
+		if err := mq.Declare([]evt.QueueSpec{{
+			Name:        cfg.RabbitMQQueue,
+			Exchange:    evt.CommandsExchange,
+			RoutingKeys: []string{"market.import.requested.v1", "comparables.search.requested.v1"},
+		}}); err != nil {
+			return fmt.Errorf("declare market queue: %w", err)
+		}
+		go outbox.Relay(ctx, pg.Pool(), mq, "outbox", 2*time.Second, log)
+		consumer := &queue.Consumer{PG: pg, Ingest: ingestSvc, Search: searchSvc, Pub: mq, Log: log, Name: "market"}
+		if err := mq.Consume(ctx, cfg.RabbitMQQueue, "market", 4, 5, consumer.Handle); err != nil {
+			log.Warn("rabbitmq consume failed to start", "error", err)
 		} else {
-			defer func() { _ = mq.Close() }()
-			if err := mq.Declare([]evt.QueueSpec{{
-				Name:        cfg.RabbitMQQueue,
-				Exchange:    evt.CommandsExchange,
-				RoutingKeys: []string{"market.import.requested.v1", "comparables.search.requested.v1"},
-			}}); err != nil {
-				return fmt.Errorf("declare market queue: %w", err)
-			}
-			go outbox.Relay(ctx, pg.Pool(), mq, "outbox", 2*time.Second, log)
-			consumer := &queue.Consumer{PG: pg, Ingest: ingestSvc, Search: searchSvc, Pub: mq, Log: log, Name: "market"}
-			if err := mq.Consume(ctx, cfg.RabbitMQQueue, "market", 4, 5, consumer.Handle); err != nil {
-				log.Warn("rabbitmq consume failed to start", "error", err)
-			} else {
-				log.Info("consuming import commands", "queue", cfg.RabbitMQQueue)
-			}
+			log.Info("consuming import commands", "queue", cfg.RabbitMQQueue)
 		}
 	}
 
