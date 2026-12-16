@@ -141,6 +141,66 @@ func TestNormalizeRentStudioAndParamDictionary(t *testing.T) {
 	require.NotNil(t, n.PricePerM2)
 }
 
+func TestNormalizeLandAreaUnits(t *testing.T) {
+	base := `{
+		"id": 700000001, "avitoid": "land-units-1", "source_id": 1,
+		"time": "2026-12-10 10:00:00", "price": 1000000, "nedvigimost_type_id": 1,
+		"cat1_id": 1, "cat2_id": 5, "region": "Иркутская область", "city1": "Иркутск",
+		"coords": {"lat": 52.28, "lng": 104.28},
+		"title": "Участок 49 сот.", "description": "",
+		"params": {"Площадь": "49"},
+		"params2": {"Об участке": {"Площадь": "49 сот."}}
+	}`
+	n, err := Normalize(json.RawMessage(base), nil, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, n.AreaM2)
+	require.Equal(t, "4900", n.AreaM2.StringFixed(0), "49 соток = 4900 м²")
+	require.NotNil(t, n.PricePerM2)
+	require.Equal(t, "204.08", n.PricePerM2.StringFixed(2))
+	require.Equal(t, "sotka", n.Attributes["land_area_unit"])
+	require.Contains(t, n.QualityFlags, "land_area_unit_converted")
+	require.NotContains(t, n.QualityFlags, "land_area_unit_unverified")
+
+	ha := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок 2 га"`, 1)
+	ha = strings.Replace(ha, `"price": 1000000`, `"price": 2000000`, 1)
+	ha = strings.Replace(ha, `"Площадь": "49"`, `"Площадь": "2"`, 1)
+	ha = strings.Replace(ha, `"Площадь": "49 сот."`, `"Площадь": "2 га"`, 1)
+	n, err = Normalize(json.RawMessage(ha), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "20000", n.AreaM2.StringFixed(0), "2 га = 20000 м²")
+	require.Equal(t, "100.00", n.PricePerM2.StringFixed(2))
+	require.Equal(t, "ha", n.Attributes["land_area_unit"])
+
+	m2 := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок 600 м²"`, 1)
+	m2 = strings.Replace(m2, `"Площадь": "49"`, `"Площадь": "600"`, 1)
+	m2 = strings.Replace(m2, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
+	n, err = Normalize(json.RawMessage(m2), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "600", n.AreaM2.StringFixed(0))
+	require.Equal(t, "1666.67", n.PricePerM2.StringFixed(2))
+	require.Equal(t, "m2", n.Attributes["land_area_unit"])
+
+	// Ключ params2 «Площадь, сот.» надёжнее заголовка «4.25 га»: площадь = 425
+	// соток → 42 500 м² (а не 4.25 млн м² и не 425 м²).
+	keyed := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок 4.25 га (СНТ, ДНП)"`, 1)
+	keyed = strings.Replace(keyed, `"price": 1000000`, `"price": 4200000`, 1)
+	keyed = strings.Replace(keyed, `"Площадь": "49"`, `"Площадь": "425"`, 1)
+	keyed = strings.Replace(keyed, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {"Об объекте": {"Площадь, сот.": "425"}}`, 1)
+	n, err = Normalize(json.RawMessage(keyed), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "42500", n.AreaM2.StringFixed(0))
+	require.Equal(t, "sotka", n.Attributes["land_area_unit"])
+	require.Equal(t, "98.82", n.PricePerM2.StringFixed(2))
+
+	unknown := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок"`, 1)
+	unknown = strings.Replace(unknown, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
+	n, err = Normalize(json.RawMessage(unknown), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "49", n.AreaM2.StringFixed(0), "без единицы площадь не домножается")
+	require.Contains(t, n.QualityFlags, "land_area_unit_unverified")
+	require.NotContains(t, n.QualityFlags, "land_area_unit_converted")
+}
+
 func TestNormalizeTransport(t *testing.T) {
 	// Транспорт (cat1=21, cat2=22) храним в домене vehicle; поиск/аналитика
 	// недвижимости фильтруют domain=real_estate и не смешиваются с ним.

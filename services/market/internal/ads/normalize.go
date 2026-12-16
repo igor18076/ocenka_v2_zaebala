@@ -37,7 +37,11 @@ const (
 
 // CurrentNormalizationVersion — версия правил нормализации. При изменении
 // правил увеличивается; воркер переобрабатывает сохранённые raw-версии.
-const CurrentNormalizationVersion = 2
+//
+//	v3 — единицы площади земли: «сот.» → ×100, «га» → ×10000, «м²/кв.м» → ×1
+//	     (по params2/заголовку/описанию, только при совпадении числа);
+//	     нераспознанные остаются land_area_unit_unverified.
+const CurrentNormalizationVersion = 3
 
 // Normalized — результат нормализации одного объявления-версии.
 type Normalized struct {
@@ -359,13 +363,27 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 	}
 
 	// Площадь, комнаты, этажность.
-	if area, ok := parsePositive(roles["area"]); ok {
+	rawArea := strings.TrimSpace(roles["area"])
+	if area, ok := parsePositive(rawArea); ok {
+		if n.PropertyType == "land" {
+			// ADS для земли часто отдаёт «Площадь» в сотках (params2: «13 сот.»),
+			// а иногда в м²/га. Без пересчёта area_m2 и ₽/м² были бы в 100 раз
+			// неверны. Конвертируем только при явной единице рядом с тем же
+			// числом; иначе оставляем как есть и помечаем unverified.
+			if factor, unit := detectLandAreaUnit(src, rawArea, n.Title, n.Description); factor > 0 {
+				area *= factor
+				n.Attributes["land_area_unit"] = unit
+				n.addFlag("land_area_unit_converted")
+			} else {
+				n.addFlag("land_area_unit_unverified")
+			}
+		}
 		if area > maxAreaM2 {
 			n.addFlag("area_out_of_range")
 		} else {
 			n.AreaM2 = decimalPtr(area)
 		}
-	} else if strings.TrimSpace(roles["area"]) != "" {
+	} else if rawArea != "" {
 		n.addFlag("invalid_area")
 	} else {
 		n.addFlag("missing_area")
@@ -433,10 +451,6 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 			n.PricePerM2 = &ppm
 		}
 	}
-	if n.PropertyType == "land" && n.AreaM2 != nil {
-		n.addFlag("land_area_unit_unverified")
-	}
-
 	// Аномалии (грубые пороги, только сигнал качества; данные не отбрасываются).
 	n.detectAnomalies()
 
@@ -575,6 +589,148 @@ func qualityScore(flags []string) int {
 }
 
 // --- helpers ---
+
+var areaNumberTokenRE = regexp.MustCompile(`\d+(?:[.,]\d+)?`)
+
+// areaNumberPattern строит regex для числа площади в том виде, как оно
+// встречается в тексте: «49», «49.0», «49,0»; для дробных — «180.67».
+func areaNumberPattern(raw string) string {
+	token := areaNumberTokenRE.FindString(strings.TrimSpace(raw))
+	if token == "" {
+		return ""
+	}
+	parts := strings.SplitN(strings.ReplaceAll(token, ",", "."), ".", 2)
+	whole := strings.TrimLeft(parts[0], "0")
+	if whole == "" {
+		whole = "0"
+	}
+	if len(parts) == 1 {
+		return whole + `(?:[.,]0+)?`
+	}
+	frac := strings.TrimRight(parts[1], "0")
+	if frac == "" {
+		return whole + `(?:[.,]0+)?`
+	}
+	return whole + `[.,]` + frac + `0*`
+}
+
+// collectStringLeaves собирает строковые значения из params2 (вложенные
+// объекты/массивы) в стабильном порядке.
+func collectStringLeaves(v any, out *[]string, depth int) {
+	if depth > 4 || v == nil {
+		return
+	}
+	switch x := v.(type) {
+	case string:
+		if s := strings.TrimSpace(x); s != "" {
+			*out = append(*out, s)
+		}
+	case map[string]any:
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		for _, k := range keys {
+			collectStringLeaves(x[k], out, depth+1)
+		}
+	case []any:
+		for _, item := range x {
+			collectStringLeaves(item, out, depth+1)
+		}
+	}
+}
+
+// unitFromParams2Keys ищет единицу в ключах params2 вида «Площадь, сот.» /
+// «Площадь, га» / «Площадь, м²». Это самый надёжный источник: значение
+// «Площадь» = 425 при ключе «Площадь, сот.» означает 425 соток, даже если
+// заголовок написан «4.25 га».
+func unitFromParams2Keys(src map[string]any) (float64, string) {
+	p2, ok := src["params2"]
+	if !ok {
+		return 0, ""
+	}
+	var keys []string
+	var walk func(v any, depth int)
+	walk = func(v any, depth int) {
+		if depth > 4 || v == nil {
+			return
+		}
+		switch x := v.(type) {
+		case map[string]any:
+			ks := make([]string, 0, len(x))
+			for k := range x {
+				ks = append(ks, k)
+			}
+			sort.Strings(ks)
+			for _, k := range ks {
+				keys = append(keys, k)
+				walk(x[k], depth+1)
+			}
+		case []any:
+			for _, item := range x {
+				walk(item, depth+1)
+			}
+		}
+	}
+	walk(p2, 0)
+	for _, k := range keys {
+		lk := strings.ToLower(strings.TrimSpace(k))
+		if !strings.Contains(lk, "площад") && !strings.Contains(lk, "area") {
+			continue
+		}
+		switch {
+		case strings.Contains(lk, "сот"):
+			return 100, "sotka"
+		case strings.Contains(lk, "га"):
+			return 10000, "ha"
+		case strings.Contains(lk, "м2") || strings.Contains(lk, "м²") || strings.Contains(lk, "кв"):
+			return 1, "m2"
+		}
+	}
+	return 0, ""
+}
+
+// detectLandAreaUnit ищет явную единицу площади: сначала в ключах params2
+// («Площадь, сот.»), затем рядом с тем же числом в params2/заголовке/описании.
+// Возвращает коэффициент перевода в м² и код единицы. 0 — не распознана.
+func detectLandAreaUnit(src map[string]any, areaRaw, title, description string) (float64, string) {
+	if factor, unit := unitFromParams2Keys(src); factor > 0 {
+		return factor, unit
+	}
+	numPat := areaNumberPattern(areaRaw)
+	if numPat == "" {
+		return 0, ""
+	}
+	re, err := regexp.Compile(`(?i)(?:^|[^0-9])(` + numPat + `)\s*(сот(?:ок|ки|ка)?|га|гектар[а-я]*|м2|м²|кв\.?\s*м)(?:[^а-я]|$)`)
+	if err != nil {
+		return 0, ""
+	}
+	var candidates []string
+	if p2, ok := src["params2"]; ok {
+		collectStringLeaves(p2, &candidates, 0)
+	}
+	candidates = append(candidates, areaRaw, title, description)
+	for _, text := range candidates {
+		if text == "" {
+			continue
+		}
+		m := re.FindStringSubmatch(text)
+		if len(m) < 3 {
+			continue
+		}
+		unit := strings.ToLower(strings.TrimSpace(m[2]))
+		switch {
+		case strings.HasPrefix(unit, "сот"):
+			return 100, "sotka"
+		case strings.HasPrefix(unit, "га") || strings.HasPrefix(unit, "гектар"):
+			return 10000, "ha"
+		case strings.HasPrefix(unit, "м2") || strings.HasPrefix(unit, "м²") || strings.HasPrefix(unit, "кв"):
+			return 1, "m2"
+		}
+	}
+	return 0, ""
+}
 
 func firstNonEmpty(vals ...string) string {
 	for _, v := range vals {
