@@ -375,6 +375,37 @@ func (c *Client) Listings(ctx context.Context, q ListingsQuery) ([]json.RawMessa
 	return parseRows(body)
 }
 
+// ScanListings загружает страницу полной выгрузки по возрастанию id
+// (параметр startid). API возвращает все версии объявлений с id >= startid,
+// включая несколько версий одного объявления; date1/date2 при startid
+// игнорируются, поэтому страницы не зависят от 30-минутной задержки ленты.
+func (c *Client) ScanListings(ctx context.Context, categoryID int, startID int64, limit int) ([]json.RawMessage, error) {
+	p := url.Values{}
+	if limit <= 0 || limit > 1000 {
+		limit = 1000
+	}
+	if startID < 1 {
+		startID = 1
+	}
+	p.Set("limit", strconv.Itoa(limit))
+	p.Set("withphone", "0")
+	p.Set("startid", strconv.FormatInt(startID, 10))
+	san := map[string]string{
+		"limit":     strconv.Itoa(limit),
+		"withphone": "0",
+		"startid":   strconv.FormatInt(startID, 10),
+	}
+	if categoryID > 0 {
+		p.Set("category_id", strconv.Itoa(categoryID))
+		san["category_id"] = strconv.Itoa(categoryID)
+	}
+	body, err := c.call(ctx, "scan", MethodListings, p, san, countRows)
+	if err != nil {
+		return nil, err
+	}
+	return parseRows(body)
+}
+
 // CheckFeed загружает результаты проверки актуальности.
 func (c *Client) CheckFeed(ctx context.Context, q CheckQuery) ([]json.RawMessage, error) {
 	p := url.Values{}

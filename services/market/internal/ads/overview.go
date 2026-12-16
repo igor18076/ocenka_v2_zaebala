@@ -189,12 +189,35 @@ type CategoryRef struct {
 	PropertyType string `json:"property_type"`
 }
 
+// BackfillStats — состояние полной выгрузки всех версий через startid.
+type BackfillStats struct {
+	Enabled             bool           `json:"enabled"`
+	Status              string         `json:"status"`
+	CategoriesTotal     int            `json:"categories_total"`
+	CategoriesDone      int            `json:"categories_done"`
+	CategoriesFailed    int            `json:"categories_failed"`
+	CurrentCategoryID   int            `json:"current_category_id,omitempty"`
+	CurrentCategoryName string         `json:"current_category_name,omitempty"`
+	NextStartID         int64          `json:"next_start_id,omitempty"`
+	UpperID             int64          `json:"upper_id,omitempty"`
+	ExpectedRows        int64          `json:"expected_rows,omitempty"`
+	ProgressPercent     float64        `json:"progress_percent"`
+	Pages               int64          `json:"pages"`
+	RowsReceived        int64          `json:"rows_received"`
+	RowsNew             int64          `json:"rows_new"`
+	RowsUpdated         int64          `json:"rows_updated"`
+	RowsSkipped         int64          `json:"rows_skipped"`
+	RowsRejected        int64          `json:"rows_rejected"`
+	Scans               []BackfillScan `json:"scans"`
+}
+
 // Overview — ответ административной панели импорта.
 type Overview struct {
 	GeneratedAt         string          `json:"generated_at"`
 	Import              ImportStatus    `json:"import"`
 	Listings            ListingsStats   `json:"listings"`
 	Historical          HistoricalStats `json:"historical"`
+	Backfill            BackfillStats   `json:"backfill"`
 	Queue               QueueStatus     `json:"queue"`
 	Jobs                []JobDTO        `json:"jobs"`
 	Errors              []ErrorItem     `json:"errors"`
@@ -453,6 +476,93 @@ func (s *Store) Overview(ctx context.Context, interval time.Duration) (*Overview
 		FROM ads_listings`).Scan(
 		&ov.Actuality.Checked, &ov.Actuality.Actual, &ov.Actuality.Inactive, &ov.Actuality.Unchecked); err != nil {
 		return nil, fmt.Errorf("ads overview actuality: %w", err)
+	}
+
+	// --- полная выгрузка через startid ---
+	if scans, err := s.BackfillScans(ctx); err == nil && len(scans) > 0 {
+		var upper, expected int64
+		if raw, _ := s.GetState(ctx, "backfill_upper_id"); raw != "" {
+			_, _ = fmt.Sscanf(raw, "%d", &upper)
+		}
+		if raw, _ := s.GetState(ctx, "backfill_expected_rows"); raw != "" {
+			_, _ = fmt.Sscanf(raw, "%d", &expected)
+		}
+		bs := BackfillStats{Enabled: true, Scans: scans, ExpectedRows: expected}
+		bs.CategoriesTotal = len(scans)
+		status := "done"
+		pctSum := 0.0
+		hasRunning, hasPending, hasFailed := false, false, false
+		for _, sc := range scans {
+			bs.Pages += sc.Pages
+			bs.RowsReceived += sc.RowsReceived
+			bs.RowsNew += sc.RowsNew
+			bs.RowsUpdated += sc.RowsUpdated
+			bs.RowsSkipped += sc.RowsSkipped
+			bs.RowsRejected += sc.RowsRejected
+			pct := 0.0
+			switch sc.Status {
+			case "done":
+				bs.CategoriesDone++
+				pct = 100
+			case "failed":
+				bs.CategoriesFailed++
+				hasFailed = true
+			case "running":
+				hasRunning = true
+				status = "running"
+				if bs.CurrentCategoryID == 0 {
+					bs.CurrentCategoryID = sc.CategoryID
+					bs.CurrentCategoryName = sc.CategoryName
+					bs.NextStartID = sc.NextStartID
+				}
+				if upper > 0 && sc.NextStartID > 0 {
+					pct = float64(sc.NextStartID) / float64(upper) * 100
+				}
+				if pct > 99.9 {
+					pct = 99.9
+				}
+			case "pending":
+				hasPending = true
+				if status == "done" {
+					status = "pending"
+				}
+				if bs.CurrentCategoryID == 0 && !hasRunning {
+					bs.CurrentCategoryID = sc.CategoryID
+					bs.CurrentCategoryName = sc.CategoryName
+					bs.NextStartID = sc.NextStartID
+				}
+			}
+			pctSum += pct
+		}
+		if !hasRunning && hasPending && status == "done" {
+			status = "pending"
+		}
+		if !hasRunning && !hasPending {
+			if hasFailed {
+				status = "failed"
+			} else {
+				status = "done"
+			}
+		}
+		bs.Status = status
+		bs.UpperID = upper
+		if expected > 0 {
+			// Прогресс по объёму строк (оценка из разведки API). ID-пространство
+			// крайне неравномерно, поэтому ID-доля для прогресса не подходит.
+			pct := float64(bs.RowsReceived) / float64(expected) * 100
+			if status == "done" {
+				pct = 100
+			} else if pct > 99.9 {
+				pct = 99.9
+			}
+			bs.ProgressPercent = math.Round(pct*10) / 10
+		} else {
+			bs.ProgressPercent = math.Round(pctSum/float64(len(scans))*10) / 10
+			if bs.ProgressPercent > 100 {
+				bs.ProgressPercent = 100
+			}
+		}
+		ov.Backfill = bs
 	}
 
 	// Стабильный порядок источников/категорий уже задан SQL.

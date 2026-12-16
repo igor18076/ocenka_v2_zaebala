@@ -92,10 +92,12 @@ func upsertVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) (UpsertResul
 	var existingID uuid.UUID
 	var existingHash string
 	var existingNorm int
+	var existingObserved time.Time
 	err = tx.QueryRow(ctx, `
-		SELECT id, raw_sha256, normalization_version FROM ads_versions
+		SELECT id, raw_sha256, normalization_version, observed_at FROM ads_versions
 		WHERE source_id = $1 AND avitoid = $2 AND version_month = $3`,
-		n.SourceID, n.Avitoid, n.VersionMonth).Scan(&existingID, &existingHash, &existingNorm)
+		n.SourceID, n.Avitoid, n.VersionMonth).Scan(&existingID, &existingHash, &existingNorm,
+		&existingObserved)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		id, ierr := insertVersionTx(ctx, tx, listingID, n)
@@ -110,7 +112,40 @@ func upsertVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) (UpsertResul
 		}
 	case err != nil:
 		return res, fmt.Errorf("ads version select: %w", err)
-	case existingHash != n.RawSHA256 || existingNorm != n.NormalizationVersion:
+	case existingHash != n.RawSHA256:
+		// В API иногда встречается несколько версий одного объявления за один
+		// месяц (разные time/содержимое). Канонической остаётся самая свежая;
+		// остальные сохраняем в ads_version_extras, чтобы не терять данные API.
+		switch {
+		case n.ObservedAt.After(existingObserved):
+			if aerr := archiveExistingVersionTx(ctx, tx, existingID); aerr != nil {
+				return res, aerr
+			}
+			if uerr := updateVersionTx(ctx, tx, existingID, n); uerr != nil {
+				return res, uerr
+			}
+			res.Updated++
+		case n.ObservedAt.Before(existingObserved):
+			if aerr := archiveIncomingVersionTx(ctx, tx, n); aerr != nil {
+				return res, aerr
+			}
+			res.Updated++
+		default:
+			// Одинаковое время, разное содержимое: выбор канонической версии
+			// детерминирован по raw_sha256, вторая запись уходит в extras.
+			if n.RawSHA256 > existingHash {
+				if aerr := archiveExistingVersionTx(ctx, tx, existingID); aerr != nil {
+					return res, aerr
+				}
+				if uerr := updateVersionTx(ctx, tx, existingID, n); uerr != nil {
+					return res, uerr
+				}
+			} else if aerr := archiveIncomingVersionTx(ctx, tx, n); aerr != nil {
+				return res, aerr
+			}
+			res.Updated++
+		}
+	case existingNorm != n.NormalizationVersion:
 		if uerr := updateVersionTx(ctx, tx, existingID, n); uerr != nil {
 			return res, uerr
 		}
@@ -155,15 +190,53 @@ func upsertVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) (UpsertResul
 	return res, nil
 }
 
+// archiveExistingVersionTx сохраняет текущую каноническую версию в extras
+// перед заменой более свежей записью API (или при равном времени).
+func archiveExistingVersionTx(ctx context.Context, tx pgx.Tx, versionID uuid.UUID) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO ads_version_extras
+			(source_id, avitoid, provider_id, version_month, observed_at, api_time,
+			 raw_sha256, raw, quality_score, quality_flags)
+		SELECT source_id, avitoid, provider_id, version_month, observed_at, api_time,
+		       raw_sha256, raw, quality_score, quality_flags
+		FROM ads_versions WHERE id = $1
+		ON CONFLICT (source_id, avitoid, provider_id, observed_at, raw_sha256) DO NOTHING`,
+		versionID); err != nil {
+		return fmt.Errorf("ads archive existing version: %w", err)
+	}
+	return nil
+}
+
+// archiveIncomingVersionTx сохраняет версию API, которая не стала канонической
+// (более старая, чем уже сохранённая за этот месяц, либо проигравшая tie-break).
+func archiveIncomingVersionTx(ctx context.Context, tx pgx.Tx, n *Normalized) error {
+	if _, err := tx.Exec(ctx, `
+		INSERT INTO ads_version_extras
+			(source_id, avitoid, provider_id, version_month, observed_at, api_time,
+			 raw_sha256, raw, quality_score, quality_flags)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		ON CONFLICT (source_id, avitoid, provider_id, observed_at, raw_sha256) DO NOTHING`,
+		n.SourceID, n.Avitoid, n.ProviderID, n.VersionMonth, n.ObservedAt, n.APITime,
+		n.RawSHA256, string(n.RawJSON), n.QualityScore, n.QualityFlags); err != nil {
+		return fmt.Errorf("ads archive incoming version: %w", err)
+	}
+	return nil
+}
+
 // versionArgs — значения полей ads_versions в порядке, общем для INSERT/UPDATE.
+//
+// Для новых записей description и normalized JSONB не дублируются в PostgreSQL:
+// полное сырьё (включая описание) хранится в raw, а нормализованные поля — в
+// отдельных колонках. Это существенно снижает объём при полной выгрузке
+// (сотни миллионов версий); старые строки сохраняют прежние значения.
 func versionArgs(listingID uuid.UUID, n *Normalized) []any {
 	return []any{
 		listingID, n.SourceID, n.Avitoid, n.ProviderID, n.VersionMonth, n.ObservedAt, n.APITime,
 		n.SourceCreatedAt, n.SourceUpdatedAt, n.CategoryID, n.Cat1ID, n.Cat2ID,
 		n.PropertyType, n.DealType, n.PriceKind, n.Price, n.Currency, n.PriceMetric, n.PricePerM2, n.AreaM2,
-		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, n.Description, n.URL,
+		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, "", n.URL,
 		n.Region, n.City, n.District, n.Address, n.Metro, n.Lat, n.Lon, n.PersonTypeID, n.APIIsActual,
-		string(n.RawJSON), string(n.NormalizedJSON), n.RawSHA256, n.QualityScore, n.QualityFlags,
+		string(n.RawJSON), "{}", n.RawSHA256, n.QualityScore, n.QualityFlags,
 		n.NormalizationVersion,
 	}
 }
@@ -204,9 +277,9 @@ func updateVersionTx(ctx context.Context, tx pgx.Tx, versionID uuid.UUID, n *Nor
 		versionID, n.ProviderID, n.ObservedAt, n.APITime, n.SourceCreatedAt, n.SourceUpdatedAt,
 		n.CategoryID, n.Cat1ID, n.Cat2ID, n.PropertyType, n.DealType, n.PriceKind,
 		n.Price, n.Currency, n.PriceMetric, n.PricePerM2, n.AreaM2,
-		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, n.Description, n.URL,
+		n.Rooms, n.Floor, n.FloorsTotal, n.YearBuilt, n.Title, "", n.URL,
 		n.Region, n.City, n.District, n.Address, n.Metro, n.Lat, n.Lon,
-		n.PersonTypeID, n.APIIsActual, string(n.RawJSON), string(n.NormalizedJSON), n.RawSHA256,
+		n.PersonTypeID, n.APIIsActual, string(n.RawJSON), "{}", n.RawSHA256,
 		n.QualityScore, n.QualityFlags, n.NormalizationVersion,
 	}
 	if _, err := tx.Exec(ctx, versionUpdateSQL, args...); err != nil {

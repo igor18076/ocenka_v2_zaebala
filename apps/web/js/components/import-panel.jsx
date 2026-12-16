@@ -46,6 +46,20 @@
     return 'neutral';
   }
 
+  var BACKFILL_STATUS = {
+    running: 'Идёт полная выгрузка',
+    pending: 'Ожидает продолжения',
+    done: 'Полная выгрузка завершена',
+    failed: 'Остановлена с ошибкой'
+  };
+
+  function backfillTone(status) {
+    if (status === 'done') return 'success';
+    if (status === 'failed') return 'danger';
+    if (status === 'running') return 'brand';
+    return 'warning';
+  }
+
   function n(value) {
     if (value == null) return '0';
     return U.fmtNumber(value);
@@ -118,6 +132,8 @@
     var imp = data.import || {};
     var list = data.listings || {};
     var hist = data.historical || {};
+    var bf = data.backfill || {};
+    var scans = bf.scans || [];
     var queue = data.queue || {};
     var quality = data.quality || {};
     var actuality = data.actuality || {};
@@ -242,6 +258,31 @@
       { key: 'error', header: 'Ошибка', render: function (row) { return row.error || '—'; } }
     ];
 
+    var scanColumns = [
+      {
+        key: 'category',
+        header: 'Категория',
+        render: function (row) { return h('div', null, h('strong', null, row.category_name || ('#' + row.category_id)), h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'category_id=' + row.category_id)); }
+      },
+      {
+        key: 'status',
+        header: 'Статус',
+        width: 130,
+        render: function (row) { return h(P.Badge, { tone: backfillTone(row.status) }, JOB_STATUS[row.status] || row.status); }
+      },
+      { key: 'next_start_id', header: 'След. ID', align: 'right', render: function (row) { return n(row.next_start_id); } },
+      { key: 'pages', header: 'Страниц', align: 'right', render: function (row) { return n(row.pages); } },
+      { key: 'rows_received', header: 'Получено', align: 'right', render: function (row) { return n(row.rows_received); } },
+      {
+        key: 'rows',
+        header: 'Новые / обновл. / пропущ.',
+        align: 'right',
+        render: function (row) { return n(row.rows_new) + ' / ' + n(row.rows_updated) + ' / ' + n(row.rows_skipped); }
+      },
+      { key: 'rows_rejected', header: 'Отклонено', align: 'right', render: function (row) { return n(row.rows_rejected); } },
+      { key: 'last_error', header: 'Ошибка', render: function (row) { return row.last_error || '—'; } }
+    ];
+
     return h(
       React.Fragment,
       null,
@@ -297,6 +338,48 @@
           h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Последний успешный запрос: ' + shortDate(imp.last_success_at))
         )
       ),
+
+      bf.enabled
+        ? h(
+            Section,
+            { title: 'Полная выгрузка всех объявлений (startid)' },
+            h(
+              'div',
+              { className: 'row', style: { gap: 10, flexWrap: 'wrap', alignItems: 'center', marginBottom: 10 } },
+              h(P.Badge, { tone: backfillTone(bf.status), pill: true, dot: true }, BACKFILL_STATUS[bf.status] || bf.status || '—'),
+              h('span', { style: { color: 'var(--text-muted)', fontSize: 12 } },
+                'Категорий завершено: ' + n(bf.categories_done) + ' / ' + n(bf.categories_total) +
+                (bf.categories_failed ? ' · ошибок: ' + n(bf.categories_failed) : '')),
+              bf.current_category_id
+                ? h('span', { style: { color: 'var(--text-muted)', fontSize: 12 } },
+                    'Сейчас: ' + (bf.current_category_name || ('#' + bf.current_category_id)) +
+                    ' · ID ' + n(bf.next_start_id) + (bf.upper_id ? ' / ~' + n(bf.upper_id) : ''))
+                : null
+            ),
+            h(P.ProgressBar, { value: bf.progress_percent || 0, label: bf.expected_rows ? 'Прогресс по объёму строк (оценка)' : 'Прогресс по ID (оценка)' }),
+            h(
+              'div',
+              { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(130px, 1fr))', gap: 10, margin: '12px 0' } },
+              bf.expected_rows ? h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Ожидается строк'), h('strong', null, '~' + n(bf.expected_rows))) : null,
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Страниц'), h('strong', null, n(bf.pages))),
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Получено строк'), h('strong', null, n(bf.rows_received))),
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Новые'), h('strong', null, n(bf.rows_new))),
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Обновлённые'), h('strong', null, n(bf.rows_updated))),
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Пропущенные'), h('strong', null, n(bf.rows_skipped))),
+              h('div', null, h('div', { style: { color: 'var(--text-muted)', fontSize: 12 } }, 'Отклонённые'), h('strong', null, n(bf.rows_rejected)))
+            ),
+            h(P.Table, {
+              columns: scanColumns,
+              rows: scans,
+              numeric: false,
+              getRowKey: function (row) { return row.category_id; },
+              empty: h(P.EmptyState, { icon: 'history', title: 'Полная выгрузка не настроена', text: 'Включите ADS_BACKFILL_ENABLED и перезапустите market.' })
+            }),
+            h('div', { style: { color: 'var(--text-muted)', fontSize: 12, marginTop: 8 } },
+              'Идёт в свободных слотах rate limiter, уступая инкрементальной загрузке и проверке актуальности. ' +
+              'Категория завершается, когда API возвращает меньше 1000 строк; граничные объявления с несколькими версиями перечитываются идемпотентно.')
+          )
+        : null,
 
       h(
         'div',

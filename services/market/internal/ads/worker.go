@@ -76,6 +76,21 @@ func (w *Worker) run(ctx context.Context) {
 	} else if n > 0 {
 		w.log.Info("ads running intervals returned to queue after restart", "count", n)
 	}
+	if w.cfg.BackfillEnabled && len(w.cfg.BackfillCategories) > 0 {
+		if err := w.store.EnsureBackfillScans(ctx, w.cfg.BackfillCategories); err != nil {
+			w.log.Warn("ads backfill init failed", "error", err)
+		} else {
+			if w.cfg.BackfillExpectedRows > 0 {
+				if err := w.store.SetState(ctx, "backfill_expected_rows",
+					strconv.FormatInt(w.cfg.BackfillExpectedRows, 10)); err != nil {
+					w.log.Warn("ads backfill expected rows save failed", "error", err)
+				}
+			}
+			w.log.Info("ads full backfill enabled (startid)", "categories", w.cfg.BackfillCategories,
+				"expected_rows", w.cfg.BackfillExpectedRows)
+			w.updateBackfillUpper(ctx)
+		}
+	}
 	w.log.Info("ads worker started", "categories", w.cfg.Categories, "sources", w.cfg.SplitSources,
 		"min_interval_seconds", int(w.cfg.MinInterval/time.Second), "checkfeed", w.cfg.CheckfeedEnabled)
 	ticker := time.NewTicker(w.cfg.PollInterval)
@@ -117,6 +132,10 @@ func (w *Worker) tick(ctx context.Context) {
 		w.log.Error("ads claim interval failed", "error", err)
 	} else if iv != nil {
 		w.processInterval(ctx, iv)
+	} else {
+		// Свободный слот rate limiter: используем для полной выгрузки истории
+		// (startid), не отнимая приоритет у инкрементальной загрузки/checkfeed.
+		w.backfillStep(ctx)
 	}
 	// Фоновая переобработка сохранённых raw после изменения правил
 	// нормализации (без повторных запросов к API).
@@ -770,7 +789,31 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 	}
 }
 
+// updateBackfillUpper фиксирует верхнюю границу id для прогресса полной
+// выгрузки (по максимальному provider_id известных версий). Оценка
+// приблизительная: id растут вместе с новыми объявлениями.
+func (w *Worker) updateBackfillUpper(ctx context.Context) {
+	if !w.cfg.BackfillEnabled {
+		return
+	}
+	qctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	var maxID int64
+	if err := w.store.Pool().QueryRow(qctx, `
+		SELECT COALESCE(MAX(provider_id::bigint), 0)
+		FROM ads_versions WHERE provider_id ~ '^[0-9]+$'`).Scan(&maxID); err != nil {
+		w.log.Warn("ads backfill upper id query failed", "error", err)
+		return
+	}
+	if maxID > 0 {
+		if err := w.store.SetState(ctx, "backfill_upper_id", strconv.FormatInt(maxID+1000, 10)); err != nil {
+			w.log.Warn("ads backfill upper id save failed", "error", err)
+		}
+	}
+}
+
 func (w *Worker) maintenance(ctx context.Context) {
+	w.updateBackfillUpper(ctx)
 	if time.Now().After(w.nextDuplicatesAt) {
 		dctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 		n, err := w.store.CountDuplicateCandidates(dctx)
