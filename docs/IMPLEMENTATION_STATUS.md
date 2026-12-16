@@ -690,6 +690,18 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   доп. версий; 6-7 страниц/мин, ETA ~3 недели; интервал 6 с (5 с давал 429),
   poll 1 с, incremental overlap 5 мин. На 16:37 UTC: PostgreSQL 1,27 ГБ,
   HDD 2,0 ГБ, SSD 26 ГБ, 429 после перехода на 6 с нет.
+- **Приоритет владельца (17:00 UTC):** сначала Иркутская область (земля →
+  квартиры → остальное), затем все регионы в том же порядке. Миграция 0009
+  (region/priority, PK category+region), 14 задач плана; старый прогресс
+  all-region cat2 (319 страниц, id 443 957 760) сохранён. Иркутская область,
+  земельные участки — running (22 страницы/22 тыс. строк на 17:11 UTC);
+  `ScanListings` с `city=Иркутская область` проверен. Админ-панель показывает
+  регион и текущую задачу.
+- **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
+  последней строке на observation_id; исправлен ORDER BY `market_dimensions`
+  (CH-миграция 0013: currency/property_type/deal_type), district добавлен в
+  API. Проверка: по декабрю сумма observations каждого измерения = 49 253
+  (совпадает с уникальными observation_id; до фикса 1,5–17 тыс.).
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).
@@ -709,7 +721,8 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   После фиксов оба проекта **FINALIZED**, отчёты ready, DOCX/PDF/XLSX
   скачаны и проверены; снимки VALID: comparables=3, sources=3 с URL/датами,
   только approved sale-аналоги; в DOCX/XLSX нет аренды/отклонённых.
-  Остаются B6 (series/dimensions игнорируют city/region/price/area),
+  Остаются B6 (series игнорирует city/region/price/area; dimensions после
+  CH-миграции 0013 корректно учитывают property/deal/currency и district),
   B9 (отчёт через `system.neutral` вместо `valuation_report_v1`) и мелочи;
   подробности — `.cache/valuation-realdata-report.md`.
 - **Тесты:** `go build`/`go test ./services/core/... ./services/market/...` —
