@@ -784,7 +784,12 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).
 - **Бэкапы:** tiered-схема (daily core без bulk ADS, weekly full PG, CH —
   схема/проекция), retention 7/2, preflight, heartbeat, disk-guard и алерты
-  80/90% — внедряются server-ops; итоги restore фиксируются в SERVER_BACKUP.md.
+  80/90%. 18:24 UTC ручной full — 490M (45 configs, SHA OK); 18:26 core —
+  264 387 B, 2/7; `backup.sh` включает `caddy/ocenka-web.Caddyfile`.
+  **Restore нового full — PASSED 18:38 UTC** (164 с): 6 прикладных БД,
+  `ocenka_market` 31 таблица / 743 088 версий / 230 293 listings / 12 972
+  extras, `ocenka_core` 2 проекта / 6 отчётов / 8 артефактов и др.;
+  temp-контейнер удалён. Детали — SERVER_BACKUP.md/SERVER_INFRA.md.
 - **Оценка на реальных ADS:** создан проект «Демо ADS: 2-комн. квартира,
   Москва» (реальное объявление sob), 3 утверждённых аналога продажи, расчёт
   comparative.real_estate.v1 = **24 418 574 ₽** (ручная проверка совпала).

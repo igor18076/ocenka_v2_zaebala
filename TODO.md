@@ -23,6 +23,10 @@
       12 healthy, backfill продолжился с 255-й страницы, таймеры enabled
 - [x] Tiered restore проверен: core 7 с (99 таблиц, ADS bulk=0, метаданные
       на месте), full 49 с (98 таблиц, 295 974 строки, 14 ролей)
+- [x] Full restore нового бэкапа (18:22–18:24 UTC, 490M) — PASSED 18:38 UTC:
+      164 с; `ocenka_market` 31 таблица, 743 088 версий, 230 293 listings;
+      `ocenka_core` 2 проекта/6 отчётов/8 артефактов; прочие БД 18/8/11/7
+      таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён
 - [ ] Проверить реальный размер/время weekly full PG после роста БД
       (первый weekly full — 20.12 01:00 UTC; следить за preflight/алертами)
 - [x] Netdata LAN HTTPS (19997): Caddy `tls internal` + тот же basic auth,

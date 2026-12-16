@@ -235,8 +235,13 @@
   роста данных — 490M (PG dump 512 620 256 B, MinIO 525 738 B, 45 configs,
   `sha256sum -c SHA256SUMS` OK, retention 2/2); core — 264 387 B, 2/7;
   `backup.sh` теперь копирует и Caddyfile веб-приложения
-  (`caddy/ocenka-web.Caddyfile`), следующий бэкап — 46 configs. Детали —
-  SERVER_BACKUP.md/SERVER_INFRA.md.
+  (`caddy/ocenka-web.Caddyfile`), следующий бэкап — 46 configs.
+  **Restore-тест нового full (18:38 UTC):** временный PostGIS-кластер, restore
+  164 с; 6 прикладных БД; `ocenka_market` 31 таблица, **743 088 версий**,
+  230 293 listings, 12 972 extras, 1 345 запросов, 16 сканов; `ocenka_core`
+  2 проекта, 6 отчётов, 8 артефактов; control 18 / valuation 8 /
+  intelligence 11 / report 7 таблиц; `spatial_ref_sys` 8500; temp-контейнер
+  удалён. Детали — SERVER_BACKUP.md/SERVER_INFRA.md.
 - **Off-host pull (18:29 UTC, скрипт готов):** `scripts/backup/pull-offhost.ps1`
   для рабочей станции/внешнего диска: забирает последние weekly+daily,
   проверяет SHA256SUMS (weekly 52 файла OK, daily 53 файла OK), шифрует

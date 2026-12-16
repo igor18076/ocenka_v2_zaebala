@@ -479,7 +479,9 @@ ocenka_admin` требует инициализировать временный
 | core backup 16:28 UTC | success, 17 с, 488K; 6 БД, 14 ролей; bulk ADS data исключены |
 | core restore temp PG | PASSED, 7 с; 99 таблиц; 6 ADS bulk = 0; ADS metadata; 14 ролей; `spatial_ref_sys` 8500 |
 | full backup 16:23 UTC | success, 34 с, 133M; PG dump 138 647 228 B; CH schema-only; MinIO 138 entries |
-| full restore temp PG | PASSED, 49 с; 98 non-extension таблиц точно; 295 974 строки; ADS 140 205/60 481/79 611…; 14 ролей |
+| full restore temp PG (16:30) | PASSED, 49 с; 98 non-extension таблиц точно; 295 974 строки; ADS 140 205/60 481/79 611…; 14 ролей |
+| full backup 18:22–18:24 UTC | success, 490M; PG dump 512 620 256 B; 45 configs; `sha256sum -c` OK; retention 2/2 |
+| **full restore temp PG (18:38 UTC)** | **PASSED, 164 с**; 6 прикладных БД; `ocenka_market`: 31 таблица, 743 088 версий, 230 293 listings, 12 972 extras, 1 345 запросов, 16 сканов; `ocenka_core`: 2 проекта, 6 отчётов, 8 артефактов; `ocenka_control` 18 / `valuation` 8 / `intelligence` 11 / `report` 7 таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён |
 | `sha256sum -c` / `gzip -t` | OK для core и full |
 | CH data backup | не выполняется по дизайну; только schema; restore данных не тестировался |
 | MinIO | архив целостен; полный restore не тестировался |
