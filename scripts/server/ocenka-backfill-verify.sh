@@ -2,8 +2,9 @@
 # Ocenka — проверка полноты полной выгрузки ADS и готовности аналитики.
 # Только чтение. Запуск на сервере из /opt/ocenka:
 #   ./scripts/server/ocenka-backfill-verify.sh
-# Exit 0 — все задачи плана done, ошибок нет, все месяцы пересобраны;
-# иначе 1 (выгрузка/пересборка ещё идёт или есть failed).
+# Exit 0 — все задачи плана done, ошибок нет, все месяцы пересобраны,
+# переобработка земли v3 завершена; иначе 1 (выгрузка/пересборка/нормализация
+# ещё идёт или есть failed).
 set -uo pipefail
 cd /opt/ocenka || exit 2
 set -a; . ./.env; set +a
@@ -89,6 +90,17 @@ if [ -n "$missing_agg" ] || [ -n "$missing_dim" ]; then
   fi
 else
   ok "агрегаты и срезы пересобраны за все месяцы"
+fi
+echo
+
+echo "-- Нормализация земли (v3: сотки/га/м² → м²) --"
+norm="$(pg "select count(*) filter (where category_id=5 and normalization_version<3)||'|'||count(*) filter (where category_id=5 and normalization_version>=3)||'|'||count(*) filter (where category_id=5 and 'land_area_unit_converted'=any(quality_flags))||'|'||count(*) filter (where category_id=5 and 'land_area_unit_unverified'=any(quality_flags)) from ads_versions;")"
+IFS='|' read -r land_pending land_v3 land_converted land_unverified <<<"$norm"
+echo "Земля: ожидает переобработки v3=$land_pending; v3=$land_v3; converted=$land_converted; unverified=$land_unverified (остаток без явной единицы)"
+if [ "${land_pending:-0}" -eq 0 ] && [ "${land_v3:-0}" -gt 0 ]; then
+  ok "переобработка земли v3 завершена (v3=$land_v3, converted=$land_converted, unverified=$land_unverified)"
+else
+  note_fail "переобработка земли v3 не завершена: pending=$land_pending (v3=$land_v3)"
 fi
 echo
 
