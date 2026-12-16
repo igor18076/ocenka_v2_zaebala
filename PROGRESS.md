@@ -335,7 +335,11 @@
 
 - Netdata на `127.0.0.1:19999`; LAN-доступ —
   <http://192.168.0.28:19998> через Caddy basic auth (`admin`, пароль в
-  `/home/igor/ocenka-secrets.txt`). Снаружи 19999 не слушает.
+  `/home/igor/ocenka-secrets.txt`); с 18:00 UTC также
+  <https://192.168.0.28:19997> (Caddy `tls internal`, сертификат на IP,
+  тот же basic auth; root CA — `/home/igor/ocenka-netdata-ca.crt`).
+  Проверено: 19997 без пароля 401 / с basic auth 200 (HTTP 19998 продолжает
+  работать, 200); UFW 19997/tcp разрешён из LAN. Снаружи 19999 не слушает.
 - Собираются: CPU/load/температура, RAM/swap, диски (место/IOPS), SMART sda/sdb,
   сеть, Docker (12 контейнеров, health, CPU/RAM, рестарты), systemd,
   PostgreSQL (отдельная роль netdata_monitor: БД, connections, размеры,
@@ -474,7 +478,10 @@
   Транспорт не участвует в оценке недвижимости (domain=real_estate), но
   сохраняется для полноты; при ненужности можно убрать 22 из
   `ADS_BACKFILL_CATEGORY_ORDER` и удалить pending-задачи 22.
-- Netdata Logs без Cloud SSO; TLS для web/Netdata — по согласованию.
+- TLS: Netdata LAN доступен по HTTPS (19997, внутренний CA Caddy; HTTP 19998
+  оставлен), web (8080) — HTTP, т.к. для HTTPS нужны домен/сертификат и
+  согласование OIDC redirect URI/Dex; до этого LAN-only + при необходимости
+  SSH-туннель/VPN. Netdata Logs без Cloud SSO.
 - Тесты HTTP-клиента с моками (429/сеть/401) и интеграционные ADS-тесты.
 - После завершения backfill: полная пересборка агрегатов, сверка полноты,
   оценка достаточности/качества данных, ML-модели.

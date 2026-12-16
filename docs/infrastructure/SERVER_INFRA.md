@@ -38,7 +38,10 @@
   → 401 (ожидаемо).
 - Netdata 2.13.0: нативно, `127.0.0.1:19999`; с LAN — только через Caddy на
   <http://192.168.0.28:19998> с basic auth (`admin`; пароль —
-  `/home/igor/ocenka-secrets.txt`, в документе не приводится).
+  `/home/igor/ocenka-secrets.txt`, в документе не приводится). С 18:00 UTC
+  также доступен HTTPS: <https://192.168.0.28:19997> (Caddy `tls internal`,
+  сертификат на IP 192.168.0.28, тот же basic auth; корневой CA —
+  `/home/igor/ocenka-netdata-ca.crt`; HTTP 19998 сохранён для совместимости).
 - Бэкапы: **tiered на HDD** `/mnt/ocenka-data/backups/ocenka`: daily core
   (PG без bulk ADS-данных + MinIO + секреты + конфиги + CH schema, 488K, 7
   daily) и weekly full PG (все данные + MinIO/секреты/конфиги + CH schema,
@@ -111,10 +114,12 @@ SMART-алерты на `sdb` — §5.7.
   (DHCP); Docker-бриджи `172.18.0.0/16`, `172.19.0.0/16`, `172.20.0.0/16`,
   `172.21.0.0/16`, `docker0` DOWN.
 - UFW: `active`; правила только для LAN `192.168.0.0/24`:
-  `22/tcp`, `19998/tcp` (Caddy → Netdata), `8080/tcp` (Ocenka web).
+  `22/tcp`, `19998/tcp` (Caddy → Netdata HTTP), `19997/tcp` (Caddy → Netdata
+  HTTPS, добавлено 18:00 UTC), `8080/tcp` (Ocenka web).
 - Фактические слушатели (на момент аудита, `sudo ss -ltnp`):
   - `127.0.0.1:19999` — Netdata; `127.0.0.1:2019` — Caddy admin;
-  - `*:19998` — Caddy (basic auth, reverse proxy на Netdata);
+  - `*:19998` — Caddy (basic auth, reverse proxy на Netdata, HTTP);
+  - `*:19997` — Caddy (basic auth, reverse proxy на Netdata, TLS internal);
   - `192.168.0.28:8080` — `docker-proxy` (ocenka-web), **только LAN IP**
     (`OCENKA_BIND_ADDR=192.168.0.28`); `0.0.0.0`/`[::]` для 8080 больше нет;
   - `127.0.0.1:8081–8086` — шесть прикладных сервисов; `127.0.0.1:5432`
@@ -128,6 +133,11 @@ SMART-алерты на `sdb` — §5.7.
     `Test-NetConnection 192.168.0.28 -Port 19999` → `False`; порт слушает
     только loopback.
   - `8080`: доступен из LAN; `19998` доступен из LAN.
+  - `19997` (HTTPS Netdata): без пароля → 401; с `admin` → 200; проверено
+    `curl --cacert /home/igor/ocenka-netdata-ca.crt` (и с LAN-машины с
+    `--ssl-no-revoke`); сертификат: issuer `Caddy Local Authority - ECC
+    Intermediate`, SAN `IP Address:192.168.0.28`. HTTP 19998 продолжает
+    работать.
 
 > **Docker/UFW (обновлено после `9bfacf4`).** Раньше web публиковался на
 > `0.0.0.0`/`[::]`, и Docker DNAT/`DOCKER`-цепочка принимала трафик к
@@ -237,10 +247,21 @@ ADS-импорт (коммиты `49cc2a1`, `0c593bb`, `9e8de28`, `ee4cfd1`, `3b
 
 - Netdata 2.13.0 нативно; `/etc/netdata/netdata.conf`: `[web] bind to =
   127.0.0.1:19999`, `allow connections/dashboard/mcp from = localhost`.
-- Caddy 2.6.2: `/etc/caddy/Caddyfile` **не изменялся**; существующий маршрут
-  `:19998` с `basicauth /*` (логин `admin`) проксирует `127.0.0.1:19999`.
+- Caddy 2.6.2: `/etc/caddy/Caddyfile` (резервная копия до изменения —
+  `/etc/caddy/Caddyfile.bak-20261216`) содержит два маршрута:
+  - `:19998` — HTTP + `basicauth /*` (логин `admin`), reverse_proxy на
+    `127.0.0.1:19999` (как было);
+  - `https://192.168.0.28:19997` — то же самое + `tls internal` (Caddy Local
+    Authority, сертификат на IP 192.168.0.28). Добавлен 18:00 UTC.
   Пароль — `/home/igor/ocenka-secrets.txt` (chmod 600), в документе не
-  приводится. `caddy validate` → `Valid configuration`.
+  приводится. `caddy validate` → `Valid configuration`; при изменении health
+  Netdata перезапускается, Caddy — `systemctl reload caddy`.
+- Корневой CA Caddy скопирован в `/home/igor/ocenka-netdata-ca.crt` (chmod
+  600, владелец igor); для доверия в браузере/ОС импортировать его (или
+  использовать SSH-туннель/VPN). Проверка без доверия: `curl -k`; с доверием:
+  `curl --cacert /home/igor/ocenka-netdata-ca.crt` (Windows curl:
+  `--ssl-no-revoke`). Сертификат хранится в
+  `/var/lib/caddy/.local/share/caddy/certificates/local/192.168.0.28/`.
 - Retention Netdata: tier 0 — 2 GiB / 14d, tier 1 — 1 GiB / 90d, tier 2 —
   1 GiB / 1y; `health log retention = 5d`.
 - Health: `enabled` (по умолчанию yes; в логе `health enabled`); на 16:37 UTC
@@ -721,9 +742,14 @@ state и продолжение backfill.
    `OCENKA_BIND_ADDR` в `0.0.0.0` (дефолт `.env.example`); `DOCKER-USER` пуст
    — для defense-in-depth желательно добавить правило. Внешняя доступность
    из-за пределов LAN не проверялась.
-4. **HTTP без TLS.** Web (8080) и Netdata (19998) работают по HTTP; basic auth
-   Netdata передаётся в LAN открытым текстом. Рекомендуется TLS (Caddy
-   `tls internal`/сертификат) или доступ только через SSH-туннель/VPN.
+4. **TLS.** Netdata теперь доступен и по HTTPS (19997, `tls internal`,
+   сертификат на IP, basic auth), HTTP 19998 оставлен для совместимости;
+   корневой CA — `/home/igor/ocenka-netdata-ca.crt` (самоподписанный
+   внутренний, требует импорта в доверенные на клиенте). Web (8080) остаётся
+   HTTP: для HTTPS нужен домен/сертификат и согласование OIDC redirect URI
+   (сейчас вход идёт через `http://192.168.0.28:8080`; включение HTTPS без
+   смены redirect URI/Dex сломает OIDC-вход). До этого — LAN-only + при
+   необходимости SSH-туннель/VPN; держать `OCENKA_BIND_ADDR=192.168.0.28`.
 5. **Netdata Logs требует Netdata Cloud SSO.** Локальный `systemd-journal`
    function возвращает 412; логи смотреть через `journalctl`. Docker-логи не
    попадают в Netdata (используется `json-file`); переключение на journald

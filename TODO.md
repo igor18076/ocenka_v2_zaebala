@@ -25,12 +25,16 @@
       на месте), full 49 с (98 таблиц, 295 974 строки, 14 ролей)
 - [ ] Проверить реальный размер/время weekly full PG после роста БД
       (первый weekly full — 20.12 01:00 UTC; следить за preflight/алертами)
-- [ ] TLS для web/Netdata, off-host шифрованные копии (по согласованию).
-      Для web нужен домен/сертификат и согласование OIDC redirect URI
-      (сейчас вход идёт через http://192.168.0.28:8080; включение HTTPS на
-      том же хосте без смены redirect URI сломает OIDC-вход). Netdata тоже
-      на HTTP (LAN basic auth). Вариант: Caddy `tls internal` на 8443 +
-      второй redirect URI в Dex + доверие корневому CA Caddy на клиентах.
+- [x] Netdata LAN HTTPS (19997): Caddy `tls internal` + тот же basic auth,
+      сертификат на IP 192.168.0.28, HTTP 19998 сохранён; root CA —
+      `/home/igor/ocenka-netdata-ca.crt`; проверено 401/200 (curl --cacert и
+      LAN); UFW 19997/tcp из LAN; `/etc/caddy/Caddyfile` в бэкапе конфигов.
+- [ ] Web TLS (8080) и off-host шифрованные копии — по согласованию.
+      Для web нужен домен/сертификат и согласование OIDC redirect URI/Dex
+      (сейчас вход идёт через http://192.168.0.28:8080; включение HTTPS без
+      смены redirect URI сломает OIDC-вход). Вариант: Caddy `tls internal` на
+      8443 + второй redirect URI в Dex + доверие корневому CA Caddy на
+      клиентах; либо reverse-proxy/VPN с TLS-терминацией.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
 
 ## Полная выгрузка ADS (в работе с 16:06 UTC 16.12.2026)
