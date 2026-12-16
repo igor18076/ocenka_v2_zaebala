@@ -8,6 +8,10 @@
 - [x] Проект в `/opt/ocenka`, 12 контейнеров healthy, OIDC, smoke, route-sweep
 - [x] Web/Caddy только на LAN-IP; UFW 22/8080/19998 из `192.168.0.0/24`
 - [x] SMART/Docker/PostgreSQL/HTTP/Prometheus коллекторы Netdata; ADS-алерты
+- [x] Backfill-мониторинг: 7 метрик `market_ads_backfill_*` (добавлены
+      categories_total/failed), gauges failed/inactive_incomplete, health-алерты
+      `ocenka_ads_backfill_failed`/`_inactive_incomplete` (17:35 UTC, все CLEAR);
+      файл `scripts/server/ocenka-backfill.health.conf` в репозитории
 - [x] Бэкапы PG/CH/MinIO/секретов; systemd timer; проверка восстановления
 - [x] Исправлены rollback-ratio report, startup-race RabbitMQ, lease ADS
 - [x] HDD 1.8 ТБ (пустой NTFS) → ext4 `/mnt/ocenka-data`, fstab, noatime
@@ -21,7 +25,12 @@
       на месте), full 49 с (98 таблиц, 295 974 строки, 14 ролей)
 - [ ] Проверить реальный размер/время weekly full PG после роста БД
       (первый weekly full — 20.12 01:00 UTC; следить за preflight/алертами)
-- [ ] TLS для web/Netdata, off-host шифрованные копии (по согласованию)
+- [ ] TLS для web/Netdata, off-host шифрованные копии (по согласованию).
+      Для web нужен домен/сертификат и согласование OIDC redirect URI
+      (сейчас вход идёт через http://192.168.0.28:8080; включение HTTPS на
+      том же хосте без смены redirect URI сломает OIDC-вход). Netdata тоже
+      на HTTP (LAN basic auth). Вариант: Caddy `tls internal` на 8443 +
+      второй redirect URI в Dex + доверие корневому CA Caddy на клиентах.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
 
 ## Полная выгрузка ADS (в работе с 16:06 UTC 16.12.2026)

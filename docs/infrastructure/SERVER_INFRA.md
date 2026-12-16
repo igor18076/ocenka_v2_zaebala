@@ -50,12 +50,13 @@
   Legacy `/opt/backups/ocenka` (219M, 4 daily старого формата с CH Native)
   сохранён и не обновляется.
 - Мониторинг ADS: 15 графиков `prometheus_ocenka_market.market_ads_*`
-  + 5 новых `market_ads_backfill_*` (`active`, `pages`, `rows_received`,
-  `progress_percent`, `categories_done`); значения обновляются;
-  `listings_total` 66 083, `success_rate_24h` 98,6%, `queue_pending` 0,
-  `import_paused`=0, `queue_failed`=0 на 16:32 UTC; backfill active=1,
-  pages=189 на 16:37 UTC. Health-алерты `ocenka_ads_import_paused`,
-  `ocenka_ads_queue_failed` (§5.6) и `ocenka_ads_backfill_stalled` (§5.8).
+  + 7 новых `market_ads_backfill_*` (`active`, `pages`, `rows_received`,
+  `progress_percent`, `categories_done`, `categories_total`, `failed`);
+  значения обновляются; на 17:35 UTC backfill active=1, pages=487,
+  done=0/14, failed=0. Health-алерты `ocenka_ads_import_paused`,
+  `ocenka_ads_queue_failed` (§5.6), `ocenka_ads_backfill_stalled`,
+  `ocenka_ads_backfill_failed`, `ocenka_ads_backfill_inactive_incomplete`
+  (§5.8).
 - Добавлены и проверены storage-алерты (`/` и `/mnt/ocenka-data` 80/90%,
   SMART `sdb`, backup failed/stale — §5.7), heartbeat бэкапов и disk-guard:
   при >85% любого из `/` или `/mnt/ocenka-data` ADS ставится на паузу через
@@ -598,29 +599,43 @@ docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -
     `stall_seconds` **только при `active=1` и `progress<100`**; при паузе/
     завершении/росте pages сбрасывает в 0 (ложных срабатываний на паузе нет).
     Пишет StatsD: `ocenka.ads.backfill_stall_seconds`,
-    `...active`, `...pages`, `...progress_percent` → chart ID
-    `statsd_ocenka.ads.backfill_*_gauge`; на 16:37 UTC активны, pages=188,
-    stall=0.
-  - Health `/etc/netdata/health.d/ocenka-backfill.conf`:
-    `ocenka_ads_backfill_stalled` на
-    `statsd_ocenka.ads.backfill_stall_seconds_gauge`; warn `> 1800` (30 мин),
-    crit `> 3600` (60 мин); every 1m; delay up 2m/down 5m; `to: sysadmin`.
-    Причина/значение в `alerts.log`+syslog; при активном stall смотреть
-    `ads_backfill_scans`/админку/логи market. Во время паузы `active=0` —
-    stall=0; пауза покрывается `ocenka_ads_import_paused`/guard.
-  - Проверка: selftest на том же chart ID (16:36:22 UTC) → WARNING,
+    `...active`, `...pages`, `...progress_percent`, `...failed`,
+    `...inactive_incomplete` → chart ID
+    `statsd_ocenka.ads.backfill_*_gauge`; на 17:35 UTC активны, pages=487,
+    done=0/14, failed=0, inactive_incomplete=0, stall=0.
+  - Health `/etc/netdata/health.d/ocenka-backfill.conf` (в репозитории —
+    `scripts/server/ocenka-backfill.health.conf`):
+    - `ocenka_ads_backfill_stalled` на
+      `statsd_ocenka.ads.backfill_stall_seconds_gauge`; warn `> 1800` (30 мин),
+      crit `> 3600` (60 мин); every 1m; delay up 2m/down 5m;
+    - `ocenka_ads_backfill_failed` на
+      `statsd_ocenka.ads.backfill_failed_gauge`; warn/crit `> 0`, delay up 2m;
+    - `ocenka_ads_backfill_inactive_incomplete` на
+      `statsd_ocenka.ads.backfill_inactive_incomplete_gauge`; warn `> 0`,
+      delay up 5m — ловит ситуацию `active=0`, но `done<total` (failed-задача
+      или пустой/неполный план).
+    Все `to: sysadmin`; причина/значение в `alerts.log`+syslog; при активном
+    stall смотреть `ads_backfill_scans`/админку/логи market. Во время паузы
+    `active=0` — stall=0; пауза покрывается `ocenka_ads_import_paused`/guard.
+  - Проверка: selftest stall на том же chart ID (16:36:22 UTC) → WARNING,
     `alerts.log`+syslog подтверждены; selftest удалён, Netdata перезапущен,
     боевой `ocenka_ads_backfill_stalled` `CLEAR` (0 с); симуляция state с
     `LAST_CHANGE_EPOCH=now-4000` (UDP в discard-порт, без влияния на боевые
-    метрики) дала `stall=4000s`; активных алертов нет.
+    метрики) дала `stall=4000s`. После добавления failed/inactive-алертов
+    (17:35 UTC) health установлен, Netdata перезапущен, watcher опубликовал
+    `failed=0`, `inactive_incomplete=0`; все три backfill-алерта `CLEAR`,
+    всего активных WARNING/CRITICAL нет.
 - **Риски выгрузки:** 429/сеть/ошибки авторизации могут замедлить или
-  поставить паузу (`paused=true`, `pause_reason`); `ads_backfill_scans.status`
-  `failed` отдельного health-алерта не имеет (смотреть админку/SQL); stall
-  активного backfill ловит `ocenka_ads_backfill_stalled` (30/60 мин); при
-  ошибке `auth` воркер может встать на паузу — `ocenka_ads_import_paused`
-  сработает. Полная выгрузка не должна пересекаться с перезапуском market;
-  при 85% диска guard остановит её. После завершения проверить `status=done`
-  у всех 7 категорий, размеры PG/CH, `ads_versions`/`ads_listings` и бэкапы.
+  поставить паузу (`paused=true`, `pause_reason`); permanent-ошибка помечает
+  задачу `failed` → срабатывает `ocenka_ads_backfill_failed` (и
+  `ocenka_ads_backfill_inactive_incomplete`, если других активных задач не
+  осталось); stall активного backfill ловит `ocenka_ads_backfill_stalled`
+  (30/60 мин); при ошибке `auth` воркер может встать на паузу —
+  `ocenka_ads_import_paused` сработает. Полная выгрузка не должна
+  пересекаться с перезапуском market; при 85% диска guard остановит её.
+  После завершения проверить `status=done` у всех 14 задач,
+  `scripts/server/ocenka-backfill-verify.sh` (должен быть `COMPLETE`),
+  размеры PG/CH, `ads_versions`/`ads_listings` и бэкапы.
 
 ## 6. Бэкапы (кратко)
 

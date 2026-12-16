@@ -152,7 +152,15 @@
   причину в alerts.log; resume вручную. Live-тест 16:28 UTC пройден
   (pause → no-op → start, скан продолжился). Алерты: диски 80/90%, SMART sdb,
   backup failed/stale, `ocenka_ads_backfill_stalled` (30/60 мин без роста
-  страниц при active=1); selftests доставлены, боевых WARNING/CRITICAL нет.
+  страниц при active=1), `ocenka_ads_backfill_failed` (failed-задачи >0) и
+  `ocenka_ads_backfill_inactive_incomplete` (active=0, но done<total; добавлены
+  17:35 UTC, health установлен, все три backfill-алерта CLEAR); selftests
+  доставлены, боевых WARNING/CRITICAL нет.
+- Мониторинг выгрузки: метрики `market_ads_backfill_*` теперь 7 (добавлены
+  `categories_total`, `failed`); watcher (`ocenka-ads-backfill-watch.timer`)
+  публикует производные gauges `backfill_failed` и
+  `backfill_inactive_incomplete`; health-файл в репозитории —
+  `scripts/server/ocenka-backfill.health.conf`.
 - **Reboot-тест (16:50 UTC, после переноса PG на HDD и запуска backfill):**
   fstab смонтировал `/mnt/ocenka-data`, PG поднялся с HDD, 12 контейнеров
   healthy (market перезапустился 7 раз, пока RabbitMQ не готов, затем
@@ -291,8 +299,11 @@
 - Retention: tier0 2 ГиБ/14д, tier1 1 ГиБ/90д, tier2 1 ГиБ/1г; health log 5д.
 - Алерты: syslog + `/var/backups/ocenka-alerts/alerts.log`; ADS-алерты
   `ocenka_ads_import_paused`, `ocenka_ads_queue_failed` (самотесты доставки
-  пройдены). На момент финального снимка: **WARNING/CRITICAL — 0**
-  (234 CLEAR, 39 UNDEFINED, 8 UNINITIALIZED).
+  пройдены), backfill: `ocenka_ads_backfill_stalled`,
+  `ocenka_ads_backfill_failed`, `ocenka_ads_backfill_inactive_incomplete`
+  (17:35 UTC: health установлен, Netdata перезапущен, watcher опубликовал
+  failed=0/inactive=0, все три CLEAR). На 17:35 UTC: **WARNING/CRITICAL — 0**
+  (277 CLEAR, 41 UNDEFINED, 6 UNINITIALIZED).
 - WARNING rollback-ratio `ocenka_report` исправлен: read-only
   `pending_events`/`message_seen` коммитят транзакцию; после рестарта report
   rollback прекратился, алерт CLEAR.
