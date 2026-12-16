@@ -385,7 +385,9 @@ services:
       CORE_UPSTREAM: core:${CORE_HTTP_PORT:-8081}
       DEX_UPSTREAM: dex:5556
     ports:
-      - "${OCENKA_HTTP_PORT:-8080}:8080"
+      # OCENKA_BIND_ADDR позволяет привязать публикацию к LAN-интерфейсу
+      # (Docker-порты не фильтруются UFW; по умолчанию 0.0.0.0 для dev).
+      - "${OCENKA_BIND_ADDR:-0.0.0.0}:${OCENKA_HTTP_PORT:-8080}:8080"
     depends_on:
       core: { condition: service_started }
       dex: { condition: service_started }

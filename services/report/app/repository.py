@@ -340,13 +340,15 @@ class SqlRepository:
 
     def pending_events(self, limit: int = 50) -> list[OutboxEvent]:
         with self._session_factory() as session:
-            rows = session.scalars(
-                select(OutboxMessageModel)
-                .where(OutboxMessageModel.published_at.is_(None))
-                .order_by(OutboxMessageModel.created_at)
-                .limit(limit)
+            rows = list(
+                session.scalars(
+                    select(OutboxMessageModel)
+                    .where(OutboxMessageModel.published_at.is_(None))
+                    .order_by(OutboxMessageModel.created_at)
+                    .limit(limit)
+                )
             )
-            return [
+            events = [
                 OutboxEvent(
                     id=row.id,
                     exchange=row.exchange,
@@ -356,6 +358,11 @@ class SqlRepository:
                 )
                 for row in rows
             ]
+            # Read-only опрос outbox: закрываем транзакцию коммитом, иначе
+            # SQLAlchemy при закрытии сессии делает ROLLBACK каждые 0.5 с и
+            # раздувает xact_rollback (алерт Netdata rollback_ratio).
+            session.commit()
+            return events
 
     def mark_event_published(self, event_id: uuid.UUID) -> None:
         with self._session_factory() as session:
@@ -386,7 +393,9 @@ class SqlRepository:
         """Проверить, обрабатывалось ли сообщение (read-only)."""
 
         with self._session_factory() as session:
-            return session.get(InboxMessage, message_id) is not None
+            seen = session.get(InboxMessage, message_id) is not None
+            session.commit()
+            return seen
 
     def mark_message_seen(self, message_id: uuid.UUID, consumer: str) -> None:
         """Зафиксировать успешную обработку сообщения (идемпотентно)."""
