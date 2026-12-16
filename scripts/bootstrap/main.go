@@ -128,6 +128,11 @@ func ensureDexConfig(root string, cfg map[string]string) error {
 	body = strings.ReplaceAll(body, "__ISSUER__", cfg["OIDC_ISSUER"])
 	body = strings.ReplaceAll(body, "__CLIENT_SECRET__", cfg["OIDC_CLIENT_SECRET"])
 	body = strings.ReplaceAll(body, "__REDIRECT_URL__", cfg["OIDC_REDIRECT_URL"])
+	extraRedirect := ""
+	if u := strings.TrimSpace(cfg["OIDC_REDIRECT_URL_HTTPS"]); u != "" {
+		extraRedirect = "      - " + u
+	}
+	body = strings.ReplaceAll(body, "__EXTRA_REDIRECT_URI__", extraRedirect)
 	body = strings.ReplaceAll(body, "__HASH__", string(hash))
 
 	target := filepath.Join(root, dexGenerated)

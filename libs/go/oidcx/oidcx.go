@@ -182,6 +182,31 @@ func (p *Provider) AuthCodeURL(state, verifier string) string {
 	)
 }
 
+// withRedirect возвращает копию провайдера с другим redirect_uri. Это нужно,
+// когда приложение доступно и по HTTP, и по HTTPS: redirect_uri выбирается по
+// схеме входящего запроса, а Dex разрешает оба URL. Исходный Provider не
+// мутируется (безопасно для конкурентных запросов).
+func (p *Provider) withRedirect(redirectURL string) *Provider {
+	redirectURL = strings.TrimSpace(redirectURL)
+	if redirectURL == "" || redirectURL == p.cfg.RedirectURL {
+		return p
+	}
+	cp := *p
+	cp.cfg.RedirectURL = redirectURL
+	return &cp
+}
+
+// AuthCodeURLFor — AuthCodeURL с явным redirect_uri (например, HTTPS).
+func (p *Provider) AuthCodeURLFor(state, verifier, redirectURL string) string {
+	return p.withRedirect(redirectURL).AuthCodeURL(state, verifier)
+}
+
+// ExchangeFor — Exchange с явным redirect_uri; должен совпадать с тем, что
+// был передан в AuthCodeURLFor.
+func (p *Provider) ExchangeFor(ctx context.Context, code, verifier, redirectURL string) (*Claims, error) {
+	return p.withRedirect(redirectURL).Exchange(ctx, code, verifier)
+}
+
 // Exchange обменивает код на проверенный ID token и утверждения.
 func (p *Provider) Exchange(ctx context.Context, code, verifier string) (*Claims, error) {
 	tok, err := p.cfg.Exchange(ctx, code, oauth2.SetAuthURLParam("code_verifier", verifier))

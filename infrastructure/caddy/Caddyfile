@@ -1,11 +1,15 @@
-# Caddy — единственная точка входа. Наружу опубликован только :8080.
+# Caddy — единая точка входа Ocenka (Docker, :8080 HTTP и :8443 HTTPS).
+# HTTP остаётся основным для совместимости; HTTPS (:8443) использует
+# внутренний CA Caddy (tls internal) — импортируйте root CA на клиентах.
+# OIDC redirect URI для HTTPS настраивается в core (OIDC_REDIRECT_URL_HTTPS)
+# и должен быть в redirectURIs клиента Dex.
 {
 	admin off
-	auto_https off
+	auto_https disable_redirects
 	persist_config off
 }
 
-:8080 {
+(ocenka_site) {
 	encode zstd gzip
 
 	header {
@@ -71,4 +75,13 @@
 			Content-Security-Policy "default-src 'self'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'"
 		}
 	}
+}
+
+:8080 {
+	import ocenka_site
+}
+
+https://192.168.0.28:8443 {
+	tls internal
+	import ocenka_site
 }

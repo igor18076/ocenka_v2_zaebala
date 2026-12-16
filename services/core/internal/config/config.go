@@ -28,8 +28,12 @@ type Config struct {
 	OIDCClientID     string
 	OIDCClientSecret string
 	OIDCRedirectURL  string
-	PublicBaseURL    string
-	CookieSecure     bool
+	// OIDCRedirectURLHTTPS — второй redirect_uri для HTTPS-входа (необязателен).
+	// Выбирается, если запрос пришёл по HTTPS (X-Forwarded-Proto: https);
+	// должен быть в redirectURIs клиента Dex.
+	OIDCRedirectURLHTTPS string
+	PublicBaseURL        string
+	CookieSecure         bool
 	// DefaultTenantID — организация по умолчанию для входа без ?tenant=.
 	// Нужна для одноорганизационных/dev-развёртываний: control создаёт сессию
 	// только в конкретной организации. Для мультитенантного SaaS параметр
@@ -100,34 +104,35 @@ func LoadHealthcheck() (*Config, error) {
 
 func load(allowMigrateOnly bool) (*Config, error) {
 	cfg := &Config{
-		Env:               envx.Get("ENV", "dev"),
-		LogLevel:          envx.Get("LOG_LEVEL", "info"),
-		DBURL:             envx.Get("DB_URL", ""),
-		MigrateDBURL:      envx.Get("MIGRATE_DB_URL", ""),
-		RabbitURL:         envx.Get("RABBITMQ_URL", ""),
-		InternalToken:     envx.Get("INTERNAL_SERVICE_TOKEN", ""),
-		OIDCIssuer:        envx.Get("OIDC_ISSUER", ""),
-		OIDCClientID:      envx.Get("OIDC_CLIENT_ID", ""),
-		OIDCClientSecret:  envx.Get("OIDC_CLIENT_SECRET", ""),
-		OIDCRedirectURL:   envx.Get("OIDC_REDIRECT_URL", ""),
-		PublicBaseURL:     strings.TrimRight(envx.Get("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
-		CookieSecure:      envx.GetBool("SESSION_COOKIE_SECURE", false),
-		DefaultTenantID:   envx.Get("CORE_DEFAULT_TENANT_ID", ""),
-		ControlURL:        strings.TrimRight(envx.Get("CONTROL_URL", "http://control:8082"), "/"),
-		MarketURL:         strings.TrimRight(envx.Get("MARKET_URL", "http://market:8083"), "/"),
-		ValuationURL:      strings.TrimRight(envx.Get("VALUATION_URL", "http://valuation:8084"), "/"),
-		IntelligenceURL:   strings.TrimRight(envx.Get("INTELLIGENCE_URL", "http://intelligence:8085"), "/"),
-		ReportURL:         strings.TrimRight(envx.Get("REPORT_URL", "http://report:8086"), "/"),
-		S3Endpoint:        envx.Get("S3_ENDPOINT", ""),
-		S3AccessKey:       envx.Get("S3_ACCESS_KEY", ""),
-		S3SecretKey:       envx.Get("S3_SECRET_KEY", ""),
-		S3Bucket:          envx.Get("S3_BUCKET_CORE", "ocenka-core"),
-		MaxUploadBytes:    envx.GetInt64("CORE_MAX_UPLOAD_BYTES", 50<<20, 1<<20, 2<<30),
-		UpstreamTimeout:   envx.GetDuration("CORE_UPSTREAM_TIMEOUT", 30*time.Second),
-		ReadyTimeout:      envx.GetDuration("CORE_READY_TIMEOUT", 3*time.Second),
-		IdempotencyExpiry: envx.GetDuration("CORE_IDEMPOTENCY_TTL", 24*time.Hour),
-		OutboxInterval:    envx.GetDuration("CORE_OUTBOX_INTERVAL", 2*time.Second),
-		SessionCookieName: envx.Get("SESSION_COOKIE_NAME", "ocenka_session"),
+		Env:                  envx.Get("ENV", "dev"),
+		LogLevel:             envx.Get("LOG_LEVEL", "info"),
+		DBURL:                envx.Get("DB_URL", ""),
+		MigrateDBURL:         envx.Get("MIGRATE_DB_URL", ""),
+		RabbitURL:            envx.Get("RABBITMQ_URL", ""),
+		InternalToken:        envx.Get("INTERNAL_SERVICE_TOKEN", ""),
+		OIDCIssuer:           envx.Get("OIDC_ISSUER", ""),
+		OIDCClientID:         envx.Get("OIDC_CLIENT_ID", ""),
+		OIDCClientSecret:     envx.Get("OIDC_CLIENT_SECRET", ""),
+		OIDCRedirectURL:      envx.Get("OIDC_REDIRECT_URL", ""),
+		OIDCRedirectURLHTTPS: strings.TrimRight(strings.TrimSpace(envx.Get("OIDC_REDIRECT_URL_HTTPS", "")), "/"),
+		PublicBaseURL:        strings.TrimRight(envx.Get("PUBLIC_BASE_URL", "http://localhost:8080"), "/"),
+		CookieSecure:         envx.GetBool("SESSION_COOKIE_SECURE", false),
+		DefaultTenantID:      envx.Get("CORE_DEFAULT_TENANT_ID", ""),
+		ControlURL:           strings.TrimRight(envx.Get("CONTROL_URL", "http://control:8082"), "/"),
+		MarketURL:            strings.TrimRight(envx.Get("MARKET_URL", "http://market:8083"), "/"),
+		ValuationURL:         strings.TrimRight(envx.Get("VALUATION_URL", "http://valuation:8084"), "/"),
+		IntelligenceURL:      strings.TrimRight(envx.Get("INTELLIGENCE_URL", "http://intelligence:8085"), "/"),
+		ReportURL:            strings.TrimRight(envx.Get("REPORT_URL", "http://report:8086"), "/"),
+		S3Endpoint:           envx.Get("S3_ENDPOINT", ""),
+		S3AccessKey:          envx.Get("S3_ACCESS_KEY", ""),
+		S3SecretKey:          envx.Get("S3_SECRET_KEY", ""),
+		S3Bucket:             envx.Get("S3_BUCKET_CORE", "ocenka-core"),
+		MaxUploadBytes:       envx.GetInt64("CORE_MAX_UPLOAD_BYTES", 50<<20, 1<<20, 2<<30),
+		UpstreamTimeout:      envx.GetDuration("CORE_UPSTREAM_TIMEOUT", 30*time.Second),
+		ReadyTimeout:         envx.GetDuration("CORE_READY_TIMEOUT", 3*time.Second),
+		IdempotencyExpiry:    envx.GetDuration("CORE_IDEMPOTENCY_TTL", 24*time.Hour),
+		OutboxInterval:       envx.GetDuration("CORE_OUTBOX_INTERVAL", 2*time.Second),
+		SessionCookieName:    envx.Get("SESSION_COOKIE_NAME", "ocenka_session"),
 	}
 	cfg.HTTPAddr = ":" + envx.Get("HTTP_PORT", "8081")
 

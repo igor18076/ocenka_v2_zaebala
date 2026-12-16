@@ -30,7 +30,10 @@ type SessionResolver interface {
 // OIDCProvider — минимальный интерфейс OIDC (oidcx.Provider).
 type OIDCProvider interface {
 	AuthCodeURL(state, verifier string) string
+	// AuthCodeURLFor/ExchangeFor — варианты с явным redirect_uri (HTTP/HTTPS).
+	AuthCodeURLFor(state, verifier, redirectURL string) string
 	Exchange(ctx context.Context, code, verifier string) (*oidcx.Claims, error)
+	ExchangeFor(ctx context.Context, code, verifier, redirectURL string) (*oidcx.Claims, error)
 }
 
 // BlobStore — хранилище документов (S3 в production, память в тестах).

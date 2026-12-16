@@ -26,7 +26,44 @@ type loginState struct {
 	Verifier string `json:"v"`
 	Next     string `json:"n"`
 	Tenant   string `json:"t"`
+	// Redirect — redirect_uri, выбранный на /auth/login (HTTP или HTTPS).
+	// На callback обмен кода идёт с тем же значением; допускаются только
+	// настроенные URL (OIDC_REDIRECT_URL / OIDC_REDIRECT_URL_HTTPS).
+	Redirect string `json:"r,omitempty"`
 	Exp      int64  `json:"e"`
+}
+
+// requestIsHTTPS сообщает, пришёл ли запрос по HTTPS (напрямую или через
+// Caddy с X-Forwarded-Proto: https).
+func requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	proto := r.Header.Get("X-Forwarded-Proto")
+	if i := strings.IndexByte(proto, ','); i >= 0 {
+		proto = proto[:i]
+	}
+	return strings.EqualFold(strings.TrimSpace(proto), "https")
+}
+
+// oidcRedirectForRequest выбирает redirect_uri по схеме запроса. Если
+// HTTPS-вариант не настроен, всегда используется основной OIDC_REDIRECT_URL.
+func (s *Server) oidcRedirectForRequest(r *http.Request) string {
+	if requestIsHTTPS(r) && strings.TrimSpace(s.cfg.OIDCRedirectURLHTTPS) != "" {
+		return strings.TrimSpace(s.cfg.OIDCRedirectURLHTTPS)
+	}
+	return s.cfg.OIDCRedirectURL
+}
+
+// allowedOIDCRedirect проверяет redirect из подписанной state-cookie: обмен
+// кода разрешён только на настроенные redirect_uri (защита от подмены).
+func (s *Server) allowedOIDCRedirect(redirect string) string {
+	redirect = strings.TrimSpace(redirect)
+	if redirect != "" && (redirect == s.cfg.OIDCRedirectURL ||
+		(s.cfg.OIDCRedirectURLHTTPS != "" && redirect == s.cfg.OIDCRedirectURLHTTPS)) {
+		return redirect
+	}
+	return s.cfg.OIDCRedirectURL
 }
 
 // handleLogin начинает OIDC Authorization Code + PKCE.
@@ -50,9 +87,10 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ authz.Pri
 		s.fail(w, r, httpx.Internal(err))
 		return
 	}
+	redirect := s.oidcRedirectForRequest(r)
 	payload, err := json.Marshal(loginState{
 		State: state, Verifier: verifier, Next: safeNext(r.URL.Query().Get("next")),
-		Tenant: tenant, Exp: time.Now().Add(stateCookieTTL).Unix(),
+		Tenant: tenant, Redirect: redirect, Exp: time.Now().Add(stateCookieTTL).Unix(),
 	})
 	if err != nil {
 		s.fail(w, r, httpx.Internal(err))
@@ -69,7 +107,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request, _ authz.Pri
 		MaxAge:   int(stateCookieTTL.Seconds()),
 	})
 	httpx.NoStore(w)
-	http.Redirect(w, r, s.oidc.AuthCodeURL(state, verifier), http.StatusFound)
+	http.Redirect(w, r, s.oidc.AuthCodeURLFor(state, verifier, redirect), http.StatusFound)
 }
 
 // handleCallback завершает вход: обмен кода, создание сессии в control,
@@ -110,7 +148,7 @@ func (s *Server) handleCallback(w http.ResponseWriter, r *http.Request, _ authz.
 		return
 	}
 
-	claims, err := s.oidc.Exchange(r.Context(), code, stored.Verifier)
+	claims, err := s.oidc.ExchangeFor(r.Context(), code, stored.Verifier, s.allowedOIDCRedirect(stored.Redirect))
 	if err != nil {
 		s.log.Warn("oidc exchange failed", "error", err)
 		s.fail(w, r, httpx.Unauthorized("oidc_exchange_failed", "Не удалось подтвердить вход у провайдера"))
