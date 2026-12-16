@@ -237,6 +237,14 @@
   `backup.sh` теперь копирует и Caddyfile веб-приложения
   (`caddy/ocenka-web.Caddyfile`), следующий бэкап — 46 configs. Детали —
   SERVER_BACKUP.md/SERVER_INFRA.md.
+- **Off-host pull (18:29 UTC, скрипт готов):** `scripts/backup/pull-offhost.ps1`
+  для рабочей станции/внешнего диска: забирает последние weekly+daily,
+  проверяет SHA256SUMS (weekly 52 файла OK, daily 53 файла OK), шифрует
+  AES-256-CBC/PBKDF2 (OpenSSL из Git), проверяет decrypt-roundtrip и удаляет
+  открытый текст; тест: архив 505 577 520 Б, sha256 `372f1333…`, тестовый
+  каталог удалён, пароль не сохранялся. **Реальная off-host копия** ещё не
+  создана — нужен пароль владельца и внешний носитель/расписание; до этого
+  PG и бэкапы на одном HDD.
 - Disk-guard (`ocenka-disk-guard.timer`, каждые 5 мин): при >85% на `/` или
   `/mnt/ocenka-data` ставит ADS-импорт на паузу через control API и пишет
   причину в alerts.log; resume вручную. Live-тест 16:28 UTC пройден

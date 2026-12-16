@@ -1,0 +1,199 @@
+﻿<#
+.SYNOPSIS
+  Pull the latest Ocenka full (weekly) and core (daily) backups from the server
+  `home` to an off-host machine (Windows workstation / external disk).
+
+.DESCRIPTION
+  - берёт последние weekly full и daily core из /mnt/ocenka-data/backups/ocenka;
+  - на сервере (sudo) упаковывает их в один tar.gz, копирует по scp, проверяет
+    SHA256SUMS каждого бэкапа до любых преобразований;
+  - с -Encrypt шифрует архив AES-256-CBC/PBKDF2 (OpenSSL из Git for Windows),
+    проверяет расшифровку и удаляет открытый текст: на локальном диске остаётся
+    только *.tar.gz.enc и его SHA-256. Пароль передаётся ТОЛЬКО через
+    переменную окружения OCENKA_OFFHOST_PASSPHRASE и не печатается;
+  - без -Encrypt оставляет распакованные бэкапы (содержат secrets/env и
+    Dex-конфиг!) — используйте только на зашифрованном томе (BitLocker/VeraCrypt);
+  - ротация: -KeepArchives (для -Encrypt) или -KeepWeekly/-KeepDaily.
+
+.EXAMPLE
+  $env:OCENKA_OFFHOST_PASSPHRASE = Read-Host -AsSecureString | ConvertFrom-SecureString -AsPlainText
+  .\scripts\backup\pull-offhost.ps1 -Destination 'D:\ocenka-offhost' -Encrypt
+
+.EXAMPLE
+  .\scripts\backup\pull-offhost.ps1 -Destination 'E:\ocenka-offhost' -KeepWeekly 2 -KeepDaily 7
+#>
+[CmdletBinding()]
+param(
+    [string]$Destination = 'D:\ocenka-offhost',
+    [string]$Remote = 'home',
+    [switch]$Encrypt,
+    [int]$KeepArchives = 5,
+    [int]$KeepWeekly = 2,
+    [int]$KeepDaily = 7,
+    [string]$OpenSSL = ''
+)
+
+$ErrorActionPreference = 'Stop'
+$BackupRoot = '/mnt/ocenka-data/backups/ocenka'
+
+function Invoke-Native {
+    param([string]$File, [string[]]$Arguments, [string]$What)
+    & $File @Arguments
+    if ($LASTEXITCODE -ne 0) { throw "$What failed (exit $LASTEXITCODE)" }
+}
+
+function Get-RemoteLatest([string]$Kind) {
+    $out = & ssh -o BatchMode=yes $Remote "sudo find $BackupRoot/$Kind -maxdepth 1 -mindepth 1 -type d | sort | tail -1"
+    if ($LASTEXITCODE -ne 0 -or -not $out) { throw "cannot resolve latest $Kind backup on $Remote" }
+    $path = ($out | Select-Object -Last 1).Trim()
+    return [System.IO.Path]::GetFileName($path)
+}
+
+function Test-Sha256Sums([string]$Dir) {
+    $sums = Join-Path $Dir 'SHA256SUMS'
+    if (-not (Test-Path -LiteralPath $sums)) { throw "SHA256SUMS not found: $sums" }
+    $checked = 0
+    $bad = 0
+    foreach ($line in Get-Content -LiteralPath $sums) {
+        if ($line -notmatch '^([0-9a-fA-F]{64})\s+\*?(.+)$') { continue }
+        $expected = $Matches[1].ToLowerInvariant()
+        $rel = ($Matches[2].Trim() -replace '^\./', '') -replace '/', '\'
+        $file = Join-Path $Dir $rel
+        if (-not (Test-Path -LiteralPath $file)) { throw "SHA256SUMS references missing file: $rel" }
+        $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+        $checked++
+        if ($actual -ne $expected) { $bad++; Write-Warning "SHA256 mismatch: $rel" }
+    }
+    if ($checked -eq 0) { throw "SHA256SUMS empty: $sums" }
+    if ($bad -gt 0) { throw "SHA256 verification failed: $bad of $checked files" }
+    Write-Host "  verify $(Split-Path $Dir -Leaf): $checked files OK"
+}
+
+function Resolve-OpenSSL {
+    if ($OpenSSL) {
+        if (-not (Test-Path -LiteralPath $OpenSSL)) { throw "OpenSSL not found: $OpenSSL" }
+        return $OpenSSL
+    }
+    $candidates = @(
+        'C:\Program Files\Git\usr\bin\openssl.exe',
+        'C:\Program Files\Git\mingw64\bin\openssl.exe'
+    )
+    foreach ($c in $candidates) { if (Test-Path -LiteralPath $c) { return $c } }
+    $cmd = Get-Command openssl -ErrorAction SilentlyContinue
+    if ($cmd) { return $cmd.Source }
+    throw 'OpenSSL не найден (нужен для -Encrypt). Укажите -OpenSSL или установите Git for Windows.'
+}
+
+if ($Encrypt -and -not $env:OCENKA_OFFHOST_PASSPHRASE) {
+    throw 'Для -Encrypt задайте переменную окружения OCENKA_OFFHOST_PASSPHRASE (не передавайте пароль в аргументах).'
+}
+$openssl = if ($Encrypt) { Resolve-OpenSSL } else { '' }
+$stamp = (Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+$destRoot = [System.IO.Path]::GetFullPath($Destination)
+New-Item -ItemType Directory -Path $destRoot -Force | Out-Null
+$tmpRoot = Join-Path $destRoot ".tmp-$stamp"
+New-Item -ItemType Directory -Path $tmpRoot -Force | Out-Null
+$remoteTar = "/tmp/ocenka-offhost-$stamp.tar.gz"
+$localTar = Join-Path $tmpRoot 'ocenka-backup.tar.gz'
+$keepLocalPlain = $false
+
+Write-Host "Off-host backup pull: $Remote -> $destRoot"
+try {
+    $weekly = Get-RemoteLatest 'weekly'
+    $daily = Get-RemoteLatest 'daily'
+    Write-Host "  latest weekly=$weekly daily=$daily"
+
+    Write-Host '  packing on server (sudo tar)...'
+    Invoke-Native -File 'ssh' -Arguments @('-o', 'BatchMode=yes', $Remote,
+        "sudo tar -czf $remoteTar -C $BackupRoot weekly/$weekly daily/$daily && sudo chmod 0644 $remoteTar") -What 'remote tar'
+    try {
+        Write-Host '  copying archive...'
+        Invoke-Native -File 'scp' -Arguments @('-q', '-o', 'BatchMode=yes', "${Remote}:$remoteTar", $localTar) -What 'scp'
+    } finally {
+        & ssh -o BatchMode=yes $Remote "sudo rm -f $remoteTar" 2>$null | Out-Null
+    }
+
+    Write-Host '  extracting and verifying SHA256SUMS (plaintext temporary)...'
+    Invoke-Native -File 'tar.exe' -Arguments @('-xzf', $localTar, '-C', $tmpRoot) -What 'tar extract'
+    $wDir = Join-Path (Join-Path $tmpRoot 'weekly') $weekly
+    $dDir = Join-Path (Join-Path $tmpRoot 'daily') $daily
+    Test-Sha256Sums $wDir
+    Test-Sha256Sums $dDir
+
+    if ($Encrypt) {
+        Write-Host '  encrypting (AES-256-CBC/PBKDF2)...'
+        $encPath = Join-Path $tmpRoot 'ocenka-backup.tar.gz.enc'
+        $decPath = Join-Path $tmpRoot 'ocenka-backup.verify.tar.gz'
+        Invoke-Native -File $openssl -Arguments @('enc', '-aes-256-cbc', '-pbkdf2', '-iter', '200000', '-salt',
+            '-in', $localTar, '-out', $encPath, '-pass', 'env:OCENKA_OFFHOST_PASSPHRASE') -What 'openssl encrypt'
+        Invoke-Native -File $openssl -Arguments @('enc', '-d', '-aes-256-cbc', '-pbkdf2', '-iter', '200000',
+            '-in', $encPath, '-out', $decPath, '-pass', 'env:OCENKA_OFFHOST_PASSPHRASE') -What 'openssl decrypt verify'
+        $h1 = (Get-FileHash -Algorithm SHA256 -LiteralPath $localTar).Hash
+        $h2 = (Get-FileHash -Algorithm SHA256 -LiteralPath $decPath).Hash
+        if ($h1 -ne $h2) { throw 'Encrypted archive decryption verification failed' }
+        Remove-Item -LiteralPath $decPath -Force
+
+        $encDir = Join-Path $destRoot 'encrypted'
+        New-Item -ItemType Directory -Path $encDir -Force | Out-Null
+        $finalEnc = Join-Path $encDir "ocenka-backup-$stamp.tar.gz.enc"
+        Move-Item -LiteralPath $encPath -Destination $finalEnc -Force
+        $encHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $finalEnc).Hash.ToLowerInvariant()
+        Set-Content -LiteralPath "$finalEnc.sha256" -Value "$encHash  $(Split-Path $finalEnc -Leaf)" -Encoding ASCII
+        $info = @(
+            "timestamp_utc=$stamp",
+            "remote=$Remote",
+            "weekly=$weekly",
+            "daily=$daily",
+            "archive=$(Split-Path $finalEnc -Leaf)",
+            "sha256=$encHash",
+            "encryption=AES-256-CBC/PBKDF2-200000 (OpenSSL)",
+            "verification=SHA256SUMS ok for weekly and daily before encryption; decrypt roundtrip hash ok",
+            "decrypt=openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in <file>.enc -out backup.tar.gz",
+            "extract=tar -xzf backup.tar.gz",
+            "warning=passphrase is not stored here; keep it separately from this archive"
+        )
+        Set-Content -LiteralPath "$finalEnc.info.txt" -Value $info -Encoding UTF8
+        Write-Host "  stored encrypted archive: $finalEnc"
+        Write-Host "  sha256=$encHash"
+
+        $old = Get-ChildItem -LiteralPath $encDir -Filter 'ocenka-backup-*.tar.gz.enc' -File | Sort-Object Name -Descending
+        if ($old.Count -gt $KeepArchives) {
+            $old | Select-Object -Skip $KeepArchives | ForEach-Object {
+                Remove-Item -LiteralPath $_.FullName -Force
+                Remove-Item -LiteralPath ($_.FullName + '.sha256') -Force -ErrorAction SilentlyContinue
+                Remove-Item -LiteralPath ($_.FullName + '.info.txt') -Force -ErrorAction SilentlyContinue
+                Write-Host "  pruned $($_.Name)"
+            }
+        }
+        Remove-Item -LiteralPath $localTar -Force
+    } else {
+        Write-Warning 'Plaintext mode: backup contains secrets/env and Dex config. Use BitLocker/VeraCrypt or -Encrypt.'
+        $plainRoot = Join-Path $destRoot 'plain'
+        $wDest = Join-Path (Join-Path $plainRoot 'weekly') $weekly
+        $dDest = Join-Path (Join-Path $plainRoot 'daily') $daily
+        New-Item -ItemType Directory -Path (Split-Path $wDest -Parent) -Force | Out-Null
+        New-Item -ItemType Directory -Path (Split-Path $dDest -Parent) -Force | Out-Null
+        if (Test-Path -LiteralPath $wDest) { Remove-Item -LiteralPath $wDest -Recurse -Force }
+        if (Test-Path -LiteralPath $dDest) { Remove-Item -LiteralPath $dDest -Recurse -Force }
+        Move-Item -LiteralPath $wDir -Destination $wDest
+        Move-Item -LiteralPath $dDir -Destination $dDest
+        $info = @(
+            "timestamp_utc=$stamp",
+            "remote=$Remote",
+            "weekly=$weekly",
+            "daily=$daily",
+            "verification=SHA256SUMS ok for weekly and daily",
+            "warning=plaintext; contains secrets/env and Dex config; keep on encrypted volume"
+        )
+        Set-Content -LiteralPath (Join-Path $plainRoot 'PULL-INFO.txt') -Value $info -Encoding UTF8
+        Write-Host "  stored plaintext: $(Join-Path $plainRoot 'weekly')/$weekly, $(Join-Path $plainRoot 'daily')/$daily"
+        $oldW = Get-ChildItem -LiteralPath (Join-Path $plainRoot 'weekly') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+        if ($oldW.Count -gt $KeepWeekly) { $oldW | Select-Object -Skip $KeepWeekly | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force; Write-Host "  pruned weekly $($_.Name)" } }
+        $oldD = Get-ChildItem -LiteralPath (Join-Path $plainRoot 'daily') -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending
+        if ($oldD.Count -gt $KeepDaily) { $oldD | Select-Object -Skip $KeepDaily | ForEach-Object { Remove-Item -LiteralPath $_.FullName -Recurse -Force; Write-Host "  pruned daily $($_.Name)" } }
+        Remove-Item -LiteralPath $localTar -Force
+    }
+    Write-Host 'DONE.'
+} finally {
+    Remove-Item -LiteralPath $tmpRoot -Recurse -Force -ErrorAction SilentlyContinue
+}

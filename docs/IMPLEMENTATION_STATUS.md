@@ -770,6 +770,11 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   route-sweep 18/18, `/healthz` 200 по HTTP/HTTPS и с доверием CA из LAN.
   Ограничения: самоподписанные CA, `SESSION_COOKIE_SECURE=false`, LAN-only;
   для внешнего доступа нужны домен/ACME + Secure-cookie/VPN.
+- **Off-host pull (18:29 UTC):** `scripts/backup/pull-offhost.ps1` забирает
+  последние weekly+daily, проверяет SHA256SUMS (52+53 файла OK), шифрует
+  AES-256-CBC/PBKDF2 (OpenSSL), проверяет decrypt-roundtrip, удаляет открытый
+  текст; тест: 505 577 520 Б, sha256 `372f1333…`; реальная off-host копия
+  ещё не создана (нужен пароль владельца/внешний носитель/расписание).
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).
