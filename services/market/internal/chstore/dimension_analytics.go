@@ -24,7 +24,7 @@ type DimensionAnalyticsResult struct {
 }
 
 // AllowedDimensions — измерения, которые собираются в market_dimensions.
-var AllowedDimensions = map[string]bool{"walls": true, "condition": true, "era": true, "rooms": true, "price_band": true, "area_band": true}
+var AllowedDimensions = map[string]bool{"walls": true, "condition": true, "era": true, "rooms": true, "price_band": true, "area_band": true, "district": true}
 
 // DimensionAnalytics считает распределение по качественному измерению.
 func (s *Store) DimensionAnalytics(ctx context.Context, req domain.AnalyticsRequest, dimension string) (DimensionAnalyticsResult, error) {

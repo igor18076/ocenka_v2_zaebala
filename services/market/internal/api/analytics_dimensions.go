@@ -44,7 +44,7 @@ func (a *API) handleAnalyticsDimensions(w http.ResponseWriter, r *http.Request) 
 	if err != nil {
 		if errors.Is(err, chstore.ErrAggregatesUnsupported) {
 			httpx.WriteError(w, r, httpx.Unprocessable("dimension_unsupported",
-				"Измерение не поддерживается: доступны walls, condition, era, rooms", nil))
+				"Измерение не поддерживается: доступны walls, condition, era, rooms, price_band, area_band, district", nil))
 			return
 		}
 		writeErr(w, r, err)
