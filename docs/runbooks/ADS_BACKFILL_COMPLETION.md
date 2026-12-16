@@ -123,6 +123,11 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 
 ## 5. Остаточные ограничения (на момент 18:20 UTC 2026-12-16)
 
+- **Скоростной режим (20:23 UTC):** на сервере `ADS_INCREMENTAL_INTERVAL_MINUTES=1440`
+  (инкремент раз в сутки; checkfeed включён), чтобы отдать слоты rate limiter
+  полной выгрузке. После завершения backfill вернуть `ADS_INCREMENTAL_INTERVAL_MINUTES=5`
+  (или 15), перезапустить market и проверить, что инкремент снова идёт
+  (`ads_api_requests` method=listings).
 - Транспорт включён последней категорией (22, domain=vehicle); 21 — тот же
   набор строк (родитель), отдельно не сканируется. Транспорт не участвует в
   оценке недвижимости, но сохраняется в PG/ClickHouse для полноты данных;
