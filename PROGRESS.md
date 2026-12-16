@@ -382,6 +382,10 @@
   **Core 21:03–21:04 UTC** после CH 0014/0015: `20261216T210306Z`, 3/7 daily,
   PG dump 274 490 Б, MinIO 525 239 Б, SHA OK; в `clickhouse/schema.sql` уже
   новый ORDER BY `listings_history` (без `payload_sha256`/`observed_at`).
+  **Systemd-юнит core-бэкапа проверен 22:46:29–22:48:47 UTC**
+  (`systemctl start ocenka-backup.service`): Result=success, exit 0; создан
+  `daily/20261216T224629Z` (1.2 МБ, SHA OK), retention 4/7; статус и heartbeat
+  обновлены; следующий плановый запуск — Thu 00:00 UTC.
   **Full 21:05–21:08 UTC** (после CH 0015): `20261216T210519Z`, **963M**
   (PG dump 1 008 013 634 Б, MinIO 520 651 Б, CH schema 0015), SHA OK,
   retention 2/2; **restore-тест 21:13 UTC — PASSED, 286 с**: 1 359 152 версии,

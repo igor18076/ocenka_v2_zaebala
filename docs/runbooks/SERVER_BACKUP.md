@@ -477,6 +477,7 @@ ocenka_admin` требует инициализировать временный
 | Проверка | Результат |
 |---|---|
 | core backup 16:28 UTC | success, 17 с, 488K; 6 БД, 14 ролей; bulk ADS data исключены |
+| core backup через systemd (22:46–22:48 UTC) | `systemctl start ocenka-backup.service`: Result=success, exit 0, 2 мин 17 с (активный скан); `daily/20261216T224629Z`, 1,2 МБ, SHA OK; retention 4/7; heartbeat/status обновлены |
 | core restore temp PG | PASSED, 7 с; 99 таблиц; 6 ADS bulk = 0; ADS metadata; 14 ролей; `spatial_ref_sys` 8500 |
 | full backup 16:23 UTC | success, 34 с, 133M; PG dump 138 647 228 B; CH schema-only; MinIO 138 entries |
 | full restore temp PG (16:30) | PASSED, 49 с; 98 non-extension таблиц точно; 295 974 строки; ADS 140 205/60 481/79 611…; 14 ролей |
