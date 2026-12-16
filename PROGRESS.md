@@ -114,6 +114,9 @@
   скрипт честно показывал `IN_PROGRESS` (done=0/14, running=1, pending=13,
   failed=0), темп 5,47 стр./мин, 4 rate_limit/6 прочих ошибок за всё время;
   после добавления транспорта план — 16 задач, ожидается done=16.
+- На 18:09 UTC: иркутские квартиры — 116 страниц, следующий `id`
+  587 595 941; в БД 206 781 объявление, 682 561 версия; `paused=false`,
+  ошибок нет; план 16 задач, ожидается транспорт (22) и общий проход.
 - **Переход фаз проверен (17:44 UTC):** иркутская земля завершена —
   `done`, 196 страниц / 195 539 строк, последний `id` 690 910 535; воркер
   автоматически переключился на priority 2 — иркутские квартиры (15 страниц,
@@ -340,6 +343,11 @@
   тот же basic auth; root CA — `/home/igor/ocenka-netdata-ca.crt`).
   Проверено: 19997 без пароля 401 / с basic auth 200 (HTTP 19998 продолжает
   работать, 200); UFW 19997/tcp разрешён из LAN. Снаружи 19999 не слушает.
+- Web: <http://192.168.0.28:8080> и с 18:05 UTC
+  <https://192.168.0.28:8443> (Caddy Docker `tls internal`, `default_sni
+  192.168.0.28`, сертификат на IP; root CA — `/home/igor/ocenka-web-ca.crt`;
+  HTTP 8080 сохранён). Проверено: `/healthz` 200 по HTTP/HTTPS и с доверием
+  CA; UFW 8443/tcp из LAN; сертификат SAN `IP Address:192.168.0.28`.
 - Собираются: CPU/load/температура, RAM/swap, диски (место/IOPS), SMART sda/sdb,
   сеть, Docker (12 контейнеров, health, CPU/RAM, рестарты), systemd,
   PostgreSQL (отдельная роль netdata_monitor: БД, connections, размеры,
@@ -358,6 +366,31 @@
   rollback прекратился, алерт CLEAR.
 - Netdata Logs требует Netdata Cloud SSO (локально HTTP 412): системные логи —
   `journalctl`, логи сервисов — `docker compose logs`, ошибки импорта — панель.
+
+### Web HTTPS и двойной OIDC redirect (18:05 UTC)
+
+- Caddy Docker (`infrastructure/caddy/Caddyfile`): общий сниппет `ocenka_site`
+  для `:8080` (HTTP) и `https://192.168.0.28:8443` (`tls internal`,
+  `default_sni 192.168.0.28` — без него handshake по IP без SNI падал с
+  `internal error`); compose публикует `8443`; UFW разрешает 8443 из LAN;
+  root CA Caddy скопирован в `/home/igor/ocenka-web-ca.crt`; HTTP 8080
+  сохранён.
+- Core: `OIDC_REDIRECT_URL_HTTPS`; при `X-Forwarded-Proto: https` выбирается
+  HTTPS redirect_uri, иначе прежний HTTP; выбранный redirect кладётся в
+  подписанную state-cookie, на callback допускается только из настроенных
+  (`OIDC_REDIRECT_URL`/`OIDC_REDIRECT_URL_HTTPS`). Добавлены
+  `oidcx.AuthCodeURLFor`/`ExchangeFor`, unit-тест выбора redirect; HTTP-поток
+  не изменён (`OIDC_REDIRECT_URL` обязателен как раньше).
+- Dex: шаблон `config.yaml.tmpl` и `scripts/bootstrap` поддерживают второй
+  redirect URI; в `config.generated.yaml` добавлен
+  `https://192.168.0.28:8443/api/v1/auth/callback`; Dex перезапущен.
+- Проверка входа (Puppeteer, Chrome с `--ignore-certificate-errors`, т.к. CA
+  самоподписанный): HTTPS-старт → Dex (HTTP) → callback HTTPS → финальный URL
+  `https://192.168.0.28:8443/`, `/api/v1/me` 200, дашборд загружается
+  (проекты видны); HTTP-вход также 200; HTTP route-sweep 18/18; `/healthz`
+  200 по HTTP/HTTPS и с доверием CA из LAN. Ограничения: сертификат
+  самоподписанный (нужен импорт CA), `SESSION_COOKIE_SECURE=false`, доступ
+  только LAN; для внешнего — домен/ACME + Secure-cookie/VPN.
 
 ### Бэкапы
 
@@ -478,10 +511,12 @@
   Транспорт не участвует в оценке недвижимости (domain=real_estate), но
   сохраняется для полноты; при ненужности можно убрать 22 из
   `ADS_BACKFILL_CATEGORY_ORDER` и удалить pending-задачи 22.
-- TLS: Netdata LAN доступен по HTTPS (19997, внутренний CA Caddy; HTTP 19998
-  оставлен), web (8080) — HTTP, т.к. для HTTPS нужны домен/сертификат и
-  согласование OIDC redirect URI/Dex; до этого LAN-only + при необходимости
-  SSH-туннель/VPN. Netdata Logs без Cloud SSO.
+- TLS (частично закрыто): web — HTTP 8080 + HTTPS 8443 (Caddy `tls internal`,
+  CA `/home/igor/ocenka-web-ca.crt`), Netdata — HTTP 19998 + HTTPS 19997 (CA
+  `/home/igor/ocenka-netdata-ca.crt`); HTTP оставлен для совместимости. Оба
+  CA самоподписанные (нужен импорт в доверенные); `SESSION_COOKIE_SECURE=false`
+  (cookie работают в обеих схемах); для внешнего доступа нужны домен/публичный
+  сертификат, Secure-cookie и/или VPN. Netdata Logs без Cloud SSO.
 - Тесты HTTP-клиента с моками (429/сеть/401) и интеграционные ADS-тесты.
 - После завершения backfill: полная пересборка агрегатов, сверка полноты,
   оценка достаточности/качества данных, ML-модели.

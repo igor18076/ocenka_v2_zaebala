@@ -32,10 +32,19 @@
   ~1,7 GB на диске; ClickHouse `market` 2,4 GB (SSD). В PG 13 таблиц `ads_*`
   + `ads_backfill_scans`/`ads_version_extras`; в CH данные растут
   (`listings_history` 113 982 строки / 89,66 MiB на 16:15 UTC).
-- Web: <http://192.168.0.28:8080> (Caddy), слушает **только LAN IP**
-  `192.168.0.28:8080` (`OCENKA_BIND_ADDR=192.168.0.28`; коммит `9bfacf4`).
-  Проверено: `/healthz` → 200, OIDC discovery → 200, `/api/v1/me` без сессии
-  → 401 (ожидаемо).
+- Web: <http://192.168.0.28:8080> (Caddy) и с 18:05 UTC
+  <https://192.168.0.28:8443> (Caddy `tls internal`, `default_sni
+  192.168.0.28`, сертификат на IP; корневой CA — `/home/igor/ocenka-web-ca.crt`);
+  слушает **только LAN IP** `192.168.0.28` (`OCENKA_BIND_ADDR=192.168.0.28`;
+  коммит `9bfacf4`). HTTP 8080 сохранён для совместимости. Проверено:
+  `/healthz` → 200 по HTTP и HTTPS, OIDC discovery → 200, `/api/v1/me` без
+  сессии → 401 (ожидаемо).
+- Вход по HTTPS: core выбирает `redirect_uri` по `X-Forwarded-Proto`
+  (`OIDC_REDIRECT_URL_HTTPS=https://192.168.0.28:8443/api/v1/auth/callback`);
+  Dex разрешает оба redirect URI (HTTP и HTTPS); `state`-cookie подписана,
+  callback принимает только настроенные redirect. Полный вход проверен:
+  HTTPS-старт → Dex (HTTP) → callback HTTPS → `/api/v1/me` 200, дашборд
+  загружается; HTTP-вход по-прежнему работает (route-sweep 18/18).
 - Netdata 2.13.0: нативно, `127.0.0.1:19999`; с LAN — только через Caddy на
   <http://192.168.0.28:19998> с basic auth (`admin`; пароль —
   `/home/igor/ocenka-secrets.txt`, в документе не приводится). С 18:00 UTC
@@ -115,13 +124,16 @@ SMART-алерты на `sdb` — §5.7.
   `172.21.0.0/16`, `docker0` DOWN.
 - UFW: `active`; правила только для LAN `192.168.0.0/24`:
   `22/tcp`, `19998/tcp` (Caddy → Netdata HTTP), `19997/tcp` (Caddy → Netdata
-  HTTPS, добавлено 18:00 UTC), `8080/tcp` (Ocenka web).
+  HTTPS, 18:00 UTC), `8080/tcp` (Ocenka web HTTP), `8443/tcp` (Ocenka web
+  HTTPS, 18:05 UTC).
 - Фактические слушатели (на момент аудита, `sudo ss -ltnp`):
   - `127.0.0.1:19999` — Netdata; `127.0.0.1:2019` — Caddy admin;
   - `*:19998` — Caddy (basic auth, reverse proxy на Netdata, HTTP);
   - `*:19997` — Caddy (basic auth, reverse proxy на Netdata, TLS internal);
   - `192.168.0.28:8080` — `docker-proxy` (ocenka-web), **только LAN IP**
     (`OCENKA_BIND_ADDR=192.168.0.28`); `0.0.0.0`/`[::]` для 8080 больше нет;
+  - `192.168.0.28:8443` — `docker-proxy` (ocenka-web HTTPS, Caddy `tls
+    internal`);
   - `127.0.0.1:8081–8086` — шесть прикладных сервисов; `127.0.0.1:5432`
     (Postgres), `8123/9001` (ClickHouse), `9100` (MinIO), `5672/15672`
     (RabbitMQ), `5556` (Dex), `22` (sshd).
@@ -742,14 +754,16 @@ state и продолжение backfill.
    `OCENKA_BIND_ADDR` в `0.0.0.0` (дефолт `.env.example`); `DOCKER-USER` пуст
    — для defense-in-depth желательно добавить правило. Внешняя доступность
    из-за пределов LAN не проверялась.
-4. **TLS.** Netdata теперь доступен и по HTTPS (19997, `tls internal`,
-   сертификат на IP, basic auth), HTTP 19998 оставлен для совместимости;
-   корневой CA — `/home/igor/ocenka-netdata-ca.crt` (самоподписанный
-   внутренний, требует импорта в доверенные на клиенте). Web (8080) остаётся
-   HTTP: для HTTPS нужен домен/сертификат и согласование OIDC redirect URI
-   (сейчас вход идёт через `http://192.168.0.28:8080`; включение HTTPS без
-   смены redirect URI/Dex сломает OIDC-вход). До этого — LAN-only + при
-   необходимости SSH-туннель/VPN; держать `OCENKA_BIND_ADDR=192.168.0.28`.
+4. **TLS (частично закрыто, 18:05 UTC).** Web доступен по HTTP (8080) и
+   HTTPS (8443, Caddy `tls internal`, `default_sni 192.168.0.28`, сертификат
+   на IP; CA — `/home/igor/ocenka-web-ca.crt`); Netdata — HTTP (19998) и
+   HTTPS (19997; CA — `/home/igor/ocenka-netdata-ca.crt`). Оба CA —
+   самоподписанные внутренние, требуют импорта в доверенные на клиенте;
+   HTTP оставлен для совместимости. Ограничения: сертификаты не публичные
+   (нет домена/ACME), `SESSION_COOKIE_SECURE=false` (cookie работают в обеих
+   схемах, но могут уйти по HTTP на том же хосте), доступ только из LAN;
+   для внешнего доступа нужны домен + публичный сертификат, `Secure`-cookie
+   и/или VPN/reverse-proxy. Держать `OCENKA_BIND_ADDR=192.168.0.28`.
 5. **Netdata Logs требует Netdata Cloud SSO.** Локальный `systemd-journal`
    function возвращает 412; логи смотреть через `journalctl`. Docker-логи не
    попадают в Netdata (используется `json-file`); переключение на journald

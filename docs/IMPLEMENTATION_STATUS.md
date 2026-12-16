@@ -699,9 +699,9 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   старый прогресс all-region cat2 (319 страниц, id 443 957 760) сохранён.
   Иркутская земля завершена 17:44 UTC: `done`, 196 страниц / 195 539 строк,
   последний id 690 910 535; воркер автоматически перешёл на priority 2 —
-  иркутские квартиры (41 страница, следующий id 566 295 982 на 17:56 UTC;
-  185 161 объявление, 605 669 версий в БД на 17:50 UTC); old all-region cat2
-  остался pending. Транспорт 22 добавлен 17:56 UTC (domain=vehicle; 21 не
+  иркутские квартиры (116 страниц, следующий id 587 595 941 на 18:09 UTC;
+  206 781 объявление, 682 561 версия в БД); old all-region cat2 остался
+  pending. Транспорт 22 добавлен 17:56 UTC (domain=vehicle; 21 не
   сканируется — те же строки); real_estate поиск/аналитика не смешиваются.
   `ScanListings` с `city=Иркутская область` проверен; админ-панель показывает
   регион и текущую задачу.
@@ -744,6 +744,17 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   проверки; нейтральный шаблон требует проверки»; старый final — исторические
   `template_not_found…`). Остаются: собственно методический шаблон и
   перегенерация старых final-отчётов (остались на system.neutral).
+- **TLS (18:00–18:05 UTC):** Netdata LAN HTTPS `19997` (Caddy `tls internal`,
+  CA `/home/igor/ocenka-netdata-ca.crt`, HTTP 19998 сохранён); web —
+  HTTP `8080` + HTTPS `8443` (Caddy `tls internal` + `default_sni`, CA
+  `/home/igor/ocenka-web-ca.crt`, HTTP сохранён); core получил
+  `OIDC_REDIRECT_URL_HTTPS` и выбирает redirect по `X-Forwarded-Proto`
+  (state-cookie allowlist, unit-тест), Dex разрешает оба redirect URI
+  (шаблон/bootstrap обновлены), compose/UFW 8443. Проверено: HTTPS-вход в
+  браузере (Dex → callback HTTPS → `/me` 200, дашборд), HTTP-вход 200,
+  route-sweep 18/18, `/healthz` 200 по HTTP/HTTPS и с доверием CA из LAN.
+  Ограничения: самоподписанные CA, `SESSION_COOKIE_SECURE=false`, LAN-only;
+  для внешнего доступа нужны домен/ACME + Secure-cookie/VPN.
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).
@@ -767,9 +778,11 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   city/region/price/area; `valuation_report_v1` зарегистрирован и отдаётся
   как template_code; остались методический шаблон, warnings в UI и мелочи;
   подробности — `.cache/valuation-realdata-report.md`.
-- **Тесты:** `go build`/`go test ./services/core/... ./services/market/...` —
-  успешно; миграции 0007/0008 применены; браузерная проверка панели импорта
-  с блоком полной выгрузки — успешно.
+- **Тесты:** `go build`/`go test ./libs/... ./services/core/... ./services/market/... ./scripts/bootstrap/...` —
+  успешно (включая `TestOIDCRedirectSelection`, numeric/transport/plan
+  unit-тесты); миграции 0007/0008/0009/0013 и report 0004 применены;
+  браузерная проверка панели импорта, HTTPS-входа и route-sweep 18/18 —
+  успешно.
 
 - Дополнительно проверено (2026-12-16 15:17 UTC): 38 664 объявления,
   35 653 версии, 35 899 записей истории цен, 3 015 проверок; 227 запросов

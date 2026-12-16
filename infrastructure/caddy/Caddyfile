@@ -7,6 +7,9 @@
 	admin off
 	auto_https disable_redirects
 	persist_config off
+	# Клиенты ходят на IP без SNI; для tls internal выбираем сертификат
+	# 192.168.0.28 по умолчанию (иначе TLS handshake завершается internal error).
+	default_sni 192.168.0.28
 }
 
 (ocenka_site) {

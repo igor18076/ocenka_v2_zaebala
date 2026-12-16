@@ -29,12 +29,17 @@
       сертификат на IP 192.168.0.28, HTTP 19998 сохранён; root CA —
       `/home/igor/ocenka-netdata-ca.crt`; проверено 401/200 (curl --cacert и
       LAN); UFW 19997/tcp из LAN; `/etc/caddy/Caddyfile` в бэкапе конфигов.
-- [ ] Web TLS (8080) и off-host шифрованные копии — по согласованию.
-      Для web нужен домен/сертификат и согласование OIDC redirect URI/Dex
-      (сейчас вход идёт через http://192.168.0.28:8080; включение HTTPS без
-      смены redirect URI сломает OIDC-вход). Вариант: Caddy `tls internal` на
-      8443 + второй redirect URI в Dex + доверие корневому CA Caddy на
-      клиентах; либо reverse-proxy/VPN с TLS-терминацией.
+- [x] Web HTTPS (8443, 18:05 UTC): Caddy `tls internal` + `default_sni`,
+      HTTP 8080 сохранён; core `OIDC_REDIRECT_URL_HTTPS` + выбор redirect по
+      X-Forwarded-Proto, state-cookie allowlist, unit-тест; Dex — второй
+      redirect URI (шаблон/bootstrap + generated); compose 8443, UFW 8443;
+      CA `/home/igor/ocenka-web-ca.crt`; вход по HTTPS проверен в браузере
+      (Dex → callback HTTPS → /me 200, дашборд), HTTP-вход и route-sweep
+      18/18 работают. Ограничения: CA самоподписанный, `SESSION_COOKIE_SECURE=false`,
+      только LAN.
+- [ ] Off-host шифрованные копии (по согласованию) и, при внешнем доступе,
+      домен/публичный сертификат + Secure-cookie/VPN или reverse-proxy с
+      TLS-терминацией.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
 
 ## Полная выгрузка ADS (в работе с 16:06 UTC 16.12.2026)

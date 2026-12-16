@@ -175,6 +175,11 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
 - integration-тесты зелёные (`go test -tags=integration ./tests/integration/...`, свежая БД — 27–45 с);
 - фронтенд проверяется в браузере: `make ui-check` — 36 проверок, 0 провалено;
 - паритет с legacy: **58 перенесено и проверено / 0 частично / 16 заменено осознанно / 0 не перенесено**;
+- сервер `home`: web — <http://192.168.0.28:8080> и
+  <https://192.168.0.28:8443> (Caddy `tls internal`, CA
+  `/home/igor/ocenka-web-ca.crt`; HTTP сохранён); Netdata —
+  <http://192.168.0.28:19998> и <https://192.168.0.28:19997> (CA
+  `/home/igor/ocenka-netdata-ca.crt`); оба CA самоподписанные, только LAN;
 - рынок: на сервере `home` работает импорт ADS API (реальные объявления ads-api.ru,
   `ads:*`; см. [`docs/architecture/ADS_IMPORT.md`](docs/architecture/ADS_IMPORT.md));
   идёт полная выгрузка истории (~199 млн версий недвижимости + ~8–10 млн
