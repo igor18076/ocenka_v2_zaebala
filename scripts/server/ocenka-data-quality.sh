@@ -50,7 +50,7 @@ echo "-- Иркутская область по категориям --"
 pg "select category_id, count(*), min(observed_at)::date, max(observed_at)::date from ads_versions where region='Иркутская область' group by 1 order by 1;"
 echo
 
-echo "-- Нормализация (v3: земля; остальные правила — v2/v3) --"
+echo "-- Нормализация (земля v3/v4/v5; остальные правила — v2/v3) --"
 pg "select normalization_version, count(*) from ads_versions where category_id=5 group by 1 order by 1;"
 pg "select count(*) filter (where 'land_area_unit_converted'=any(quality_flags)) land_converted, count(*) filter (where 'land_area_unit_unverified'=any(quality_flags)) land_unverified, count(*) filter (where 'area_out_of_range'=any(quality_flags)) area_out_of_range, count(*) filter (where 'price_out_of_range'=any(quality_flags)) price_out_of_range from ads_versions where category_id=5;"
 echo

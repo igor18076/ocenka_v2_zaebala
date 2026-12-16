@@ -131,9 +131,11 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 - ClickHouse хранит все версии; аналитика дедуплицирует по observation_id,
   поиск — по observation_id и listing_id (в выдаче свежая версия объявления;
   история — через `HistoryForListing`).
-- Земля: идёт переработка v3/v4/v5 (сотки/га → м²; v4 — длинные JSON-числа;
-  v5 — ratio «N га» ↔ сотки/м², ~198k версий); дождаться `pending=0` и
-  проверить `land_area_unit_unverified`/медианы.
+- Земля: переработка v3/v4/v5 **завершена 20:17:48 UTC** (`pending=0`,
+  verify OK): 198 377 из 198 840 converted (99,77%), 177 unverified (0,09%),
+  294 без площади, 8 area_out_of_range; медианы: 1 030 м² / 1 000 000 ₽ /
+  820–833 ₽/м². Остался только ручной разбор 177/8 и мелких «м²»-ошибок
+  источника (например, «(1 м²)»).
 - `year_built` в ADS 100% null, `condition` отсутствует; год — из описания/
   документов; 3 002 осиротевших listings (без версий) не удалялись.
 - B9: `valuation_report_v1` зарегистрирован (встроенный нейтральный
