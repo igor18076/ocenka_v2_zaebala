@@ -277,7 +277,11 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	// остаётся самая свежая версия объявления.
 	const searchKeyScanFactor = 10
 	keyLimit := candidateLimit * searchKeyScanFactor
-	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id FROM market.listings_history
+	// FINAL: после 0014 ключ сортировки не включает payload_sha256, поэтому
+	// перепроекции одного observation_id схлопываются по ingested_at; фильтры
+	// применяются к актуальной строке (раньше старая v2-строка могла пройти
+	// фильтр по площади/цене, а detail возвращал другую версию).
+	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id FROM market.listings_history FINAL
 		WHERE %s ORDER BY observed_at DESC, observation_id DESC LIMIT %d`,
 		where, keyLimit)
 	keys, err := s.conn.Query(ctx, keyQuery, args...)
@@ -338,8 +342,12 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 		detailWhere += " AND upper(region_code) = ?"
 		detailArgs = append(detailArgs, strings.ToUpper(req.Filters.RegionCode))
 	}
-	detailQuery := fmt.Sprintf(`SELECT %s FROM market.listings_history
-		WHERE %s`, searchColumns, detailWhere)
+	// FINAL + LIMIT 1 BY observation_id: даже если строки одного observation_id
+	// ещё не слиты (разные парты), берём самую свежую по ingested_at; иначе
+	// detail мог перезаписать актуальную строку старой (после v3→v5 земли).
+	detailQuery := fmt.Sprintf(`SELECT %s FROM market.listings_history FINAL
+		WHERE %s ORDER BY observation_id, ingested_at DESC LIMIT 1 BY observation_id`,
+		searchColumns, detailWhere)
 	rows, err := s.conn.Query(ctx, detailQuery, detailArgs...)
 	if err != nil {
 		return nil, false, fmt.Errorf("search candidate details: %w", err)
@@ -378,7 +386,7 @@ func (s *Store) GetObservation(ctx context.Context, scopeKeys []string, observat
 	}
 	args = append(args, observationID)
 	query := fmt.Sprintf(`SELECT %s, attributes, description FROM market.listings_history FINAL
-		WHERE scope_key IN (%s) AND observation_id = ? LIMIT 1`, searchColumns, placeholders)
+		WHERE scope_key IN (%s) AND observation_id = ? ORDER BY ingested_at DESC LIMIT 1`, searchColumns, placeholders)
 	row := s.conn.QueryRow(ctx, query, args...)
 	o, err := scanObservation(row, true)
 	if err != nil {
