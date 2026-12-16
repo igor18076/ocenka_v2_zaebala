@@ -252,6 +252,7 @@ type Report struct {
 	TemplateVersion *int             `json:"template_version"`
 	InputHash       string           `json:"input_hash,omitempty"`
 	JobID           *uuid.UUID       `json:"job_id,omitempty"`
+	Warnings        []string         `json:"warnings"`
 	Artifacts       []ReportArtifact `json:"artifacts"`
 	Snapshot        map[string]any   `json:"snapshot,omitempty"`
 	CreatedAt       time.Time        `json:"created_at"`

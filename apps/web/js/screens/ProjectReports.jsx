@@ -23,6 +23,18 @@
   var FORMAT_BY_KEY = {};
   FORMATS.forEach(function (format) { FORMAT_BY_KEY[format.value] = format; });
 
+  function reportWarningText(code) {
+    if (!code) return '';
+    if (code.indexOf('template_not_found:') === 0) return 'шаблон не найден: ' + code.slice('template_not_found:'.length);
+    var labels = {
+      template_requires_review: 'шаблон требует проверки',
+      neutral_template_requires_review: 'нейтральный шаблон требует проверки',
+      neutral_template_used: 'использован нейтральный шаблон',
+      template_version_missing_fallback: 'версия шаблона не найдена'
+    };
+    return labels[code] || code;
+  }
+
   function ProjectReports(props) {
     var project = props.project;
     var projectId = props.projectId;
@@ -194,7 +206,22 @@
                         { key: row.id },
                         h('td', { className: 'mono' }, U.fmtRevision(report.revision)),
                         h('td', null, report.stage === 'final' ? h(P.Badge, { tone: 'success' }, 'Финальный') : h(P.Badge, { tone: 'neutral' }, 'Черновой')),
-                        h('td', null, h(P.StatusPill, { kind: 'report', status: report.status })),
+                        h(
+                          'td',
+                          null,
+                          h(P.StatusPill, { kind: 'report', status: report.status }),
+                          report.warnings && report.warnings.length
+                            ? h(
+                                'div',
+                                {
+                                  className: 'small muted',
+                                  style: { marginTop: 4 },
+                                  title: report.warnings.join('; ')
+                                },
+                                report.warnings.map(reportWarningText).join('; ')
+                              )
+                            : null
+                        ),
                         h('td', null, format ? h(P.Badge, { tone: 'brand' }, FORMAT_BY_KEY[format] ? FORMAT_BY_KEY[format].label : format.toUpperCase()) : h('span', { className: 'muted small' }, '—')),
                         h('td', { className: 'mono small', style: { textAlign: 'right' } }, artifact ? U.fmtBytes(artifact.size_bytes) : '—'),
                         h('td', { className: 'mono small' }, artifact && artifact.sha256 ? U.shortId(artifact.sha256, 16) : '—'),

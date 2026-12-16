@@ -764,17 +764,20 @@ func buildReportSnapshot(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, pro
 // -------------------------------------------------------------------- отчёты
 
 const reportColumns = `id, tenant_id, project_id, revision, status, stage, template_code,
-	template_version, input_hash, job_id, snapshot, created_at, finished_at`
+	template_version, input_hash, job_id, snapshot, warnings, created_at, finished_at`
 
 func scanReport(row pgx.Row) (*Report, error) {
 	var r Report
 	err := row.Scan(&r.ID, &r.TenantID, &r.ProjectID, &r.Revision, &r.Status, &r.Stage,
 		&r.TemplateCode, &r.TemplateVersion, &r.InputHash, &r.JobID, &r.Snapshot,
-		&r.CreatedAt, &r.FinishedAt)
+		&r.Warnings, &r.CreatedAt, &r.FinishedAt)
 	if err != nil {
 		return nil, err
 	}
 	r.Artifacts = []ReportArtifact{}
+	if r.Warnings == nil {
+		r.Warnings = []string{}
+	}
 	return &r, nil
 }
 
