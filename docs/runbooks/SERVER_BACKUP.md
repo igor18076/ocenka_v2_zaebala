@@ -482,6 +482,8 @@ ocenka_admin` требует инициализировать временный
 | full restore temp PG (16:30) | PASSED, 49 с; 98 non-extension таблиц точно; 295 974 строки; ADS 140 205/60 481/79 611…; 14 ролей |
 | full backup 18:22–18:24 UTC | success, 490M; PG dump 512 620 256 B; 45 configs; `sha256sum -c` OK; retention 2/2 |
 | **full restore temp PG (18:38 UTC)** | **PASSED, 164 с**; 6 прикладных БД; `ocenka_market`: 31 таблица, 743 088 версий, 230 293 listings, 12 972 extras, 1 345 запросов, 16 сканов; `ocenka_core`: 2 проекта, 6 отчётов, 8 артефактов; `ocenka_control` 18 / `valuation` 8 / `intelligence` 11 / `report` 7 таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён |
+| full backup 21:05–21:08 UTC | success, **963M**; PG dump **1 008 013 634 B**; MinIO 520 651 B; CH schema содержит 0015; `sha256sum -c` OK; retention 2/2 (18:22, 21:05); HDD 8,0 ГБ |
+| **full restore temp PG (21:13 UTC)** | **PASSED, 286 с**; 6 прикладных БД; `ocenka_market`: 31 таблица, **1 359 152 версии**, 457 417 listings, 24 040 extras, 2 171 запрос, 16 сканов, 10 категорий; `ocenka_core`: 2 проекта, 6 отчётов, 8 артефактов; `control` 18 / `valuation` 8 / `intelligence` 11 / `report` 7 таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён |
 | `sha256sum -c` / `gzip -t` | OK для core и full |
 | CH data backup | не выполняется по дизайну; только schema; restore данных не тестировался |
 | MinIO | архив целостен; полный restore не тестировался |

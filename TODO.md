@@ -27,6 +27,10 @@
       164 с; `ocenka_market` 31 таблица, 743 088 версий, 230 293 listings;
       `ocenka_core` 2 проекта/6 отчётов/8 артефактов; прочие БД 18/8/11/7
       таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён
+- [x] Full 21:05–21:08 UTC (963M, PG dump 1 008 013 634 Б, CH schema 0015) +
+      restore-test 21:13 UTC — PASSED, 286 с; 1 359 152 версии, 457 417
+      listings, 24 040 extras, 2 171 запрос, 16 сканов; core 2/6/8; temp удалён;
+      core 21:03–21:04 UTC (3/7 daily) также успешен
 - [ ] Проверить реальный размер/время weekly full PG после роста БД
       (первый weekly full — 20.12 01:00 UTC; следить за preflight/алертами)
 - [x] Netdata LAN HTTPS (19997): Caddy `tls internal` + тот же basic auth,

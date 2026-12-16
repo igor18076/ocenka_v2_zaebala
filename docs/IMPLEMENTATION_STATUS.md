@@ -839,7 +839,12 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   **Restore нового full — PASSED 18:38 UTC** (164 с): 6 прикладных БД,
   `ocenka_market` 31 таблица / 743 088 версий / 230 293 listings / 12 972
   extras, `ocenka_core` 2 проекта / 6 отчётов / 8 артефактов и др.;
-  temp-контейнер удалён. Детали — SERVER_BACKUP.md/SERVER_INFRA.md.
+  temp-контейнер удалён. **21:05–21:08 UTC:** full 963M (PG dump
+  1 008 013 634 Б, CH schema 0015); **restore 21:13 UTC — PASSED 286 с**:
+  1 359 152 версии, 457 417 listings, 24 040 extras, 2 171 запрос, 16 сканов;
+  core 2/6/8; control 18 / valuation 8 / intelligence 11 / report 7 таблиц;
+  temp удалён; core 21:03–21:04 — 3/7 daily. Детали —
+  SERVER_BACKUP.md/SERVER_INFRA.md.
 - **Оценка на реальных ADS:** создан проект «Демо ADS: 2-комн. квартира,
   Москва» (реальное объявление sob), 3 утверждённых аналога продажи, расчёт
   comparative.real_estate.v1 = **24 418 574 ₽** (ручная проверка совпала).
