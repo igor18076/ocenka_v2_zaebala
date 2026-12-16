@@ -788,7 +788,8 @@ state и продолжение backfill.
    не бэкапятся, rebuild из PG/ADS end-to-end не проверялся; MinIO — только
    целостность архива, полный restore не проверялся. Полный DR на реальном
    стеке не выполнялся.
-10. **Конфиги теперь входят в бэкап** (`configs/`, 36 файлов: Caddy, netdata,
+10. **Конфиги теперь входят в бэкап** (`configs/`, 45–46 файлов: системный
+    Caddy для Netdata и `caddy/ocenka-web.Caddyfile` для web, netdata,
     health, go.d, systemd, compose, scripts), но их restore на чистый хост не
     проверялся; `configs/` содержат секреты (DSN, Caddy hash), root-only.
     `health.d`/netdata-конфиги по-прежнему меняются вне репозитория.

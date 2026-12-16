@@ -374,6 +374,9 @@ copy_cfg() {
 copy_cfg "$REPO_DIR/compose.yaml" "compose.yaml"
 copy_cfg "$REPO_DIR/.env.example" "env.example"
 copy_cfg "/etc/caddy/Caddyfile" "caddy/Caddyfile"
+# Caddy веб-приложения (Docker): HTTP :8080 + HTTPS :8443 (tls internal).
+# Системный Caddy для Netdata (:19998/:19997) лежит в caddy/Caddyfile выше.
+copy_cfg "$REPO_DIR/infrastructure/caddy/Caddyfile" "caddy/ocenka-web.Caddyfile"
 copy_cfg "/etc/netdata/netdata.conf" "netdata/netdata.conf"
 copy_cfg "/etc/netdata/health_alarm_notify.conf" "netdata/health_alarm_notify.conf"
 for f in /etc/netdata/health.d/*.conf; do [ -f "$f" ] && copy_cfg "$f" "netdata/health.d/$(basename "$f")"; done

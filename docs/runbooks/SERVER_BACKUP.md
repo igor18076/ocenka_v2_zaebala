@@ -106,8 +106,11 @@
   содержит `.minio.sys`, `.root_user`, `.root_password`; на 16:23 UTC —
   138 tar-записей, 14 899 B gz; на 16:28 UTC — 106 записей (живой MinIO).
 - Секреты: `secrets/env`, `secrets/dex-config.generated.yaml` (`0600`).
-- Конфиги (новое, 36 файлов в `configs/`): `compose.yaml`, `.env.example`,
-  `/etc/caddy/Caddyfile`, `/etc/netdata/{netdata.conf,health_alarm_notify.conf}`,
+- Конфиги (новое, 45–46 файлов в `configs/`; на 18:24 UTC full — 45, добавлен
+  `caddy/ocenka-web.Caddyfile`): `compose.yaml`, `.env.example`,
+  `/etc/caddy/Caddyfile` (системный Caddy → Netdata `:19998`/`:19997`),
+  `infrastructure/caddy/Caddyfile` (Caddy веб-приложения → `:8080`/`:8443`),
+  `/etc/netdata/{netdata.conf,health_alarm_notify.conf}`,
   `health.d/*.conf`, `go.d/*.conf`, `go.d/sd/*.conf`,
   `/etc/systemd/journald.conf.d/ocenka.conf`, systemd units `ocenka-*`,
   `scripts/server/*`. В `configs/netdata/go.d/postgres.conf` — DSN с паролем
@@ -148,8 +151,10 @@ defaults,noatime 0 2`. На нём же — PG data dir `/mnt/ocenka-data/postgr
 
 Фактическое состояние на 16:33 UTC:
 
-- `daily/` — 1 (`20261216T162807Z`, 488K), `weekly/` — 1
-  (`20261216T162314Z`, 133M); новый корень — 134M; HDD занято 1,8 GB (1%),
+- `daily/` — 1 (`20261216T162807Z`, 488K), `weekly/` — 2
+  (`20261216T162314Z`, 133M; `20261216T182222Z`, 490M — ручной full в 18:22–18:24
+  UTC после TLS/OIDC и роста данных: PG dump 512 620 256 B, MinIO 525 738 B,
+  configs 45, `sha256sum -c SHA256SUMS` OK, retention 2/2); HDD занято 4,7 GB (1%),
   свободно 1,7 TB; `/` занято 26 GB (6%), свободно 421 GB.
 - `ocenka-backup.timer`: следующий плановый core — `2026-12-17 00:00 UTC`;
   `ocenka-backup-full.timer`: первый плановый full — `2026-12-20 01:00 UTC`
