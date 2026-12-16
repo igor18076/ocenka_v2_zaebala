@@ -736,7 +736,15 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   unverified. Первый SQL-вариант ошибочно захватывал и converted v3; исправлено
   19:06:54 (только v2 и v3 unverified). На 19:07 UTC: v2 123 433; v3 38 298
   (converted 38 012, unverified 229); v4 37 034 (converted 36 306, unverified
-  670); pending 123 662; скан 336 стр., id 605 105 100.
+  670); pending 123 662; скан 336 стр., id 605 105 100. **v5 (19:19 UTC):**
+  ratio-эвристика для «N га» при площади в сотках/м² (`area≈N*100` → ×100,
+  `area≈N*10000` → ×1, `area≈N сот` → ×100); `CurrentNormalizationVersion=5`;
+  проверено: 652740435 (3 га/300 → 30 000 м², 9.00 ₽/м²), 665108169
+  (7,2 га/720 → 72 000 м², 8.33 ₽/м²); renormalizeBatch выбирает землю v2 и
+  v3/v4 unverified; на 19:20: v2 101 115; v3 38 115 (converted 38 011,
+  unverified 47); v4 59 053 (converted 58 469, unverified 494); v5 500
+  (converted 461, unverified 39); pending 101 656; скан 360 стр.,
+  id 607 229 771.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

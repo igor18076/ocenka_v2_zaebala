@@ -99,10 +99,10 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 ## 4. Проверки после завершения
 
 1. `ocenka-backfill-verify.sh` → `COMPLETE` (все 16 задач, витрины за все
-   месяцы, переобработка земли v3/v4 завершена: `pending=0`, нет failed).
+   месяцы, переобработка земли v3/v4/v5 завершена: `pending=0`, нет failed).
 2. `ocenka-data-quality.sh` — итоговый снимок качества/целостности
    (см. `docs/audit/ADS_DATA_QUALITY_20261216.md`): проверить orphan listings,
-   `land_area_unit_converted/unverified` (переобработка земли v3/v4 должна
+   `land_area_unit_converted/unverified` (переработка земли v3/v4/v5 должна
    завершиться, pending=0), пропуски `year_built`/`condition`, дубли истории; PG/CH
    сверять после остановки скана (во время выгрузки возможна гонка).
 3. Выборочно по категориям/регионам:
@@ -131,9 +131,9 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 - ClickHouse хранит все версии; аналитика дедуплицирует по observation_id,
   поиск — по observation_id и listing_id (в выдаче свежая версия объявления;
   история — через `HistoryForListing`).
-- Земля: идёт переобработка v3/v4 (сотки/га → м²; v4 — repair длинных
-  JSON-чисел, ~198k версий); дождаться `pending=0` и проверить
-  `land_area_unit_unverified`/медианы.
+- Земля: идёт переработка v3/v4/v5 (сотки/га → м²; v4 — длинные JSON-числа;
+  v5 — ratio «N га» ↔ сотки/м², ~198k версий); дождаться `pending=0` и
+  проверить `land_area_unit_unverified`/медианы.
 - `year_built` в ADS 100% null, `condition` отсутствует; год — из описания/
   документов; 3 002 осиротевших listings (без версий) не удалялись.
 - B9: `valuation_report_v1` зарегистрирован (встроенный нейтральный

@@ -45,7 +45,10 @@ const (
 //	     JSON-числа вида 24.600000000000001 не матчились с «24.6 сот.» в
 //	     заголовке; v4 переобрабатывает только нераспознанные земельные v3
 //	     (repair) и ещё не обработанные v2; успешные v3 не трогает.
-const CurrentNormalizationVersion = 4
+//	v5 — ratio-эвристика для га/соток: «Участок 3 га» при area=300 (сотки)
+//	     или area=30000 (м²) без совпадения числа; v5 добирает оставшиеся
+//	     unverified v3/v4 и ещё не обработанные v2.
+const CurrentNormalizationVersion = 5
 
 // Normalized — результат нормализации одного объявления-версии.
 type Normalized struct {
@@ -706,9 +709,68 @@ func unitFromParams2Keys(src map[string]any) (float64, string) {
 	return 0, ""
 }
 
+var (
+	hectareMentionRE = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d+(?:[.,]\d+)?)\s*(?:га|гектар[а-я]*)(?:[^а-я]|$)`)
+	sotkaMentionRE   = regexp.MustCompile(`(?i)(?:^|[^0-9])(\d+(?:[.,]\d+)?)\s*сот(?:ок|ки|ка)?(?:[^а-я]|$)`)
+)
+
+func approxArea(area, expected float64) bool {
+	if area <= 0 || expected <= 0 {
+		return false
+	}
+	diff := math.Abs(area - expected)
+	limit := math.Max(area, expected)
+	return diff <= 0.02*limit+0.01
+}
+
+// landAreaFactorByRatio разбирает случаи, когда число в «Площади» и число в
+// заголовке/описании относятся к разным единицам: «Участок 3 га» при area=300
+// (сотки → ×100) или area=30000 (уже м² → ×1). Срабатывает только при
+// совпадении соотношения с точностью ~2%; иначе 0 (остаётся unverified).
+func landAreaFactorByRatio(area float64, src map[string]any, title, description string) (float64, string) {
+	var candidates []string
+	if p2, ok := src["params2"]; ok {
+		collectStringLeaves(p2, &candidates, 0)
+	}
+	candidates = append(candidates, title, description)
+	for _, text := range candidates {
+		if text == "" {
+			continue
+		}
+		for _, m := range hectareMentionRE.FindAllStringSubmatch(text, -1) {
+			g, err := strconv.ParseFloat(strings.ReplaceAll(m[1], ",", "."), 64)
+			if err != nil || g <= 0 {
+				continue
+			}
+			switch {
+			case approxArea(area, g*100):
+				return 100, "sotka"
+			case approxArea(area, g*10000):
+				return 1, "m2"
+			case approxArea(area, g):
+				return 10000, "ha"
+			}
+		}
+		for _, m := range sotkaMentionRE.FindAllStringSubmatch(text, -1) {
+			g, err := strconv.ParseFloat(strings.ReplaceAll(m[1], ",", "."), 64)
+			if err != nil || g <= 0 {
+				continue
+			}
+			switch {
+			case approxArea(area, g):
+				return 100, "sotka"
+			case approxArea(area, g*100):
+				return 1, "m2"
+			}
+		}
+	}
+	return 0, ""
+}
+
 // detectLandAreaUnit ищет явную единицу площади: сначала в ключах params2
-// («Площадь, сот.»), затем рядом с тем же числом в params2/заголовке/описании.
-// Возвращает коэффициент перевода в м² и код единицы. 0 — не распознана.
+// («Площадь, сот.»), затем рядом с тем же числом в params2/заголовке/описании,
+// затем по соотношению чисел (га/сотки, v5). Возвращает коэффициент перевода
+// в м² и код единицы. 0 — не распознана.
 func detectLandAreaUnit(src map[string]any, areaRaw, title, description string) (float64, string) {
 	if factor, unit := unitFromParams2Keys(src); factor > 0 {
 		return factor, unit
@@ -742,6 +804,11 @@ func detectLandAreaUnit(src map[string]any, areaRaw, title, description string) 
 			return 10000, "ha"
 		case strings.HasPrefix(unit, "м2") || strings.HasPrefix(unit, "м²") || strings.HasPrefix(unit, "кв"):
 			return 1, "m2"
+		}
+	}
+	if area, ok := parsePositive(areaRaw); ok {
+		if factor, unit := landAreaFactorByRatio(area, src, title, description); factor > 0 {
+			return factor, unit
 		}
 	}
 	return 0, ""

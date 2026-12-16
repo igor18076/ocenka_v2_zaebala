@@ -206,6 +206,36 @@ func TestNormalizeLandAreaUnits(t *testing.T) {
 	require.Contains(t, n.QualityFlags, "land_area_unit_converted")
 	require.NotContains(t, n.QualityFlags, "land_area_unit_unverified")
 
+	// v5: заголовок «3 га», а «Площадь» = 300 (сотки) или 30000 (м²) —
+	// число не совпадает, работает ratio-эвристика (3 га = 300 соток).
+	ratio := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок 3 га (промназначения)"`, 1)
+	ratio = strings.Replace(ratio, `"price": 1000000`, `"price": 270000`, 1)
+	ratio = strings.Replace(ratio, `"Площадь": "49"`, `"Площадь": "300"`, 1)
+	ratio = strings.Replace(ratio, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
+	n, err = Normalize(json.RawMessage(ratio), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "30000", n.AreaM2.StringFixed(0))
+	require.Equal(t, "sotka", n.Attributes["land_area_unit"])
+	require.Equal(t, "9.00", n.PricePerM2.StringFixed(2))
+	require.Contains(t, n.QualityFlags, "land_area_unit_converted")
+
+	ratioM2 := strings.Replace(ratio, `"title": "Участок 3 га (промназначения)"`, `"title": "Участок 3 га"`, 1)
+	ratioM2 = strings.Replace(ratioM2, `"Площадь": "300"`, `"Площадь": "30000"`, 1)
+	ratioM2 = strings.Replace(ratioM2, `"price": 270000`, `"price": 3000000`, 1)
+	n, err = Normalize(json.RawMessage(ratioM2), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "30000", n.AreaM2.StringFixed(0), "уже м² — не домножаем")
+	require.Equal(t, "m2", n.Attributes["land_area_unit"])
+	require.Equal(t, "100.00", n.PricePerM2.StringFixed(2))
+
+	ratioFraction := strings.Replace(ratio, `"title": "Участок 3 га (промназначения)"`, `"title": "Участок 7,2 га (СНТ, ДНП)"`, 1)
+	ratioFraction = strings.Replace(ratioFraction, `"Площадь": "300"`, `"Площадь": "720"`, 1)
+	ratioFraction = strings.Replace(ratioFraction, `"price": 270000`, `"price": 600000`, 1)
+	n, err = Normalize(json.RawMessage(ratioFraction), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "72000", n.AreaM2.StringFixed(0))
+	require.Equal(t, "8.33", n.PricePerM2.StringFixed(2))
+
 	unknown := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок"`, 1)
 	unknown = strings.Replace(unknown, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
 	n, err = Normalize(json.RawMessage(unknown), nil, time.Now())

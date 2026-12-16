@@ -3,7 +3,7 @@
 # Только чтение. Запуск на сервере из /opt/ocenka:
 #   ./scripts/server/ocenka-backfill-verify.sh
 # Exit 0 — все задачи плана done, ошибок нет, все месяцы пересобраны,
-# переобработка земли v3/v4 завершена; иначе 1 (выгрузка/пересборка/
+# переобработка земли v3/v4/v5 завершена; иначе 1 (выгрузка/пересборка/
 # нормализация ещё идёт или есть failed).
 set -uo pipefail
 cd /opt/ocenka || exit 2
@@ -93,15 +93,15 @@ else
 fi
 echo
 
-echo "-- Нормализация земли (v3: сотки/га/м² → м²; v4: repair длинных чисел) --"
-# pending = земля v2 (ещё не обработана) + земля v3 с unverified (repair до v4).
-norm="$(pg "select count(*) filter (where category_id=5 and (normalization_version<3 or (normalization_version=3 and 'land_area_unit_unverified'=any(quality_flags))))||'|'||count(*) filter (where category_id=5 and normalization_version>=4)||'|'||count(*) filter (where category_id=5 and normalization_version=3 and 'land_area_unit_converted'=any(quality_flags))||'|'||count(*) filter (where category_id=5 and 'land_area_unit_converted'=any(quality_flags))||'|'||count(*) filter (where category_id=5 and 'land_area_unit_unverified'=any(quality_flags)) from ads_versions;")"
-IFS='|' read -r land_pending land_v4 land_v3_converted land_converted land_unverified <<<"$norm"
-echo "Земля: ожидает (v2 + v3 unverified repair)=$land_pending; v4=$land_v4; v3 converted=$land_v3_converted; всего converted=$land_converted; unverified=$land_unverified (остаток без явной единицы)"
-if [ "${land_pending:-0}" -eq 0 ] && { [ "${land_v4:-0}" -gt 0 ] || [ "${land_v3_converted:-0}" -gt 0 ]; }; then
-  ok "переобработка земли v3/v4 завершена (v4=$land_v4, v3 converted=$land_v3_converted, converted=$land_converted, unverified=$land_unverified)"
+echo "-- Нормализация земли (v3/v4: сотки/га/м² → м²; v5: ratio «3 га» ↔ 300/30000) --"
+# pending = земля v2 (ещё не обработана) + земля v3/v4 с unverified (repair до v5).
+norm="$(pg "select count(*) filter (where category_id=5 and (normalization_version<3 or (normalization_version<5 and 'land_area_unit_unverified'=any(quality_flags))))||'|'||count(*) filter (where category_id=5 and normalization_version>=5)||'|'||count(*) filter (where category_id=5 and normalization_version in (3,4) and 'land_area_unit_converted'=any(quality_flags))||'|'||count(*) filter (where category_id=5 and 'land_area_unit_converted'=any(quality_flags))||'|'||count(*) filter (where category_id=5 and 'land_area_unit_unverified'=any(quality_flags)) from ads_versions;")"
+IFS='|' read -r land_pending land_v5 land_old_converted land_converted land_unverified <<<"$norm"
+echo "Земля: ожидает (v2 + v3/v4 unverified repair)=$land_pending; v5=$land_v5; v3/v4 converted=$land_old_converted; всего converted=$land_converted; unverified=$land_unverified (остаток без явной единицы)"
+if [ "${land_pending:-0}" -eq 0 ] && { [ "${land_v5:-0}" -gt 0 ] || [ "${land_old_converted:-0}" -gt 0 ]; }; then
+  ok "переобработка земли v3/v4/v5 завершена (v5=$land_v5, v3/v4 converted=$land_old_converted, converted=$land_converted, unverified=$land_unverified)"
 else
-  note_fail "переобработка земли v3/v4 не завершена: pending=$land_pending (v4=$land_v4, v3 converted=$land_v3_converted)"
+  note_fail "переобработка земли v3/v4/v5 не завершена: pending=$land_pending (v5=$land_v5, v3/v4 converted=$land_old_converted)"
 fi
 echo
 
