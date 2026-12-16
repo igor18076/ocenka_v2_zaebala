@@ -343,10 +343,10 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 		detailArgs = append(detailArgs, strings.ToUpper(req.Filters.RegionCode))
 	}
 	// FINAL + LIMIT 1 BY observation_id: даже если строки одного observation_id
-	// ещё не слиты (разные парты), берём самую свежую по ingested_at; иначе
-	// detail мог перезаписать актуальную строку старой (после v3→v5 земли).
+	// ещё не слиты (разные парты), берём самую свежую по observed_at, затем
+	// ingested_at — так же, как PG хранит каноническую версию месяца.
 	detailQuery := fmt.Sprintf(`SELECT %s FROM market.listings_history FINAL
-		WHERE %s ORDER BY observation_id, ingested_at DESC LIMIT 1 BY observation_id`,
+		WHERE %s ORDER BY observation_id, observed_at DESC, ingested_at DESC LIMIT 1 BY observation_id`,
 		searchColumns, detailWhere)
 	rows, err := s.conn.Query(ctx, detailQuery, detailArgs...)
 	if err != nil {
@@ -386,7 +386,7 @@ func (s *Store) GetObservation(ctx context.Context, scopeKeys []string, observat
 	}
 	args = append(args, observationID)
 	query := fmt.Sprintf(`SELECT %s, attributes, description FROM market.listings_history FINAL
-		WHERE scope_key IN (%s) AND observation_id = ? ORDER BY ingested_at DESC LIMIT 1`, searchColumns, placeholders)
+		WHERE scope_key IN (%s) AND observation_id = ? ORDER BY observed_at DESC, ingested_at DESC LIMIT 1`, searchColumns, placeholders)
 	row := s.conn.QueryRow(ctx, query, args...)
 	o, err := scanObservation(row, true)
 	if err != nil {

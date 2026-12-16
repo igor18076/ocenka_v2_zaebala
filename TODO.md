@@ -166,14 +166,18 @@
       проверено: до фикса top-2000 содержал 61 объявление с дублями, после —
       100/100 уникальных listing_id в выдаче, `candidates=2000`, пагинация ок;
       все версии остаются в ClickHouse/PG
-- [x] CH 0014 (20:53 UTC): ORDER BY `listings_history` не включает
-      `payload_sha256`; пересоздание + дедуп по `observation_id` (было
-      19 053 групп / 38 417 строк); `SearchCandidates` — FINAL + latest
-      (`ORDER BY ingested_at DESC LIMIT 1 BY observation_id`), `GetObservation`
-      — latest; ADS paused 20:51–20:54, миграция 20:53:56, rows=obs=1 297 506,
-      дублей 0; поиск проверен (area/price фильтры соблюдаются, land 500–5000 →
-      500..5000, PPM 550–13 750; серия 51 месяц); после resume 7 несхлопнутых
-      дублей на 20:55 — обрабатываются поиском
+- [x] CH 0014 (20:53 UTC): убран `payload_sha256` из ORDER BY; дедуп по
+      `observation_id`; rows=obs=1 297 506, дублей 0; поиск FINAL + latest
+      (`ORDER BY ingested_at DESC LIMIT 1 BY observation_id`); ADS paused
+      20:51–20:54; проверено: фильтры area/price соблюдаются, land 500–5000 →
+      500..5000 (PPM 550–13 750), серия 51 месяц
+- [x] CH 0015 (20:59 UTC): убран `observed_at` из ORDER BY (ADS отдаёт
+      несколько записей одного месяца с одним `observation_id`); дедуп по
+      последней `observed_at`/`ingested_at`; поиск/detail — `ORDER BY
+      observed_at DESC, ingested_at DESC LIMIT 1 BY observation_id`; ADS paused
+      20:57:59–21:00:01; после 0015 rows=obs=1 323 380, дублей 0; на 21:00 PG =
+      CH rows = CH obs = 1 329 337, дублей 0; скан 750 стр., id 641 734 060;
+      `ads_722c…` — одна строка 2026-06-29
 - [ ] Тесты HTTP-клиента с моками (429/сеть/401), интеграционные ADS-тесты
 
 ## Оценка на реальных данных

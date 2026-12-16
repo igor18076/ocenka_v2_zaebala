@@ -765,8 +765,14 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   latest. ADS был на паузе 20:51:06–20:54:48; после миграции rows=obs=1 297 506,
   дублей 0; скан возобновлён (720 стр., id 638 985 610). Проверка поиска:
   area/price-фильтры соблюдаются; land 500–5000 → 500..5000, PPM 550–13 750,
-  50/50 уникальных; серия land — 51 месяц, медиана ~2850 ₽/м². На 20:55:
-  PG/CH obs 1 304 484, FINAL rows +7 (обрабатываются поиском).
+  50/50 уникальных; серия land — 51 месяц, медиана ~2850 ₽/м². **0015
+  (20:59 UTC):** после 0014 проявились 30 групп с одинаковым `ingested_at` и
+  разным `observed_at` (несколько записей одного месяца с одним
+  `observation_id`); `0015_history_order_by_month` убрала `observed_at` из
+  ORDER BY, дедуп по последней `observed_at`/`ingested_at`; поиск/detail —
+  `ORDER BY observed_at DESC, ingested_at DESC`. ADS paused 20:57:59–21:00:01;
+  после 0015 rows=obs=1 323 380, дублей 0; на 21:00 UTC: PG = CH rows =
+  CH obs = **1 329 337**, дублей **0**; скан 750 стр., id 641 734 060.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

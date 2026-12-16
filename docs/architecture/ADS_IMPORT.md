@@ -222,20 +222,26 @@ ads:<source>`). Идентификаторы детерминированы (`ad
 рынка» (медианы ₽/м², динамика, распределения) и оценка работают с реальными
 объявлениями.
 
-**Дедупликация перепроекций (CH 0014, 20:53 UTC).** ORDER BY
+**Дедупликация перепроекций (CH 0014 и 0015, 20:53–20:59 UTC).** ORDER BY
 `listings_history` включал `payload_sha256`, поэтому при переобработке
 (`v3→v5` земли) старая и новая строки одного `observation_id` не
 схлопывались `FINAL` (на 20:41 UTC — 19 053 групп / 38 417 строк). Поиск мог
 пройти фильтр по новой строке, а detail вернуть старую (например, area 15
-вместо 1500 — фильтр `area_min=500` нарушался). Миграция CH
-`0014_history_order_by` пересоздала таблицу с ORDER BY без `payload_sha256` и
-дедупликацией по `observation_id`; `SearchCandidates` использует `FINAL` и
-`ORDER BY ingested_at DESC LIMIT 1 BY observation_id` для detail,
-`GetObservation` — `ORDER BY ingested_at DESC LIMIT 1`. После миграции
-(20:54 UTC): rows=obs=1 297 506, дублей 0; поиск проверен — `area_min/max` и
-`price_min` соблюдаются, land 500–5000 → 500..5000 м², PPM 550–13 750; серия
-land — 51 месяц. После возобновления скана возможны единичные несхлопнутые
-дубли (7 на 20:55) — поиск/detail берут самую свежую строку по `ingested_at`.
+вместо 1500 — фильтр `area_min=500` нарушался). CH-миграция
+`0014_history_order_by` убрала `payload_sha256`, но `observed_at` остался:
+ADS за один месяц отдаёт несколько записей одного объявления с разными датами
+при одном `observation_id` (хеш source+avitoid+month), и после 0014 появилось
+30 таких групп. Миграция `0015_history_order_by_month` исключила `observed_at`
+из ключа — `ORDER BY (scope_key, region_id, city_id, property_type, deal_type,
+listing_id, observation_id)` и дедупликация по последней `observed_at`/
+`ingested_at` (как каноническая версия месяца в PG). `SearchCandidates`:
+`FINAL` в key/detail и `ORDER BY observed_at DESC, ingested_at DESC LIMIT 1 BY
+observation_id`; `GetObservation` — то же без `BY`. После 0014 (20:54 UTC):
+rows=obs=1 297 506, дублей 0; после 0015 (20:59 UTC): rows=obs=1 323 380,
+дублей 0; на 21:00 UTC: **PG = CH rows = CH obs = 1 329 337, дублей 0**.
+Поиск проверен: `area_min/max` и `price_min` соблюдаются, land 500–5000 →
+500..5000 м², PPM 550–13 750; серия land — 51 месяц; `ads_722c…` (две записи
+мая/июня) после 0015 — одна строка с `observed_at` 2026-06-29.
 
 **Дедупликация аналитики.** В историю пишутся все версии/обновления, но при
 пересборке агрегатов и срезов на каждый `observation_id` (месячная версия)
