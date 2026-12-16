@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"ocenka/libs/go/evt"
 	"ocenka/libs/go/httpx"
@@ -388,7 +389,7 @@ func buildRevisionSnapshot(ctx context.Context, tx pgx.Tx, tenantID, projectID u
 
 	rows, err := tx.Query(ctx, `
 		SELECT id, kind, address, region, city, cadastral_no, coalesce(area_m2::text, ''),
-		       coalesce(floors, 0), coalesce(year_built, 0), walls, condition,
+		       coalesce(floors, 0), year_built, walls, condition,
 		       coalesce(lat::text, ''), coalesce(lon::text, '')
 		FROM assets WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at`, tenantID, projectID)
 	if err != nil {
@@ -398,15 +399,23 @@ func buildRevisionSnapshot(ctx context.Context, tx pgx.Tx, tenantID, projectID u
 	for rows.Next() {
 		var id uuid.UUID
 		var kind, address, region, city, cadastral, area, walls, condition, lat, lon string
-		var floors, year int
+		var floors int
+		var year pgtype.Int4
 		if err := rows.Scan(&id, &kind, &address, &region, &city, &cadastral, &area,
 			&floors, &year, &walls, &condition, &lat, &lon); err != nil {
 			rows.Close()
 			return nil, err
 		}
+		// Год постройки может отсутствовать (например, в реальных ADS-объявлениях
+		// он часто NULL). Не подменяем его нулём: report snapshot требует
+		// year_built >= 1000, поэтому отсутствие передаётся как null.
+		var yearVal any
+		if year.Valid && year.Int32 > 0 {
+			yearVal = int(year.Int32)
+		}
 		assets = append(assets, map[string]any{
 			"id": id, "kind": kind, "address": address, "region": region, "city": city,
-			"cadastral_no": cadastral, "area_m2": area, "floors": floors, "year_built": year,
+			"cadastral_no": cadastral, "area_m2": area, "floors": floors, "year_built": yearVal,
 			"walls": walls, "condition": condition, "lat": lat, "lon": lon,
 		})
 	}
@@ -490,7 +499,9 @@ func buildRevisionSnapshot(ctx context.Context, tx pgx.Tx, tenantID, projectID u
 	snapshot["evidence"] = evidence
 
 	cmpRows, err := tx.Query(ctx, `
-		SELECT id, status, coalesce(observation_id, ''), source, selection_reason, snapshot
+		SELECT id, status, coalesce(observation_id, ''), source, coalesce(source_url, ''),
+		       coalesce(to_char(observed_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'), ''),
+		       selection_reason, snapshot, coalesce(rank, 0)
 		FROM comparable_snapshots WHERE tenant_id = $1 AND project_id = $2 ORDER BY created_at`, tenantID, projectID)
 	if err != nil {
 		return nil, err
@@ -498,18 +509,22 @@ func buildRevisionSnapshot(ctx context.Context, tx pgx.Tx, tenantID, projectID u
 	comparables := []any{}
 	for cmpRows.Next() {
 		var id uuid.UUID
-		var status, observationID, source, reason string
+		var status, observationID, source, sourceURL, observedAt, reason string
 		var snap []byte
-		if err := cmpRows.Scan(&id, &status, &observationID, &source, &reason, &snap); err != nil {
+		var rank int
+		if err := cmpRows.Scan(&id, &status, &observationID, &source, &sourceURL,
+			&observedAt, &reason, &snap, &rank); err != nil {
 			cmpRows.Close()
 			return nil, err
 		}
 		var snapshotObj map[string]any
 		decodeJSON(snap, &snapshotObj)
-		comparables = append(comparables, map[string]any{
+		item := map[string]any{
 			"id": id, "status": status, "observation_id": observationID,
-			"source": source, "selection_reason": reason, "snapshot": snapshotObj,
-		})
+			"source": source, "source_url": sourceURL, "observed_at": observedAt,
+			"rank": rank, "selection_reason": reason, "snapshot": snapshotObj,
+		}
+		comparables = append(comparables, item)
 	}
 	cmpRows.Close()
 	if err := cmpRows.Err(); err != nil {

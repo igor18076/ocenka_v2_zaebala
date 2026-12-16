@@ -169,6 +169,58 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 	return job, calc, nil
 }
 
+// approvedComparablesForDraft возвращает утверждённые аналоги в плоском виде,
+// пригодном для детерминированного генератора черновика (ожидает поля
+// address/price/area_m2/price_per_m2/observed_at на верхнем уровне элемента).
+func approvedComparablesForDraft(ctx context.Context, tx pgx.Tx, tenantID, projectID uuid.UUID) ([]any, error) {
+	rows, err := tx.Query(ctx, `
+		SELECT id, coalesce(observation_id, ''), source, coalesce(source_url, ''),
+		       coalesce(to_char(observed_at, 'YYYY-MM-DD"T"HH24:MI:SSOF'), ''),
+		       selection_reason, snapshot, coalesce(rank, 0)
+		FROM comparable_snapshots
+		WHERE tenant_id = $1 AND project_id = $2 AND status = 'approved'
+		ORDER BY coalesce(rank, 1000000), created_at`, tenantID, projectID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []any{}
+	for rows.Next() {
+		var id uuid.UUID
+		var observationID, source, sourceURL, observedAt, reason string
+		var snap []byte
+		var rank int
+		if err := rows.Scan(&id, &observationID, &source, &sourceURL, &observedAt, &reason, &snap, &rank); err != nil {
+			return nil, err
+		}
+		var snapshotObj map[string]any
+		decodeJSON(snap, &snapshotObj)
+		item := map[string]any{
+			"id": id, "observation_id": observationID, "source": source,
+			"selection_reason": reason,
+		}
+		if sourceURL != "" {
+			item["source_url"] = sourceURL
+		}
+		if observedAt != "" {
+			item["observed_at"] = observedAt
+		}
+		if rank > 0 {
+			item["rank"] = rank
+		}
+		for _, key := range []string{"address", "price", "currency", "price_kind", "deal_type",
+			"area_m2", "price_per_m2", "property_type"} {
+			if v, ok := snapshotObj[key]; ok && v != nil {
+				if _, exists := item[key]; !exists {
+					item[key] = v
+				}
+			}
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
+}
+
 // buildCalculationInput собирает полный неизменяемый вход расчёта.
 func buildCalculationInput(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, project *Project,
 	methodCode string, methodVersion int, overrides map[string]any) (map[string]any, error) {
@@ -478,6 +530,15 @@ func (s *Store) RequestDraft(ctx context.Context, p Principal, projectID uuid.UU
 		calcPayload := map[string]any{
 			"id": calc.ID, "input_hash": calc.InputHash, "method_code": calc.MethodCode,
 			"method_version": calc.MethodVersion, "result": calc.Result,
+		}
+		// Утверждённые аналоги нужны разделу «Аналоги» и обоснованию в
+		// черновике; intelligence берёт их из calculation.comparables.
+		approvedComps, err := approvedComparablesForDraft(ctx, tx, p.TenantID, project.ID)
+		if err != nil {
+			return err
+		}
+		if len(approvedComps) > 0 {
+			calcPayload["comparables"] = approvedComps
 		}
 		payload := generationRequestedPayload(draft.ID, templateCode, facts, calcPayload,
 			map[string]any{"revision": project.Revision, "evidence_ids": evidenceIDs}, allowLLM)

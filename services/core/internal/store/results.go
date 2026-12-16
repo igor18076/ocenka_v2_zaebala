@@ -808,6 +808,15 @@ func (s *Store) ApplyReportFinalized(ctx context.Context, env evt.Envelope) erro
 				return err
 			}
 		}
+		// Ошибка формирования финального отчёта не должна оставлять проект
+		// навсегда в FINALIZING: возвращаем его на экспертный просмотр, чтобы
+		// можно было исправить данные и повторить финализацию.
+		if status == "failed" && report.Stage == "final" && st.Project != nil {
+			if err := autoTransitionEvent(ctx, tx, s, st, domain.StatusFinalizing,
+				domain.StatusReportReview, "project.finalize_failed"); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
 }
@@ -839,6 +848,24 @@ func (s *Store) ApplyJobFailed(ctx context.Context, env evt.Envelope) error {
 		if err := finishJob(ctx, tx, st.TenantID, st.Job.ID, "failed", code,
 			payload.ErrorDetail, st.Job.Progress, ""); err != nil {
 			return err
+		}
+		// Если упало задание формирования отчёта, помечаем отчёт failed и
+		// возвращаем проект из FINALIZING в REPORT_REVIEW (иначе он застревает:
+		// API финализации требует REPORT_REVIEW, а повторить переход неоткуда).
+		if strings.HasPrefix(st.Job.Type, "report.") {
+			var stage string
+			rerr := tx.QueryRow(ctx, `
+				UPDATE reports SET status = 'failed', finished_at = now()
+				WHERE tenant_id = $1 AND job_id = $2
+				RETURNING stage`, st.TenantID, st.Job.ID).Scan(&stage)
+			if rerr == nil && stage == "final" && st.Project != nil {
+				if terr := autoTransitionEvent(ctx, tx, s, st, domain.StatusFinalizing,
+					domain.StatusReportReview, "project.finalize_failed"); terr != nil {
+					return terr
+				}
+			} else if rerr != nil && !errors.Is(rerr, pgx.ErrNoRows) {
+				return rerr
+			}
 		}
 		_ = InsertAudit(ctx, tx, st.TenantID, AuditInput{
 			ActorID: &st.ActorID, ProjectID: st.Job.ProjectID, Action: "job.failed",

@@ -781,6 +781,44 @@ func (w *Worker) updateMetrics(ctx context.Context) {
 	if m.HistTotal > 0 {
 		metrics.ADSHistoryProgress.Set(float64(m.HistDone) / float64(m.HistTotal) * 100)
 	}
+	scans, scanErr := w.store.BackfillScans(ctx)
+	if scanErr == nil && len(scans) > 0 {
+		var done int
+		var pages, rows int64
+		active := false
+		for _, sc := range scans {
+			pages += sc.Pages
+			rows += sc.RowsReceived
+			switch sc.Status {
+			case "done":
+				done++
+			case "pending", "running":
+				active = true
+			}
+		}
+		metrics.ADSBackfillActive.Set(0)
+		if active {
+			metrics.ADSBackfillActive.Set(1)
+		}
+		metrics.ADSBackfillPages.Set(float64(pages))
+		metrics.ADSBackfillRowsReceived.Set(float64(rows))
+		metrics.ADSBackfillCategoriesDone.Set(float64(done))
+		var expected int64
+		if raw, _ := w.store.GetState(ctx, "backfill_expected_rows"); raw != "" {
+			_, _ = fmt.Sscanf(raw, "%d", &expected)
+		}
+		if expected > 0 {
+			pct := float64(rows) / float64(expected) * 100
+			if done == len(scans) {
+				pct = 100
+			} else if pct > 99.9 {
+				pct = 99.9
+			}
+			metrics.ADSBackfillProgress.Set(pct)
+		}
+	} else if scanErr == nil {
+		metrics.ADSBackfillActive.Set(0)
+	}
 	if iv, err := w.limiter.Interval(ctx); err == nil {
 		metrics.ADSRateLimitInterval.Set(iv.Seconds())
 	}

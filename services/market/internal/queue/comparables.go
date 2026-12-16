@@ -38,6 +38,7 @@ type comparablesSearchPayload struct {
 		PriceMax *string `json:"price_max"`
 		AreaMin  *string `json:"area_min"`
 		AreaMax  *string `json:"area_max"`
+		DealType *string `json:"deal_type"`
 		RadiusM  *int    `json:"radius_m"`
 		Limit    *int    `json:"limit"`
 	} `json:"filters"`
@@ -61,6 +62,7 @@ type candidatePayload struct {
 	Price         *string         `json:"price,omitempty"`
 	Currency      string          `json:"currency,omitempty"`
 	PriceKind     string          `json:"price_kind,omitempty"`
+	DealType      string          `json:"deal_type,omitempty"`
 	AreaM2        *string         `json:"area_m2,omitempty"`
 	PricePerM2    *string         `json:"price_per_m2,omitempty"`
 	Address       string          `json:"address,omitempty"`
@@ -146,6 +148,14 @@ func (c *Consumer) handleComparablesSearch(ctx context.Context, env evt.Envelope
 		city := payload.Asset.City
 		req.Filters.City = &city
 	}
+	// Тип сделки обязателен: без него в аналоги попадают аренда и продажа
+	// одновременно (цена аренды в месяц искажает сравнительный подход).
+	// Если фильтр не передан — по умолчанию sale (см. также core).
+	dealType := "sale"
+	if payload.Filters.DealType != nil && strings.TrimSpace(*payload.Filters.DealType) != "" {
+		dealType = strings.TrimSpace(*payload.Filters.DealType)
+	}
+	req.Filters.DealType = &dealType
 	if payload.Filters.PriceMin != nil {
 		if d, err := decimal.NewFromString(*payload.Filters.PriceMin); err == nil {
 			req.Filters.PriceMin = &d
@@ -197,6 +207,7 @@ func (c *Consumer) handleComparablesSearch(ctx context.Context, env evt.Envelope
 			Price:         decPtr(o.Price),
 			Currency:      o.Currency,
 			PriceKind:     o.PriceKind,
+			DealType:      o.DealType,
 			AreaM2:        decPtr(o.AreaM2),
 			PricePerM2:    decPtr(o.PricePerM2),
 			Address:       o.Address,

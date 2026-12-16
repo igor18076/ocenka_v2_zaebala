@@ -170,4 +170,29 @@ var (
 		Name: "market_ads_history_progress_percent",
 		Help: "Progress of the latest historical import job, percent.",
 	})
+	// ADSBackfillProgress — прогресс полной выгрузки истории (startid), %.
+	ADSBackfillProgress = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_progress_percent",
+		Help: "Progress of the full ADS history backfill (startid), percent.",
+	})
+	// ADSBackfillActive — полная выгрузка активна (1/0).
+	ADSBackfillActive = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_active",
+		Help: "Full ADS backfill has pending/running categories (1) or not (0).",
+	})
+	// ADSBackfillPages — обработано страниц полной выгрузки.
+	ADSBackfillPages = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_pages",
+		Help: "Pages processed by the full ADS backfill.",
+	})
+	// ADSBackfillRowsReceived — строк получено полной выгрузкой.
+	ADSBackfillRowsReceived = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_rows_received",
+		Help: "Rows received by the full ADS backfill.",
+	})
+	// ADSBackfillCategoriesDone — завершено категорий полной выгрузки.
+	ADSBackfillCategoriesDone = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_backfill_categories_done",
+		Help: "Categories completed by the full ADS backfill.",
+	})
 )

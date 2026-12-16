@@ -227,6 +227,16 @@ func (s *Store) DecideComparable(ctx context.Context, p Principal, projectID, co
 func (s *Store) SearchComparables(ctx context.Context, p Principal, projectID uuid.UUID,
 	filters map[string]any, radiusM *int, limit *int, asOf *string, meta RequestMeta) (*Job, error) {
 
+	// Аналоги по умолчанию ищем по сделкам продажи: без этого в выдачу
+	// попадают объявления аренды (цена в месяц), что искажает сравнительный
+	// подход. Явный filters.deal_type (sale/rent) уважается.
+	if filters == nil {
+		filters = map[string]any{}
+	}
+	if v, ok := filters["deal_type"]; !ok || v == nil || v == "" {
+		filters["deal_type"] = "sale"
+	}
+
 	var job *Job
 	var apiErr error
 	err := s.InTenant(ctx, p, func(ctx context.Context, tx pgx.Tx) error {

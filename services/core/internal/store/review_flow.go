@@ -608,28 +608,45 @@ func buildReportSnapshot(ctx context.Context, tx pgx.Tx, tenantID uuid.UUID, pro
 			if !ok {
 				continue
 			}
+			// В отчёт попадают только утверждённые аналоги; отклонённые и
+			// предложенные остаются в истории проекта, но не в отчёте.
+			if st, ok := m["status"]; ok && fmt.Sprint(st) != "approved" {
+				continue
+			}
+			snap, _ := m["snapshot"].(map[string]any)
 			row := map[string]any{}
-			if v, ok := m["observation_id"]; ok {
+			if v, ok := m["observation_id"]; ok && v != nil && fmt.Sprint(v) != "" {
 				row["observation_id"] = v
 			}
-			if v, ok := m["source"]; ok {
+			if v, ok := m["source"]; ok && v != nil && fmt.Sprint(v) != "" {
 				row["source"] = v
 			}
-			if v, ok := m["source_url"]; ok {
-				row["source_url"] = v
+			sourceURL := m["source_url"]
+			if (sourceURL == nil || fmt.Sprint(sourceURL) == "") && snap != nil {
+				sourceURL = snap["source_url"]
 			}
-			if v, ok := m["observed_at"]; ok {
-				row["observed_at"] = v
+			if sourceURL != nil && fmt.Sprint(sourceURL) != "" {
+				row["source_url"] = sourceURL
 			}
-			if v, ok := m["rank"]; ok {
+			observedAt := m["observed_at"]
+			if (observedAt == nil || fmt.Sprint(observedAt) == "") && snap != nil {
+				observedAt = snap["observed_at"]
+			}
+			if observedAt != nil && fmt.Sprint(observedAt) != "" {
+				row["observed_at"] = observedAt
+			}
+			if v, ok := m["rank"]; ok && v != nil && fmt.Sprint(v) != "0" {
 				row["rank"] = v
 			}
-			if snap, ok := m["snapshot"].(map[string]any); ok {
-				for _, key := range []string{"price", "currency", "area_m2", "price_per_m2", "address", "property_type"} {
+			if snap != nil {
+				for _, key := range []string{"price", "currency", "area_m2", "price_per_m2", "address", "property_type", "price_kind"} {
 					if v, ok := snap[key]; ok && v != nil {
 						row[key] = v
 					}
 				}
+			}
+			if v, ok := m["selection_reason"]; ok && v != nil && fmt.Sprint(v) != "" {
+				row["selection_reason"] = v
 			}
 			comps = append(comps, row)
 		}
