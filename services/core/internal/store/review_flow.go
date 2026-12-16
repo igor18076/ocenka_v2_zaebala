@@ -105,6 +105,16 @@ func (s *Store) RequestValidation(ctx context.Context, p Principal, projectID uu
 			"id": calc.ID, "input_hash": calc.InputHash, "method_code": calc.MethodCode,
 			"method_version": calc.MethodVersion, "result": calc.Result,
 		}
+		// Валидатор сверяет числа черновика (calc_key) с расчётом; раздел
+		// «Аналоги» ссылается на comparables.*, поэтому передаём те же
+		// утверждённые аналоги, что и при генерации черновика.
+		approvedComps, err := approvedComparablesForDraft(ctx, tx, p.TenantID, project.ID)
+		if err != nil {
+			return err
+		}
+		if len(approvedComps) > 0 {
+			calcPayload["comparables"] = approvedComps
+		}
 		payload := validationRequestedPayload(validation.ID, draftPayload, calcPayload,
 			evidenceIDs, draft.TemplateCode)
 		j, err := insertJob(ctx, tx, p, NewJob{
