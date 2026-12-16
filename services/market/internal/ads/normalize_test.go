@@ -141,6 +141,44 @@ func TestNormalizeRentStudioAndParamDictionary(t *testing.T) {
 	require.NotNil(t, n.PricePerM2)
 }
 
+func TestNormalizeOutOfRangeAreaPricePPM(t *testing.T) {
+	// Реальный кейс ADS id 679988647: «Площадь» 380611141817931 (соток)
+	// раньше роняла вставку numeric(14,2) и блокировала страницу скана.
+	base := `{
+		"id": 679988647, "avitoid": "6040513040695792451", "source_id": 1,
+		"time": "2026-03-15 20:48:13", "price": 550000, "nedvigimost_type_id": 1,
+		"cat1_id": 1, "cat2_id": 5, "region": "Иркутская область", "city1": "Иркутск",
+		"coords": {"lat": 52.28, "lng": 104.28},
+		"params": {"Площадь": "380611141817931"}
+	}`
+	n, err := Normalize(json.RawMessage(base), nil, time.Now())
+	require.NoError(t, err)
+	require.Nil(t, n.AreaM2, "огромная площадь не должна попадать в numeric(14,2)")
+	require.Nil(t, n.PricePerM2)
+	require.Contains(t, n.QualityFlags, "area_out_of_range")
+	require.NotNil(t, n.Price)
+	require.Equal(t, "550000", n.Price.String())
+
+	// Цена выше безопасного предела numeric(18,2) — не вставляем, помечаем.
+	bigPrice := strings.Replace(base, `"price": 550000`, `"price": "10000000000000000000"`, 1)
+	bigPrice = strings.Replace(bigPrice, `"Площадь": "380611141817931"`, `"Площадь": "100"`, 1)
+	n, err = Normalize(json.RawMessage(bigPrice), nil, time.Now())
+	require.NoError(t, err)
+	require.Nil(t, n.Price)
+	require.Nil(t, n.PricePerM2)
+	require.Contains(t, n.QualityFlags, "price_out_of_range")
+
+	// Аномальный ₽/м² (цена в пределах, площадь крошечная) — не вставляем.
+	hugePPM := strings.Replace(base, `"price": 550000`, `"price": 900000000000000`, 1)
+	hugePPM = strings.Replace(hugePPM, `"Площадь": "380611141817931"`, `"Площадь": "0.5"`, 1)
+	n, err = Normalize(json.RawMessage(hugePPM), nil, time.Now())
+	require.NoError(t, err)
+	require.NotNil(t, n.Price)
+	require.NotNil(t, n.AreaM2)
+	require.Nil(t, n.PricePerM2)
+	require.Contains(t, n.QualityFlags, "price_per_m2_out_of_range")
+}
+
 func TestNormalizeMissingAndInvalidData(t *testing.T) {
 	raw := json.RawMessage(`{
 		"id": 8, "avitoid": "888", "source_id": 5, "time": "2026-12-10 10:00:00",

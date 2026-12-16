@@ -23,6 +23,18 @@ import (
 // mskLocation — московское время (UTC+3, без перехода на летнее время).
 var mskLocation = time.FixedZone("MSK", 3*3600)
 
+// Границы числовых полей, безопасные для PostgreSQL (numeric(14,2) для
+// площади, numeric(18,2) для цены/₽/м²) и отсекающие явно битые значения.
+// Пример из реальной выгрузки: ADS id 679988647 (Иркутская обл., земля)
+// отдаёт «Площадь»: 380611141817931 — без guard страница падает с
+// «numeric field overflow» и блокирует весь скан. Сырьё сохраняется, а
+// подозрительное значение не попадает в числовые колонки и помечается флагом.
+const (
+	maxAreaM2   = 1_000_000_000.0       // 1 млрд м² (100 тыс. га); numeric(14,2) вмещает ~1e12
+	maxPriceDec = 1_000_000_000_000_000 // 1e15; numeric(18,2) вмещает ~1e16
+	maxPPMDec   = 1_000_000_000_000_000
+)
+
 // CurrentNormalizationVersion — версия правил нормализации. При изменении
 // правил увеличивается; воркер переобрабатывает сохранённые raw-версии.
 const CurrentNormalizationVersion = 2
@@ -297,7 +309,11 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 	// Цена.
 	price, priceErr, priceInvalid := parsingPrice(src["price"])
 	if price != nil {
-		n.Price = price
+		if price.GreaterThan(decimal.NewFromInt(maxPriceDec)) {
+			n.addFlag("price_out_of_range")
+		} else {
+			n.Price = price
+		}
 	} else if priceInvalid {
 		n.addFlag("invalid_price")
 	} else {
@@ -344,7 +360,11 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 
 	// Площадь, комнаты, этажность.
 	if area, ok := parsePositive(roles["area"]); ok {
-		n.AreaM2 = decimalPtr(area)
+		if area > maxAreaM2 {
+			n.addFlag("area_out_of_range")
+		} else {
+			n.AreaM2 = decimalPtr(area)
+		}
 	} else if strings.TrimSpace(roles["area"]) != "" {
 		n.addFlag("invalid_area")
 	} else {
@@ -407,7 +427,11 @@ func Normalize(raw json.RawMessage, defs map[string]string, now time.Time) (*Nor
 	// Стоимость квадратного метра.
 	if n.Price != nil && n.AreaM2 != nil && n.AreaM2.IsPositive() {
 		ppm := n.Price.Div(*n.AreaM2).Round(2)
-		n.PricePerM2 = &ppm
+		if ppm.GreaterThan(decimal.NewFromInt(maxPPMDec)) {
+			n.addFlag("price_per_m2_out_of_range")
+		} else {
+			n.PricePerM2 = &ppm
+		}
 	}
 	if n.PropertyType == "land" && n.AreaM2 != nil {
 		n.addFlag("land_area_unit_unverified")
@@ -518,8 +542,11 @@ var qualityPenalty = map[string]int{
 	"invalid_price":             30,
 	"missing_price":             30,
 	"invalid_area":              20,
+	"area_out_of_range":         20,
 	"missing_area":              15,
 	"area_anomaly":              15,
+	"price_out_of_range":        30,
+	"price_per_m2_out_of_range": 15,
 	"price_anomaly":             15,
 	"price_per_m2_anomaly":      15,
 	"missing_coords":            10,
