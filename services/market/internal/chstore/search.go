@@ -248,12 +248,19 @@ func scanObservation(sc rowScanner, withDescription bool) (domain.Observation, e
 // рынок в приложение.
 //
 // Поиск двухфазный:
-//  1. узкий отбор только observation_id (без FINAL и без широких строковых
-//     колонок) — на 10M+ это десятки мегабайт вместо гигабайт: FINAL с полным
-//     набором колонок упирался в лимит памяти;
+//  1. узкий отбор только observation_id/listing_id (без FINAL и без широких
+//     строковых колонок) — на 10M+ это десятки мегабайт вместо гигабайт: FINAL
+//     с полным набором колонок упирался в лимит памяти;
 //  2. чтение деталей по отобранным id (<= candidateLimit строк, FINAL здесь
 //     дешёвый и не нужен вовсе: id уникален, дубли возможны только при
 //     повторной загрузке и отсекаются дедупликацией на шаге 1).
+//
+// Кандидаты дедуплицируются не только по observation_id, но и по listing_id:
+// у объявления может быть несколько месячных версий, и в выборку попадает
+// только самая свежая (порядок observed_at DESC). История версий остаётся
+// доступной через HistoryForListing; для подбора аналогов/поиска дубли одного
+// объявления не нужны. Ключей читаем с запасом (searchKeyScanFactor), потому
+// что старые версии тех же объявлений занимают место в top-N.
 func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, candidateLimit int) ([]domain.Observation, bool, error) {
 	if candidateLimit <= 0 {
 		candidateLimit = 2000
@@ -264,27 +271,40 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	}
 	where, args := fb.Where()
 
-	// Шаг 1: ключи. Берём с запасом, потому что без FINAL один observation_id
-	// может встретиться в нескольких партах.
-	keyQuery := fmt.Sprintf(`SELECT observation_id FROM market.listings_history
+	// Шаг 1: ключи. Берём с запасом: без FINAL один observation_id может
+	// встретиться в нескольких партах, а у listing_id — несколько месячных
+	// версий в top-N. Дедупликация идёт по (observation_id) и (listing_id):
+	// остаётся самая свежая версия объявления.
+	const searchKeyScanFactor = 10
+	keyLimit := candidateLimit * searchKeyScanFactor
+	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id FROM market.listings_history
 		WHERE %s ORDER BY observed_at DESC, observation_id DESC LIMIT %d`,
-		where, candidateLimit*3)
+		where, keyLimit)
 	keys, err := s.conn.Query(ctx, keyQuery, args...)
 	if err != nil {
 		return nil, false, fmt.Errorf("search candidate keys: %w", err)
 	}
 	ids := make([]string, 0, candidateLimit)
 	seen := make(map[string]struct{}, candidateLimit)
+	seenListings := make(map[string]struct{}, candidateLimit)
+	keysScanned := 0
 	for keys.Next() {
-		var id string
-		if err := keys.Scan(&id); err != nil {
+		var id, listingID string
+		if err := keys.Scan(&id, &listingID); err != nil {
 			keys.Close()
 			return nil, false, err
 		}
+		keysScanned++
 		if _, ok := seen[id]; ok {
 			continue
 		}
 		seen[id] = struct{}{}
+		if listingID != "" {
+			if _, ok := seenListings[listingID]; ok {
+				continue
+			}
+			seenListings[listingID] = struct{}{}
+		}
 		ids = append(ids, id)
 		if len(ids) >= candidateLimit {
 			break
@@ -342,7 +362,7 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 			out = append(out, o)
 		}
 	}
-	truncated := len(out) >= candidateLimit
+	truncated := len(out) >= candidateLimit || keysScanned >= keyLimit
 	return out, truncated, nil
 }
 
