@@ -41,9 +41,15 @@
       SHA256SUMS, AES-256-CBC/PBKDF2, проверка расшифровки, ротация; тест
       18:29 UTC (52+53 файла OK, архив 505 577 520 Б, sha `372f1333…`),
       тестовый каталог удалён, пароль не сохранялся; документация §6.6
-- [ ] Создать реальную off-host копию с паролем владельца (D:\ocenka-offhost
-      или внешний диск) и поставить запуск в расписание; при внешнем доступе —
-      домен/публичный сертификат + Secure-cookie/VPN.
+- [x] Первая реальная off-host копия 18:31 UTC: D:\ocenka-offhost\encrypted\
+      ocenka-backup-20261216T183124Z.tar.gz.enc (505 577 520 Б, sha256
+      82c8d52d…; AES-256; weekly+daily; SHA OK); ключ —
+      C:\Users\igor1\.ocenka\offhost-passphrase.txt (ACL пользователь/SYSTEM/
+      Administrators, не в git), README-RESTORE.txt рядом
+- [ ] Поставить off-host pull в расписание (Windows Task Scheduler / вручную
+      после weekly full); продублировать ключ отдельно от архива и/или
+      вынести архив на внешний носитель; при внешнем доступе — домен/
+      публичный сертификат + Secure-cookie/VPN.
 - [ ] Netdata Logs без Cloud SSO (системные логи — journalctl)
 
 ## Полная выгрузка ADS (в работе с 16:06 UTC 16.12.2026)

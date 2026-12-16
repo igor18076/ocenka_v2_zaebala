@@ -242,9 +242,15 @@
   проверяет SHA256SUMS (weekly 52 файла OK, daily 53 файла OK), шифрует
   AES-256-CBC/PBKDF2 (OpenSSL из Git), проверяет decrypt-roundtrip и удаляет
   открытый текст; тест: архив 505 577 520 Б, sha256 `372f1333…`, тестовый
-  каталог удалён, пароль не сохранялся. **Реальная off-host копия** ещё не
-  создана — нужен пароль владельца и внешний носитель/расписание; до этого
-  PG и бэкапы на одном HDD.
+  каталог удалён, пароль не сохранялся. **Реальная off-host копия создана
+  18:31 UTC:** `D:\ocenka-offhost\encrypted\ocenka-backup-20261216T183124Z.tar.gz.enc`
+  (505 577 520 Б, sha256 `82c8d52d…`; внутри weekly `20261216T182222Z` +
+  daily `20261216T182534Z`), AES-256-CBC/PBKDF2, SHA256SUMS 52+53 файла OK,
+  decrypt-roundtrip OK; ключ — `C:\Users\igor1\.ocenka\offhost-passphrase.txt`
+  (ACL только пользователь/SYSTEM/Administrators; в репозиторий не входит;
+  хранить отдельно от архива), рядом `D:\ocenka-offhost\README-RESTORE.txt`.
+  Пока запуск ручной (не по расписанию); ключ и архив на одной рабочей станции
+  — ключ продублировать в менеджере паролей/офлайн, архив — на внешний носитель.
 - Disk-guard (`ocenka-disk-guard.timer`, каждые 5 мин): при >85% на `/` или
   `/mnt/ocenka-data` ставит ADS-импорт на паузу через control API и пишет
   причину в alerts.log; resume вручную. Live-тест 16:28 UTC пройден
