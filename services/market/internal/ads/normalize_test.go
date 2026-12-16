@@ -1,0 +1,234 @@
+package ads
+
+import (
+	"encoding/json"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+)
+
+func TestNormalizeApartmentSale(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": 555000111,
+		"avitoid": "1234567890",
+		"source_id": 1,
+		"source": "avito.ru",
+		"time": "2026-12-15 12:00:00",
+		"time_source_created": "2026-12-14 09:30:00",
+		"url": "https://www.avito.ru/item/1234567890",
+		"title": "2-к. квартира, 54 м², 5/12 эт.",
+		"description": "Продаётся квартира",
+		"price": 12500000,
+		"price_metric": "₽",
+		"nedvigimost_type_id": 1,
+		"person_type_id": 1,
+		"phone": "89990001122",
+		"person": "Иван",
+		"contactname": "Иван",
+		"cat1_id": 1,
+		"cat1": "Недвижимость",
+		"cat2_id": 2,
+		"cat2": "Квартиры",
+		"region": "Москва",
+		"city1": "Москва",
+		"district_only": "Хамовники",
+		"address": "ул. Тестовая, 1",
+		"coords": {"lat": 55.7558, "lng": 37.6173},
+		"is_actual": 11,
+		"params": {
+			"param_1945": "2",
+			"param_1957": "Вторичка",
+			"param_2009": "Кирпичный",
+			"param_2113": "5",
+			"param_2213": "12",
+			"param_2313": "54.0",
+			"param_12721": "10",
+			"param_12722": "31"
+		}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, 1, n.SourceID)
+	require.Equal(t, "1234567890", n.Avitoid)
+	require.Equal(t, "apartment", n.PropertyType)
+	require.Equal(t, "sale", n.DealType)
+	require.Equal(t, "offer", n.PriceKind)
+	require.Equal(t, "Москва", n.Region)
+	require.Equal(t, "RUB", n.Currency)
+	require.NotNil(t, n.Price)
+	require.Equal(t, "12500000", n.Price.String())
+	require.NotNil(t, n.AreaM2)
+	require.Equal(t, "54", n.AreaM2.StringFixed(0))
+	require.NotNil(t, n.PricePerM2)
+	require.Equal(t, "231481.48", n.PricePerM2.StringFixed(2))
+	require.NotNil(t, n.Rooms)
+	require.Equal(t, 2, *n.Rooms)
+	require.NotNil(t, n.Floor)
+	require.Equal(t, 5, *n.Floor)
+	require.NotNil(t, n.FloorsTotal)
+	require.Equal(t, 12, *n.FloorsTotal)
+	require.NotNil(t, n.SourceCreatedAt)
+	require.Equal(t, "2026-12-01", n.VersionMonth.Format("2006-01-02"), "версия определяется месяцем")
+	require.Equal(t, time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC), n.ObservedAt)
+	require.NotNil(t, n.Lat)
+	require.NotNil(t, n.Lon)
+	// Персональные контактные данные не сохраняются.
+	require.NotContains(t, n.Raw, "phone")
+	require.NotContains(t, n.Raw, "person")
+	require.NotContains(t, n.Raw, "contactname")
+	require.NotContains(t, string(n.RawJSON), "89990001122")
+	require.NotContains(t, n.Attributes, "Телефон")
+	// Флаги качества: координаты/цена/площадь есть, сделка известна.
+	require.NotContains(t, n.QualityFlags, "missing_price")
+	require.NotContains(t, n.QualityFlags, "missing_area")
+	require.NotContains(t, n.QualityFlags, "unknown_deal")
+	require.NotContains(t, n.QualityFlags, "missing_coords")
+	require.Greater(t, n.QualityScore, 70)
+	// Идентификаторы детерминированы.
+	require.Equal(t, "ads:1:1234567890", n.ListingID())
+	require.Equal(t, n.ObservationID(), mustObservationID(t, raw))
+}
+
+func mustObservationID(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	return n.ObservationID()
+}
+
+func TestNormalizeIdentityChangesByMonthAndSource(t *testing.T) {
+	base := `{"id":1,"avitoid":"42","source_id":4,"time":"%s","price":1000,"nedvigimost_type_id":2,"cat1_id":1,"cat2_id":2,"params":{"param_2515":"30"}}`
+	n1, err := Normalize(json.RawMessage(strings.Replace(base, "%s", "2026-11-30 23:59:59", 1)), nil, time.Now())
+	require.NoError(t, err)
+	n2, err := Normalize(json.RawMessage(strings.Replace(base, "%s", "2026-12-01 00:00:00", 1)), nil, time.Now())
+	require.NoError(t, err)
+	require.NotEqual(t, n1.ObservationID(), n2.ObservationID(), "разные месячные версии")
+	require.Equal(t, n1.ListingID(), n2.ListingID(), "одно объявление")
+	require.Equal(t, "cian", n1.SourceCode)
+
+	src2 := strings.Replace(base, `"source_id":4`, `"source_id":3`, 1)
+	src2 = strings.Replace(src2, "%s", "2026-11-30 23:59:59", 1)
+	n3, err := Normalize(json.RawMessage(src2), nil, time.Now())
+	require.NoError(t, err)
+	require.NotEqual(t, n1.ListingID(), n3.ListingID(), "идентичность включает source_id")
+	require.Equal(t, "yandex_realty", n3.SourceCode)
+}
+
+func TestNormalizeRentStudioAndParamDictionary(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": 7, "avitoid": "777", "source_id": 4, "time": "2026-12-10 10:00:00",
+		"price": "45000", "nedvigimost_type_id": 2, "cat1_id": 1, "cat2_id": 2,
+		"region": "Санкт-Петербург", "city1": "Санкт-Петербург",
+		"coords": {"lat": 59.93, "lng": 30.33},
+		"params": {"param_2019": "Студия", "param_2515": "28,5", "param_2078": "Монолитный", "param_2315": "7", "param_2415": "16"}
+	}`)
+	defs := map[string]string{"2019": "Количество комнат", "2515": "Площадь", "2078": "Тип дома"}
+	n, err := Normalize(raw, defs, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "rent", n.DealType)
+	require.NotNil(t, n.Rooms)
+	require.Equal(t, 0, *n.Rooms, "студия")
+	require.Equal(t, "true", n.Attributes["studio"])
+	require.NotNil(t, n.AreaM2)
+	require.Equal(t, "28.5", n.AreaM2.String())
+	require.NotNil(t, n.Floor)
+	require.Equal(t, 7, *n.Floor)
+	require.NotNil(t, n.FloorsTotal)
+	require.Equal(t, 16, *n.FloorsTotal)
+	require.Equal(t, "Монолитный", n.WallMaterial)
+	require.NotNil(t, n.PricePerM2)
+}
+
+func TestNormalizeMissingAndInvalidData(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": 8, "avitoid": "888", "source_id": 5, "time": "2026-12-10 10:00:00",
+		"price": 0, "nedvigimost_type_id": 3, "cat1_id": 1, "cat2_id": 4,
+		"coords": {"lat": 999, "lng": 999}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "house", n.PropertyType)
+	require.Equal(t, "unknown", n.DealType, "куплю — не предложение")
+	require.Equal(t, "demand", n.PriceKind)
+	require.Nil(t, n.Price)
+	require.Contains(t, n.QualityFlags, "missing_price")
+	require.Contains(t, n.QualityFlags, "unknown_deal")
+	require.Contains(t, n.QualityFlags, "missing_area")
+	require.Contains(t, n.QualityFlags, "invalid_coords")
+	require.Contains(t, n.QualityFlags, "missing_region")
+	require.Less(t, n.QualityScore, 60)
+	require.Nil(t, n.Lat)
+	require.Nil(t, n.PricePerM2)
+}
+
+func TestNormalizePriceAnomaly(t *testing.T) {
+	raw := json.RawMessage(`{
+		"id": 9, "avitoid": "999", "source_id": 1, "time": "2026-12-10 10:00:00",
+		"price": 40000, "nedvigimost_type_id": 1, "cat1_id": 1, "cat2_id": 2,
+		"region": "Москва", "city1": "Москва", "coords": {"lat": 55.7, "lng": 37.6},
+		"params": {"param_1945": "2", "param_2313": "54"}
+	}`)
+	n, err := Normalize(raw, nil, time.Now())
+	require.NoError(t, err)
+	require.Contains(t, n.QualityFlags, "price_per_m2_anomaly")
+	require.Contains(t, n.QualityFlags, "price_anomaly")
+}
+
+func TestNormalizeRejectsBrokenRows(t *testing.T) {
+	_, err := Normalize(json.RawMessage(`not json`), nil, time.Now())
+	require.Error(t, err)
+	_, err = Normalize(json.RawMessage(`{"source_id": 1, "time": "2026-12-10 10:00:00"}`), nil, time.Now())
+	require.Error(t, err, "нет avitoid")
+	_, err = Normalize(json.RawMessage(`{"source_id": 1, "avitoid": "1", "time": "bad"}`), nil, time.Now())
+	require.Error(t, err)
+}
+
+func TestParseAPITime(t *testing.T) {
+	ts, err := ParseAPITime("2026-12-15 12:00:00")
+	require.NoError(t, err)
+	require.Equal(t, time.Date(2026, 12, 15, 9, 0, 0, 0, time.UTC), ts)
+	ts2, err := ParseAPITime("2026-12-15T12:00:00+03:00")
+	require.NoError(t, err)
+	require.Equal(t, ts, ts2)
+	_, err = ParseAPITime("")
+	require.Error(t, err)
+}
+
+func TestExtractParamDefs(t *testing.T) {
+	data := json.RawMessage(`{
+		"data": [
+			{"id": 1945, "name": "Количество комнат", "values": ["Студия", 2]},
+			{"id": "param_2313", "title": "Площадь"},
+			{"group": "x", "children": [{"param_id": 2009, "label": "Тип дома"}]},
+			{"id": 1}
+		]
+	}`)
+	defs := ExtractParamDefs(data)
+	require.Equal(t, "Количество комнат", defs["1945"])
+	require.Equal(t, "Площадь", defs["2313"])
+	require.Equal(t, "Тип дома", defs["2009"])
+	require.Len(t, defs, 3)
+}
+
+func TestEarliestAPITime(t *testing.T) {
+	rows := []json.RawMessage{
+		json.RawMessage(`{"time":"2026-12-15 10:05:00"}`),
+		json.RawMessage(`{"time":"2026-12-15 10:00:00"}`),
+		json.RawMessage(`{"time":"bad"}`),
+	}
+	got := earliestAPITime(rows)
+	require.Equal(t, time.Date(2026, 12, 15, 7, 0, 0, 0, time.UTC), got)
+}
+
+func TestBatchForVersionsDeterministic(t *testing.T) {
+	v1 := &Normalized{SourceID: 1, Avitoid: "1", VersionMonth: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), RawSHA256: "aaa"}
+	v2 := &Normalized{SourceID: 1, Avitoid: "2", VersionMonth: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), RawSHA256: "bbb"}
+	a := batchForVersions([]*Normalized{v1, v2})
+	b := batchForVersions([]*Normalized{v2, v1})
+	require.Equal(t, a, b, "порядок не влияет")
+	v2.RawSHA256 = "ccc"
+	c := batchForVersions([]*Normalized{v1, v2})
+	require.NotEqual(t, a, c, "изменение содержимого меняет batch")
+}

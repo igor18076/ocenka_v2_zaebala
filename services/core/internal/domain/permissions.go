@@ -24,6 +24,7 @@ const (
 	PermLicenseManage      = "license.manage"
 	PermMarketImport       = "market.import"
 	PermMarketRead         = "market.read"
+	PermMarketAds          = "market.ads"
 	PermKnowledgeManage    = "knowledge.manage"
 	PermAuditRead          = "audit.read"
 	PermPlatformAdmin      = "platform.admin"
@@ -33,14 +34,14 @@ const (
 // (membership_roles/role_permissions); этот набор используется для
 // документирования, сидов и unit-тестов согласованности.
 var RolePermissions = map[string][]string{
-	"platform_admin": {PermPlatformAdmin, PermOrgManage, PermLicenseManage, PermAuditRead},
+	"platform_admin": {PermPlatformAdmin, PermOrgManage, PermLicenseManage, PermAuditRead, PermMarketAds},
 	"org_admin": {
 		PermOrgManage, PermLicenseManage, PermProfileRead, PermProfileWrite, PermClientRead, PermClientWrite,
 		PermProjectRead, PermProjectWrite,
 		PermDocumentWrite, PermEvidenceWrite, PermEvidenceApprove,
 		PermComparableWrite, PermComparableApprove, PermCalculationRun,
 		PermCalculationApprove, PermDraftWrite, PermValidationRun,
-		PermReportFinalize, PermReportRead, PermMarketRead, PermMarketImport,
+		PermReportFinalize, PermReportRead, PermMarketRead, PermMarketImport, PermMarketAds,
 		PermKnowledgeManage, PermAuditRead,
 	},
 	"appraiser": {

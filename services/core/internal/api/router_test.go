@@ -50,7 +50,7 @@ func TestPermissionsAreKnown(t *testing.T) {
 		domain.PermValidationRun: true, domain.PermReportFinalize: true,
 		domain.PermReportRead: true, domain.PermOrgManage: true,
 		domain.PermLicenseManage: true, domain.PermMarketImport: true,
-		domain.PermMarketRead: true, domain.PermKnowledgeManage: true,
+		domain.PermMarketRead: true, domain.PermMarketAds: true, domain.PermKnowledgeManage: true,
 		domain.PermAuditRead: true, domain.PermPlatformAdmin: true,
 	}
 	for _, route := range (&Server{}).routes() {

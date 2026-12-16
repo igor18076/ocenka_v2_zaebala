@@ -97,3 +97,77 @@ var (
 		Help: "Published batches by scope kind.",
 	}, []string{"scope_kind", "result"})
 )
+
+// ---------------------------------------------------------------------------
+// ADS API импорт (ads-api.ru).
+
+var (
+	// ADSApiRequestsTotal — запросы к внешнему API по методу/исходу.
+	ADSApiRequestsTotal = promauto.NewCounterVec(prometheus.CounterOpts{
+		Name: "market_ads_api_requests_total",
+		Help: "ADS API requests by method and outcome.",
+	}, []string{"method", "outcome"})
+
+	// ADSApiRequestDuration — длительность запросов ADS API.
+	ADSApiRequestDuration = promauto.NewHistogramVec(prometheus.HistogramOpts{
+		Name:    "market_ads_api_request_duration_seconds",
+		Help:    "ADS API request duration by method.",
+		Buckets: []float64{0.1, 0.25, 0.5, 1, 2, 5, 10, 30, 60},
+	}, []string{"method"})
+
+	// ADSListingsNewTotal — новые объявления.
+	ADSListingsNewTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "market_ads_listings_new_total",
+		Help: "ADS listings created.",
+	})
+	// ADSListingsUpdatedTotal — обновлённые версии.
+	ADSListingsUpdatedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "market_ads_listings_updated_total",
+		Help: "ADS listing versions updated/created for existing listings.",
+	})
+	// ADSListingsSkippedTotal — пропущенные идентичные версии.
+	ADSListingsSkippedTotal = promauto.NewCounter(prometheus.CounterOpts{
+		Name: "market_ads_listings_skipped_total",
+		Help: "ADS listing versions skipped as duplicates.",
+	})
+	// ADSListingsTotal — объявлений в базе.
+	ADSListingsTotal = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_listings_total",
+		Help: "ADS listings with data.",
+	})
+	// ADSImportPaused — импорт на паузе (1/0).
+	ADSImportPaused = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_import_paused",
+		Help: "ADS import paused (1) or active (0).",
+	})
+	// ADSQueuePending — интервалов в очереди.
+	ADSQueuePending = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_queue_pending",
+		Help: "ADS import intervals pending.",
+	})
+	// ADSQueueFailed — неуспешных интервалов.
+	ADSQueueFailed = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_queue_failed",
+		Help: "ADS import intervals failed/incomplete.",
+	})
+	// ADSLastSuccessTimestamp — время последнего успешного запроса (unix).
+	ADSLastSuccessTimestamp = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_last_success_timestamp_seconds",
+		Help: "Timestamp of last successful ADS API request.",
+	})
+	// ADSSuccessRate24h — доля успешных запросов за 24 часа.
+	ADSSuccessRate24h = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_success_rate_24h",
+		Help: "ADS API success rate over 24h, percent.",
+	})
+	// ADSRateLimitInterval — текущий интервал лимитера (секунды).
+	ADSRateLimitInterval = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_rate_limit_interval_seconds",
+		Help: "Current ADS rate limiter interval in seconds.",
+	})
+	// ADSHistoryProgress — прогресс последней исторической загрузки, %.
+	ADSHistoryProgress = promauto.NewGauge(prometheus.GaugeOpts{
+		Name: "market_ads_history_progress_percent",
+		Help: "Progress of the latest historical import job, percent.",
+	})
+)

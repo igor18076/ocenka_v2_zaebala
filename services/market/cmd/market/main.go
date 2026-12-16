@@ -17,6 +17,7 @@ import (
 	"ocenka/libs/go/evt"
 	"ocenka/libs/go/obs"
 	"ocenka/libs/go/outbox"
+	"ocenka/services/market/internal/ads"
 	"ocenka/services/market/internal/api"
 	"ocenka/services/market/internal/blob"
 	"ocenka/services/market/internal/chstore"
@@ -144,8 +145,24 @@ func runServe(cfg config.Config, log *slog.Logger) error {
 
 	metricsLoop(ctx, cfg, pg, ch, log)
 
+	// ADS API импорт: фоновый воркер внутри Market Service (седьмой сервис не
+	// добавляется). Управление доступно через внутренний API, см. ads.go.
+	adsCfg := ads.LoadConfig()
+	adsStore := ads.NewStore(pg.Pool(), log)
+	if adsCfg.Enabled {
+		if adsCfg.User == "" || adsCfg.Token == "" {
+			log.Error("ADS_ENABLED=true, но ADS_API_USER/ADS_API_TOKEN не заданы — ADS-импорт не запущен")
+		} else {
+			limiter := ads.NewLimiter(pg.Pool(), adsCfg.MinInterval)
+			client := ads.NewClient(adsCfg, limiter, log)
+			worker := ads.NewWorker(adsCfg, log, adsStore, client, ch)
+			worker.Start(ctx)
+		}
+	}
+
 	app := api.New(api.Deps{Cfg: cfg, Log: log, PG: pg, CH: ch, S3: s3,
-		Ingest: ingestSvc, Search: searchSvc, Dataset: datasetSvc})
+		Ingest: ingestSvc, Search: searchSvc, Dataset: datasetSvc,
+		ADS: adsStore, ADSCfg: adsCfg})
 
 	ready := func(ctx context.Context) error {
 		if err := pg.Ready(ctx); err != nil {

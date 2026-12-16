@@ -19,7 +19,8 @@
     { value: 'members', label: 'Сотрудники' },
     { value: 'licenses', label: 'Лицензии' },
     { value: 'subscription', label: 'Подписка' },
-    { value: 'usage', label: 'Потребление' }
+    { value: 'usage', label: 'Потребление' },
+    { value: 'import', label: 'Импорт объявлений' }
   ];
 
   function AdminScreen(props) {
@@ -123,7 +124,9 @@
                   ? h(LicensesSection, { org: selectedOrg, canManage: isAdmin })
                   : tab === 'subscription'
                     ? h(SubscriptionSection, { org: selectedOrg, canManage: isPlatform })
-                    : h(UsageSection, { org: selectedOrg })
+                    : tab === 'import'
+                      ? h(window.ImportPanel, { canManage: isAdmin })
+                      : h(UsageSection, { org: selectedOrg })
             )
           )
         : orgsState.loading

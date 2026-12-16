@@ -59,6 +59,7 @@ var Permissions = []string{
 	"license.manage",
 	"market.import",
 	"market.read",
+	"market.ads",
 	"knowledge.manage",
 	"audit.read",
 	"platform.admin",
@@ -71,6 +72,9 @@ var Matrix = map[string][]string{
 		"org.manage",
 		"license.manage",
 		"audit.read",
+		// Управление глобальным ADS-импортом — платформенная операция
+		// (агрегаты и очередь, не содержимое клиентских проектов).
+		"market.ads",
 	},
 	model.RoleOrgAdmin: {
 		"profile.read",
@@ -94,6 +98,7 @@ var Matrix = map[string][]string{
 		"license.manage",
 		"market.import",
 		"market.read",
+		"market.ads",
 		"audit.read",
 	},
 	model.RoleAppraiser: {
@@ -135,6 +140,8 @@ var licenseExempt = map[string]bool{
 	"license.manage": true,
 	"audit.read":     true,
 	"platform.admin": true,
+	// Глобальный ADS-импорт — платформенная операция, не требует рабочего места.
+	"market.ads": true,
 }
 
 // platformScope — разрешения, которые администратор платформы может выполнять

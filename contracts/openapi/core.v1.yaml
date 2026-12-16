@@ -778,6 +778,63 @@ paths:
       summary: Продолжить партию с checkpoint
       responses:
         '202': { description: Возобновление запрошено }
+  /market/ads/overview:
+    get:
+      tags: [market]
+      summary: Сводка импорта объявлений ADS API (администрирование)
+      responses:
+        '200':
+          description: Сводка импорта
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: true
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /market/ads/control:
+    post:
+      tags: [market]
+      summary: Запуск или приостановка импорта ADS API
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [action]
+              properties:
+                action: { enum: [start, pause] }
+      responses:
+        '200': { description: Состояние изменено }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+  /market/ads/jobs:
+    post:
+      tags: [market]
+      summary: Историческая загрузка ADS API за период
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [date_from, date_to]
+              properties:
+                kind: { enum: [historical] }
+                date_from: { type: string }
+                date_to: { type: string }
+                categories: { type: array, items: { type: integer } }
+                sources: { type: array, items: { type: integer } }
+                region: { type: string }
+      responses:
+        '201': { description: Задание создано }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /market/search:
     post:
       tags: [market]

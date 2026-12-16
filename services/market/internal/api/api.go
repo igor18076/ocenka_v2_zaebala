@@ -24,6 +24,7 @@ import (
 
 	"ocenka/libs/go/authz"
 	"ocenka/libs/go/httpx"
+	"ocenka/services/market/internal/ads"
 	"ocenka/services/market/internal/blob"
 	"ocenka/services/market/internal/chstore"
 	"ocenka/services/market/internal/config"
@@ -44,6 +45,8 @@ type Deps struct {
 	Ingest  *ingest.Service
 	Search  *search.Service
 	Dataset *dataset.Service
+	ADS     *ads.Store
+	ADSCfg  ads.Config
 }
 
 // API — HTTP-обработчики рынка.
@@ -80,6 +83,9 @@ func (a *API) routes() []routeSpec {
 	imp := func(h http.HandlerFunc) http.Handler {
 		return auth(authz.RequireTenant(authz.RequirePermission("market.import")(h)))
 	}
+	adsAdmin := func(h http.HandlerFunc) http.Handler {
+		return auth(authz.RequireTenant(authz.RequirePermission("market.ads")(h)))
+	}
 	admin := func(h http.HandlerFunc) http.Handler {
 		return auth(authz.RequirePermission("platform.admin")(h))
 	}
@@ -113,6 +119,12 @@ func (a *API) routes() []routeSpec {
 
 		{"GET", "/internal/v1/geo/reference", read(a.handleGeoReference)},
 		{"POST", "/internal/v1/scopes/grants", admin(a.handleGrantScope)},
+
+		// ADS API импорт: управление доступно по праву market.import (как и
+		// ручной импорт рынка). Вся статистика — агрегаты, без tenant-данных.
+		{"GET", "/internal/v1/ads/overview", adsAdmin(a.handleAdsOverview)},
+		{"POST", "/internal/v1/ads/control", adsAdmin(a.handleAdsControl)},
+		{"POST", "/internal/v1/ads/jobs", adsAdmin(a.handleAdsCreateJob)},
 		{"GET", "/internal/v1/version", http.HandlerFunc(version)},
 	}
 }
