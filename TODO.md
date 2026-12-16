@@ -236,9 +236,10 @@
 - [x] Скрипт проверки полноты `scripts/server/ocenka-backfill-verify.sh` и
       runbook `docs/runbooks/ADS_BACKFILL_COMPLETION.md` (критерии завершения,
       пересборка, failed-задачи, пост-проверки); протестированы на сервере;
-      добавлена проверка остатка переработки земли v3/v4/v5 (`pending=0`);
-      проверено 20:18 UTC: земля `OK` (v5=102 305, converted=198 367,
-      unverified=177), план ещё IN_PROGRESS (done=1/16)
+      добавлена проверка остатка переработки земли v3/v4/v5 (`pending=0`) и
+      дублей `observation_id` в CH (после 0014/0015 ожидается 0);
+      проверено 21:02 UTC: земля `OK`, CH-дублей 0, план IN_PROGRESS
+      (done=1/16, pages 1276, rows 1 275 539)
 - [x] Data quality скрипт/отчёт и исправление единиц земли (v3); обновить
       PROGRESS/TODO/IMPLEMENTATION_STATUS/ADS_IMPORT
 - [ ] После завершения: прогнать verify (должен быть COMPLETE), полная

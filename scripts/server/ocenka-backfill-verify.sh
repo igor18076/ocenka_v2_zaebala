@@ -55,8 +55,15 @@ echo
 
 echo "-- ClickHouse (market) --"
 chq "select 'history_rows', count() from market.listings_history final union all select 'history_obs', uniqExact(observation_id) from market.listings_history final union all select 'history_listings', uniqExact(listing_id) from market.listings_history final;"
-echo "Дубли observation_id в истории (ожидаемы: все версии сохранены; аналитика дедуплицирует):"
+echo "Дубли observation_id в истории (после CH 0014/0015 ожидается 0; аналитика дедуплицирует):"
 chq "select count() as duplicate_groups, sum(c-1) as extra_rows from (select observation_id, count() c from market.listings_history final group by observation_id having c>1);"
+ch_dups="$(chq "select count() from (select observation_id from market.listings_history final group by observation_id having count()>1);")"
+ch_dups="${ch_dups:-0}"
+if [ "$ch_dups" -eq 0 ] 2>/dev/null; then
+  ok "дублей observation_id в ClickHouse истории нет (FINAL rows = obs)"
+else
+  note_fail "дубли observation_id в ClickHouse истории: $ch_dups групп (проверить ORDER BY listings_history / перепроекции)"
+fi
 echo "Агрегаты/срезы по месяцам:"
 chq "select 'aggregates_months', uniqExact(month) from market.market_aggregates final where scope_key='system' union all select 'dimensions_months', uniqExact(month) from market.market_dimensions final where scope_key='system';"
 echo
