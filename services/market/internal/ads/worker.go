@@ -71,6 +71,11 @@ func (w *Worker) run(ctx context.Context) {
 	if err := w.limiter.Ensure(ctx); err != nil {
 		w.log.Error("ads limiter init failed", "error", err)
 	}
+	if n, err := w.store.ResetRunning(ctx); err != nil {
+		w.log.Warn("ads reset running intervals failed", "error", err)
+	} else if n > 0 {
+		w.log.Info("ads running intervals returned to queue after restart", "count", n)
+	}
 	w.log.Info("ads worker started", "categories", w.cfg.Categories, "sources", w.cfg.SplitSources,
 		"min_interval_seconds", int(w.cfg.MinInterval/time.Second), "checkfeed", w.cfg.CheckfeedEnabled)
 	ticker := time.NewTicker(w.cfg.PollInterval)

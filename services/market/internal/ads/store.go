@@ -736,6 +736,21 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(msg, "SQLSTATE 23505") || strings.Contains(msg, "duplicate key value")
 }
 
+// ResetRunning возвращает в очередь интервалы, оставшиеся в статусе running
+// после остановки/перезагрузки процесса. Воркер ADS один (архитектура
+// Market Service), поэтому это безопасно; запись данных идемпотентна.
+// Без этого lease удерживал бы интервалы до 15 минут после рестарта.
+func (s *Store) ResetRunning(ctx context.Context) (int64, error) {
+	tag, err := s.pool.Exec(ctx, `
+		UPDATE ads_import_intervals
+		SET status = 'pending', lease_until = NULL, not_before = now(), updated_at = now()
+		WHERE status = 'running'`)
+	if err != nil {
+		return 0, fmt.Errorf("ads reset running: %w", err)
+	}
+	return tag.RowsAffected(), nil
+}
+
 // ADSMonths возвращает месяцы (UTC), за которые есть ADS-версии.
 func (s *Store) ADSMonths(ctx context.Context) ([]time.Time, error) {
 	rows, err := s.pool.Query(ctx, `
