@@ -131,8 +131,14 @@ func ensureDexConfig(root string, cfg map[string]string) error {
 	body = strings.ReplaceAll(body, "__HASH__", string(hash))
 
 	target := filepath.Join(root, dexGenerated)
-	if err := os.WriteFile(target, []byte(body), 0o600); err != nil {
+	// Конфиг читает контейнер Dex под непривилегированным пользователем,
+	// поэтому файл должен быть доступен на чтение (на Windows это не важно,
+	// а на Linux 0600 приводит к «permission denied» и Dex не стартует).
+	if err := os.WriteFile(target, []byte(body), 0o644); err != nil {
 		return fmt.Errorf("write dex config: %w", err)
+	}
+	if err := os.Chmod(target, 0o644); err != nil {
+		return fmt.Errorf("chmod dex config: %w", err)
 	}
 	fmt.Printf("== создана конфигурация Dex: %s ==\n", dexGenerated)
 	return nil
