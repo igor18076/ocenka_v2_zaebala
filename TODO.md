@@ -114,7 +114,9 @@
 - [x] v4 (18:51 UTC): areaNumberPattern округляет JSON-число до 2 знаков
       (24.600000000000001 ↔ «24.6 сот.»); repair v3 unverified → v4, земля
       v2 → v4, успешные v3 не трогаются; verify pending = v2 + v3 unverified;
-      unit-тест; deploy; на 18:52 pending 124 733, v4 2 522, converted 73 889
+      unit-тест; deploy 18:51; **19:06:54** исправлено SQL-условие (первый
+      вариант захватывал и converted v3 — лишние ~32k); на 19:07: v2 123 433,
+      v3 38 298 (unverified 229), v4 37 034, pending 123 662, скан 336 стр.
 - [ ] Дождаться завершения переобработки земли v3/v4: проверить
       converted/unverified, area_out_of_range, медианы; обновить data quality
       snapshot и verify (pending=0)

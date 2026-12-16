@@ -144,11 +144,13 @@ cd /opt/ocenka
   `areaNumberPattern` теперь округляет число до 2 знаков перед поиском
   единицы; `CurrentNormalizationVersion=4`. `renormalizeBatch`: земля v2 → v4,
   земля v3 `unverified` → repair v4, успешные `converted` v3 не трогаются;
-  verify считает pending = земля v2 + земля v3 unverified. На 18:52 UTC:
-  pending 124 733 (v2 123 433 + v3 unverified 1 300), v4 2 522 (converted
-  2 492), v3 converted 71 397, всего converted 73 889; unverified 124 587
-  (в основном ещё не обработанные v2). Ожидается снижение остатка
-  unverified после завершения v4.
+  verify считает pending = земля v2 + земля v3 unverified. Первый вариант
+  условия захватывал и успешные converted v3 (переобработано ~32k лишних);
+  исправлено 19:06:54: выбираются только земля v2 и v3 unverified.
+  На 19:07 UTC: v2 123 433; v3 38 298 (converted 38 012, unverified 229);
+  v4 37 034 (converted 36 306, unverified 670); pending 123 662; скан —
+  336 стр., id 605 105 100. Ожидается снижение остатка unverified после
+  завершения обработки v2.
 - **Сверка PG↔CH после перепроекции (18:43 UTC):** для provider 103525138
   (425 соток, 4.25 га) в PG переобработанные версии — 42 500 м² / 4 200 000 ₽ /
   98.82 ₽/м² и 42 500 м² / 4 500 000 ₽ / 105.88 ₽/м²; в ClickHouse последние
@@ -159,8 +161,9 @@ cd /opt/ocenka
   ориентироваться на значения/ingested_at.
 - **Верификация дополнена:** `ocenka-backfill-verify.sh` теперь проверяет
   остаток земельных версий v2 (`pending=0` обязателен для COMPLETE).
-  На 18:52 UTC: pending 124 733 (v2 123 433 + v3 unverified 1 300), v4 2 522,
-  v3 converted 71 397, unverified 124 587; переобработка идёт ~35–40 строк/с.
+  На 19:07 UTC: pending 123 662 (v2 123 433 + v3 unverified 229), v4 37 034
+  (converted 36 306), v3 converted 38 012, unverified 124 278; переобработка
+  идёт ~35–40 строк/с; осталось ~50 минут (в основном v2).
 
 **Остаётся:** дождаться завершения переобработки, пересчитать флаги/медианы,
 проверить остаток `land_area_unit_unverified` (ожидается ~0,5% — строки без

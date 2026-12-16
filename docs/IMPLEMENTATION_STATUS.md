@@ -733,8 +733,10 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   с «24.6 сот.» в заголовке; `areaNumberPattern` округляет до 2 знаков,
   `CurrentNormalizationVersion=4`; renormalizeBatch: земля v2 → v4, v3
   `unverified` → repair v4, успешные v3 не трогает; verify pending = v2 + v3
-  unverified. На 18:52 UTC: pending 124 733, v4 2 522, v3 converted 71 397,
-  всего converted 73 889; скан после деплоя продолжился (277 стр.).
+  unverified. Первый SQL-вариант ошибочно захватывал и converted v3; исправлено
+  19:06:54 (только v2 и v3 unverified). На 19:07 UTC: v2 123 433; v3 38 298
+  (converted 38 012, unverified 229); v4 37 034 (converted 36 306, unverified
+  670); pending 123 662; скан 336 стр., id 605 105 100.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в
