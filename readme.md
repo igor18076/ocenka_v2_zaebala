@@ -187,6 +187,14 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
   удалены по требованию владельца, поиск и
   аналитика проверены на реальных данных; исторические замеры на 160 млн — в
   `docs/performance/MARKET_BENCHMARK.md`;
+- качество данных ADS и переработка земли: единицы площади земли приведены к м²
+  (v3–v5: 198 377 из 198 840 версий, 99,77%; медианы 1 030 м² / 1 000 000 ₽ /
+  820–833 ₽/м²); снимок качества —
+  [`docs/audit/ADS_DATA_QUALITY_20261216.md`](docs/audit/ADS_DATA_QUALITY_20261216.md);
+- бэкапы: tiered-схема (core daily + full weekly) на HDD, restore проверен;
+  шифрованная off-host копия (`D:\ocenka-offhost`, AES-256) и Task Scheduler
+  `Ocenka Offhost Backup` (вс 10:00) — `scripts/backup/pull-offhost.ps1`,
+  [`docs/runbooks/SERVER_BACKUP.md`](docs/runbooks/SERVER_BACKUP.md);
 - миграция SQLite/localStorage (AC16) выполнена как импорт legacy-данных с dry-run
   (`docs/runbooks/LEGACY_IMPORT.md`); localStorage и `analytics_properties` требуют решения владельца данных;
 - приёмка SLO на 160 млн наблюдений — `blocked`: сценарий и пороги готовы
