@@ -76,14 +76,27 @@
 - [x] Проект 7aa… восстановлен после зависания и успешно финализирован
 - [x] Исправлены B1–B5, B8 (year_built, deal_type, comparables в черновике/
       валидации/снимке, откат FINALIZING, observed_at RFC3339 Z)
-- [ ] B6: series игнорирует city/region/price/area (нужен fallback на историю
-      или расширение витрины); dimensions уже учитывают property/deal/currency
-      и поддерживают district (после 0013)
-- [ ] B9: шаблон `valuation_report_v1` не зарегистрирован — отчёт идёт через
-      `system.neutral` с пометкой «Требует проверки»; warnings не отдаются
-      в GET /reports. Нужна регистрация/маппинг шаблона.
+- [x] B6: series/dimensions принимают city/region/price/area/geo/source/
+      only_active; «тонкие» фильтры → history fallback (дедуп observation_id),
+      без них — агрегаты. Проверено: series city=Москва 6 239 (31 месяц,
+      history-v1), walls city=Москва 6 239, price_min=10 млн 15 402; без
+      фильтров — aggregates-v1 (dimensions 21 415, series 21 416). Нюанс:
+      агрегаты во время backfill только за 2 месяца; `/analytics/aggregated`
+      на city/price/area по-прежнему 422 (UI переключается на `/analytics`).
+- [x] B9 (маппинг): report-миграция 0004 регистрирует системный
+      `valuation_report_v1` (builtin:neutral, requires_review). Новый
+      draft-отчёт проекта 2 `a1280864-…` (job `bdbd0c7b-…`): run
+      `e6ce1873-…`, template_code `valuation_report_v1`, warnings
+      `template_requires_review; neutral_template_requires_review` (без
+      template_not_found); DOCX «Шаблон valuation_report_v1 (версия 1)»;
+      проект остался FINALIZED. Старый final-отчёт остался на system.neutral.
+- [ ] B9 (остаток): собственно методический шаблон вместо встроенного
+      нейтрального рендерера; отдавать warnings в core `GET /reports`/UI;
+      перегенерировать финальные отчёты при необходимости (только из
+      FINALIZING).
 - [ ] Мелочи: rooms/floor в кандидатах, карта в UI, fact_values в валидации,
-      calculation.status/ID отчёта; failed-версии в истории проекта 1.
+      calculation.status/ID отчёта; failed-версии в истории проекта 1,
+      дополнительный draft-отчёт B9 в истории проекта 2.
 - [ ] Оценка достаточности/качества реальных данных для оценки
 - [ ] ML-модели после накопления достаточного объёма качественных данных
 
@@ -91,5 +104,7 @@
 
 - [x] README, PROGRESS, TODO, IMPLEMENTATION_STATUS, ADS_IMPORT
 - [x] SERVER_INFRA, SERVER_BACKUP, scripts/server (обновляются server-ops)
-- [ ] Обновить docs после завершения restore-тестов/reboot и valuation-прогона
+- [x] Обновить docs после restore-тестов/reboot, valuation-прогона,
+      приоритета Иркутска, дедупликации аналитики, B6/B9
 - [ ] Финальный отчёт с адресами, статистикой, ETA и оставшимися задачами
+      (после завершения backfill / по готовности)

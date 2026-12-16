@@ -85,9 +85,11 @@
   Иркутскую область, сортировка/граничные версии работают.
 - Админ-панель: в блоке полной выгрузки появились регион и колонка «Регион»;
   текущая задача — «Иркутская область · Земельные участки».
-- На 17:11 UTC: Иркутская область, земельные участки — running, 22 страницы /
-  22 000 строк, следующий `id` 559 800 839; идёт параллельный incremental
-  catch-up после рестарта. ETA всей выгрузки — ~3–4 недели (Иркутск первым).
+- На 17:21 UTC: Иркутская область, земельные участки — running, 81 страница /
+  81 000 строк, следующий `id` 603 982 101; в БД 115 885 объявлений,
+  449 675 версий; `paused=false`. ETA всей выгрузки — ~3–4 недели (Иркутск
+  первым), точнее после завершения иркутской земли/квартир; старый прогресс
+  all-region квартир (319 страниц) сохранён.
 
 ### Дедупликация наблюдений ClickHouse в аналитике
 
@@ -185,15 +187,37 @@
   фильтров → 20/20 sale (аренды 0), 3 утверждённых аналога, расчёт
   21 166 578 ₽, полный путь до FINALIZED; report `df60b0ca…`, DOCX/PDF/XLSX
   проверены; чек-лист 100%.
-- Остаётся (не блокирует отчёт): B6 — `/market/analytics/series` и
-  `/dimensions` игнорируют city/region/price/area (витрина агрегатов не
-  поддерживает эти фильтры; UI их пока не передаёт); B9 — отчёт рендерится
-  встроенным шаблоном `system.neutral` вместо `valuation_report_v1`
-  (warnings `template_not_found…`, в DOCX пометка «Требует проверки»);
-  мелочи: `calculation.status="computed"` в снимке, разные внутренние ID
-  отчёта в core/документе, `fact_values_not_provided` (info), в кандидатах
-  нет rooms/floor, карты в UI нет, в истории проекта 1 остались 3 failed
-  report-версии (не удалялись).
+- После round 2 (17:16–17:21 UTC) B6 и B9 закрыты по существу:
+  - **B6:** series/dimensions принимают все фильтры (city/region/price/area/
+    geo/source/only_active) и при «тонких» фильтрах считают по
+    `listings_history` с дедупликацией observation_id (method `history-v1`);
+    без них — быстрые агрегаты (`aggregates-v1`). Проверено: series
+    city=Москва — 6 239 наблюдений, 31 месяц, method history-v1;
+    dimensions walls city=Москва — 6 239; price_min=10 млн — 15 402;
+    без фильтров aggregates-v1 (dimensions 21 415, series 21 416).
+    Нюанс: при активном backfill агрегаты пересобираются только за
+    текущий/предыдущий месяц, поэтому series без «тонких» фильтров показывает
+    неполную историю до финальной пересборки; fallback по истории отдаёт все
+    загруженные месяцы. `/analytics/aggregated` по-прежнему отвечает 422 на
+    city/price/area (UI сам переключается на `/analytics`).
+  - **B9:** миграция report `0004_valuation_template` зарегистрировала
+    системный шаблон `valuation_report_v1` (s3_key `builtin:neutral`,
+    статус `requires_review`). Новый черновой отчёт проекта 2
+    (`a1280864-6277-492e-9115-82d26f83fc6c`, job `bdbd0c7b…`): run
+    `e6ce1873-…` имеет template_code `valuation_report_v1`, warnings
+    `template_requires_review; neutral_template_requires_review` (без
+    `template_not_found`/`neutral_template_used`); DOCX: «Шаблон
+    valuation_report_v1 (версия 1)» и честная пометка о встроенном
+    нейтральном рендерере; проект остался FINALIZED, ревизия 30.
+    Остаётся: собственно методический шаблон вместо встроенного нейтрального
+    рендерера; warnings пока не отдаются в core `GET /reports` (видны в
+    `error_detail` job и в report DB); старые отчёты (final) остались на
+    `system.neutral`.
+  - Мелочи: `calculation.status="computed"` в снимке, разные внутренние ID
+    отчёта в core/документе, `fact_values_not_provided` (info), в кандидатах
+    нет rooms/floor, карты в UI нет, в истории проекта 1 остались 3 failed
+    report-версии (не удалялись), в истории проекта 2 появился один
+    дополнительный draft-отчёт B9-проверки.
 
 ### Тесты и проверки (итерация 2)
 
@@ -370,12 +394,12 @@
   1,9 ТБ HDD (preflight пропустит full, ADS RPO станет «переимпорт»); нужен
   второй носитель до подхода PG к ~1,2–1,4 ТБ. Disk-guard на 85% защищает от
   переполнения.
-- Оценка: B9 — отчёт рендерится `system.neutral` вместо
-  `valuation_report_v1` (warnings, пометка «Требует проверки»); B6 частично
-  исправлен: срезы (dimensions) теперь корректно учитывают
-  property_type/deal_type/currency и поддерживают district; `/series` всё ещё
-  игнорирует city/region/price/area (витрина агрегатов их не поддерживает, UI
-  пока не передаёт); мелочи —
+- Оценка: B6 устранён (series/dimensions поддерживают city/region/price/area
+  через fallback на историю; dimensions — property/deal/currency/district).
+  B9 по существу закрыт: `valuation_report_v1` зарегистрирован и отдаёт
+  `template_code=valuation_report_v1`; остаётся собственно методический
+  шаблон (сейчас встроенный нейтральный рендерер с явной пометкой «Требует
+  проверки») и вывод warnings в core `GET /reports`/UI. Мелочи —
   `calculation.status="computed"` в снимке, разные внутренние ID отчёта,
   `fact_values_not_provided` (info), нет rooms/floor в кандидатах, карты в UI.
   Всё зафиксировано в `.cache/valuation-realdata-report.md`.

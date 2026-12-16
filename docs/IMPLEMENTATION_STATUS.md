@@ -694,7 +694,8 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   квартиры → остальное), затем все регионы в том же порядке. Миграция 0009
   (region/priority, PK category+region), 14 задач плана; старый прогресс
   all-region cat2 (319 страниц, id 443 957 760) сохранён. Иркутская область,
-  земельные участки — running (22 страницы/22 тыс. строк на 17:11 UTC);
+  земельные участки — running (81 страница/81 тыс. строк, следующий id
+  603 982 101 на 17:21 UTC; 115 885 объявлений, 449 675 версий в БД);
   `ScanListings` с `city=Иркутская область` проверен. Админ-панель показывает
   регион и текущую задачу.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
@@ -702,6 +703,22 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в
   API. Проверка: по декабрю сумма observations каждого измерения = 49 253
   (совпадает с уникальными observation_id; до фикса 1,5–17 тыс.).
+- **B6 (series/dimensions):** все фильтры (city/region/price/area/geo/source/
+  only_active) передаются в market; при «тонких» фильтрах — history fallback
+  с дедупликацией observation_id (method `history-v1`), без них — агрегаты.
+  Проверено: series city=Москва — 6 239 наблюдений/31 месяц; walls
+  city=Москва — 6 239; price_min=10 млн — 15 402; без фильтров —
+  aggregates-v1 (series 21 416, dimensions 21 415). `/analytics/aggregated`
+  сохраняет 422 на city/price/area (UI переключается на `/analytics`).
+- **B9 (шаблон):** report-миграция 0004 зарегистрировала системный
+  `valuation_report_v1` (builtin:neutral, requires_review). Черновой отчёт
+  проекта 2 `a1280864-6277-492e-9115-82d26f83fc6c` (job `bdbd0c7b-…`):
+  run `e6ce1873-…`, template_code `valuation_report_v1`, warnings
+  `template_requires_review; neutral_template_requires_review`; DOCX —
+  «Шаблон valuation_report_v1 (версия 1)» и пометка о встроенном
+  нейтральном рендерере; проект остался FINALIZED, ревизия 30. Остаются:
+  собственно методический шаблон, вывод warnings в core `GET /reports`/UI,
+  перегенерация старых final-отчётов (остались на system.neutral).
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).
@@ -721,9 +738,9 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   После фиксов оба проекта **FINALIZED**, отчёты ready, DOCX/PDF/XLSX
   скачаны и проверены; снимки VALID: comparables=3, sources=3 с URL/датами,
   только approved sale-аналоги; в DOCX/XLSX нет аренды/отклонённых.
-  Остаются B6 (series игнорирует city/region/price/area; dimensions после
-  CH-миграции 0013 корректно учитывают property/deal/currency и district),
-  B9 (отчёт через `system.neutral` вместо `valuation_report_v1`) и мелочи;
+  B6 и B9 закрыты по существу (см. выше): series/dimensions поддерживают
+  city/region/price/area; `valuation_report_v1` зарегистрирован и отдаётся
+  как template_code; остались методический шаблон, warnings в UI и мелочи;
   подробности — `.cache/valuation-realdata-report.md`.
 - **Тесты:** `go build`/`go test ./services/core/... ./services/market/...` —
   успешно; миграции 0007/0008 применены; браузерная проверка панели импорта

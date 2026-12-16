@@ -662,3 +662,36 @@ PY
 - Код/контейнеры/ADS-выгрузка мной не изменялись; исправления и пересборка core/market
   выполнены lead (коммиты `b03129e`, `d097b70`, `c9d7094`); ручное восстановление проекта
   №1 после B5 — lead.
+
+---
+
+## Addendum (2026-12-16 17:21 UTC): B6 и B9 закрыты по существу
+
+**B6 (series/dimensions).** Обработчики теперь передают в market все фильтры
+(city/region/price/area/geo/source/only_active), а `AnalyticsSeries` и
+`DimensionAnalytics` при неподдерживаемых витриной фильтрах считают по
+`listings_history` с дедупликацией observation_id (method `history-v1`).
+Проверено через internal API (property_type=apartment, deal_type=sale):
+- series city=Москва — 6 239 наблюдений, 31 месяц, `history-v1` (раньше
+  фильтр игнорировался и возвращались все регионы);
+- dimensions walls city=Москва — 6 239; price_min=10 млн — 15 402;
+- без «тонких» фильтров — быстрые агрегаты (`aggregates-v1`): series 21 416,
+  dimensions walls 21 415. Во время backfill агрегаты пересобираются только за
+  текущий/предыдущий месяц, поэтому series без фильтров показывает неполную
+  историю до финальной пересборки; fallback по истории отдаёт все загруженные
+  месяцы. `/analytics/aggregated` на city/price/area по-прежнему отвечает 422
+  (UI переключается на `/analytics`).
+
+**B9 (шаблон).** Report-миграция `0004_valuation_template` зарегистрировала
+системный шаблон `valuation_report_v1` (`s3_key=builtin:neutral`, статус
+`requires_review`). Новый черновой отчёт проекта №2
+`a1280864-6277-492e-9115-82d26f83fc6c` (job `bdbd0c7b-25b1-480b-bb3f-c499ae7dce64`):
+run `e6ce1873-1256-450b-9dce-fd541ba1c2b0`, template_code
+`valuation_report_v1`, warnings `template_requires_review;
+neutral_template_requires_review` (без `template_not_found` и
+`neutral_template_used`); в DOCX — «Шаблон valuation_report_v1 (версия 1)» и
+честная пометка о встроенном нейтральном рендерере. Проект остался FINALIZED,
+ревизия 30. Остаётся: собственно методический шаблон вместо встроенного
+нейтрального рендерера; warnings пока не отдаются в core `GET /reports`/UI
+(видны в `error_detail` job и report DB); старые final-отчёты остались на
+`system.neutral`.
