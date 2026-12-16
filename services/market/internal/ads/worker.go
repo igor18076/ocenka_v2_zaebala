@@ -664,15 +664,25 @@ func (w *Worker) renormalizeBatch(ctx context.Context, limit int) (int, bool, er
 	if limit <= 0 {
 		limit = 500
 	}
-	// v3 меняет только единицы площади земли (сотки/га → м²); остальные
-	// правила не изменились. Чтобы не перепроецировать в ClickHouse все
-	// не-земельные версии v2 во время полной выгрузки, переобрабатываем
-	// землю (category_id=5) до v3, а прочие — только совсем старые (<2).
+	// v3/v4 меняют только единицы площади земли (сотки/га → м²) и разбор
+	// числа площади; остальные правила не изменились. Чтобы не перепроецировать
+	// в ClickHouse все не-земельные версии v2 во время полной выгрузки:
+	//  - земля v2 → текущая версия (v4);
+	//  - земля v3 с unverified → repair до v4 (v4 фиксит длинные JSON-числа;
+	//    успешные converted v3 не трогаем);
+	//  - прочие — только совсем старые (<2).
 	rows, err := w.store.Pool().Query(ctx, `
 		SELECT id, listing_id, category_id, raw::text
 		FROM ads_versions
-		WHERE normalization_version < $1
-		  AND (category_id = 5 OR normalization_version < 2)
+		WHERE (
+		    normalization_version < $1
+		    AND (category_id = 5 OR normalization_version < 2)
+		  )
+		  OR (
+		    category_id = 5
+		    AND normalization_version = 3
+		    AND 'land_area_unit_unverified' = ANY(quality_flags)
+		  )
 		ORDER BY id LIMIT $2`, CurrentNormalizationVersion, limit)
 	if err != nil {
 		return 0, false, fmt.Errorf("select outdated versions: %w", err)

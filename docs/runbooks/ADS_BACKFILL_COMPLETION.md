@@ -99,7 +99,7 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 ## 4. Проверки после завершения
 
 1. `ocenka-backfill-verify.sh` → `COMPLETE` (все 16 задач, витрины за все
-   месяцы, переобработка земли v3 завершена: `pending=0`, нет failed).
+   месяцы, переобработка земли v3/v4 завершена: `pending=0`, нет failed).
 2. `ocenka-data-quality.sh` — итоговый снимок качества/целостности
    (см. `docs/audit/ADS_DATA_QUALITY_20261216.md`): проверить orphan listings,
    `land_area_unit_converted/unverified` (переобработка земли v3 должна

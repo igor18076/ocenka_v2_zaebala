@@ -41,7 +41,11 @@ const (
 //	v3 — единицы площади земли: «сот.» → ×100, «га» → ×10000, «м²/кв.м» → ×1
 //	     (по params2/заголовку/описанию, только при совпадении числа);
 //	     нераспознанные остаются land_area_unit_unverified.
-const CurrentNormalizationVersion = 3
+//	v4 — нормализация числа площади до 2 знаков перед поиском единицы:
+//	     JSON-числа вида 24.600000000000001 не матчились с «24.6 сот.» в
+//	     заголовке; v4 переобрабатывает только нераспознанные земельные v3
+//	     (repair) и ещё не обработанные v2; успешные v3 не трогает.
+const CurrentNormalizationVersion = 4
 
 // Normalized — результат нормализации одного объявления-версии.
 type Normalized struct {
@@ -599,7 +603,18 @@ func areaNumberPattern(raw string) string {
 	if token == "" {
 		return ""
 	}
-	parts := strings.SplitN(strings.ReplaceAll(token, ",", "."), ".", 2)
+	// JSON-числа приходят как 24.600000000000001; площадь в БД/заголовках
+	// обычно до 2 знаков. Нормализуем до 2 знаков, иначе «24.6 сот.» в
+	// заголовке не матчится с длинной дробью из params.
+	norm := token
+	if f, err := strconv.ParseFloat(strings.ReplaceAll(token, ",", "."), 64); err == nil {
+		s := strconv.FormatFloat(f, 'f', 2, 64)
+		s = strings.TrimRight(strings.TrimRight(s, "0"), ".")
+		if s != "" {
+			norm = s
+		}
+	}
+	parts := strings.SplitN(strings.ReplaceAll(norm, ",", "."), ".", 2)
 	whole := strings.TrimLeft(parts[0], "0")
 	if whole == "" {
 		whole = "0"

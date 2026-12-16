@@ -192,6 +192,20 @@ func TestNormalizeLandAreaUnits(t *testing.T) {
 	require.Equal(t, "sotka", n.Attributes["land_area_unit"])
 	require.Equal(t, "98.82", n.PricePerM2.StringFixed(2))
 
+	// JSON-число с длинной дробью (24.600000000000001) не должно мешать
+	// распознать «24.6 сот.» в заголовке (v4): площадь 2460 м², а не 24.6.
+	floaty := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок, 24.6 сот.,"`, 1)
+	floaty = strings.Replace(floaty, `"price": 1000000`, `"price": 700000`, 1)
+	floaty = strings.Replace(floaty, `"Площадь": "49"`, `"Площадь": 24.600000000000001`, 1)
+	floaty = strings.Replace(floaty, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
+	n, err = Normalize(json.RawMessage(floaty), nil, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, "2460", n.AreaM2.StringFixed(0))
+	require.Equal(t, "sotka", n.Attributes["land_area_unit"])
+	require.Equal(t, "284.55", n.PricePerM2.StringFixed(2))
+	require.Contains(t, n.QualityFlags, "land_area_unit_converted")
+	require.NotContains(t, n.QualityFlags, "land_area_unit_unverified")
+
 	unknown := strings.Replace(base, `"title": "Участок 49 сот."`, `"title": "Участок"`, 1)
 	unknown = strings.Replace(unknown, `"params2": {"Об участке": {"Площадь": "49 сот."}}`, `"params2": {}`, 1)
 	n, err = Normalize(json.RawMessage(unknown), nil, time.Now())
