@@ -751,11 +751,26 @@ func (s *Store) ResetRunning(ctx context.Context) (int64, error) {
 	return tag.RowsAffected(), nil
 }
 
+// BackfillActive сообщает, есть ли незавершённые категории полной выгрузки
+// (pending/running). Используется, чтобы не пересобирать аналитику по всей
+// исторической базе на каждом шаге длительной выгрузки.
+func (s *Store) BackfillActive(ctx context.Context) (bool, error) {
+	var active bool
+	err := s.pool.QueryRow(ctx, `
+		SELECT EXISTS (
+			SELECT 1 FROM ads_backfill_scans WHERE status IN ('pending', 'running')
+		)`).Scan(&active)
+	if err != nil {
+		return false, fmt.Errorf("ads backfill active: %w", err)
+	}
+	return active, nil
+}
+
 // ADSMonths возвращает месяцы (UTC), за которые есть ADS-версии.
 func (s *Store) ADSMonths(ctx context.Context) ([]time.Time, error) {
 	rows, err := s.pool.Query(ctx, `
 		SELECT DISTINCT date_trunc('month', observed_at) AS m
-		FROM ads_versions ORDER BY m DESC LIMIT 24`)
+		FROM ads_versions ORDER BY m DESC LIMIT 120`)
 	if err != nil {
 		return nil, fmt.Errorf("ads months: %w", err)
 	}

@@ -851,6 +851,25 @@ func (w *Worker) rebuildAnalytics(ctx context.Context) {
 	if len(months) == 0 {
 		return
 	}
+	// Пока идёт полная выгрузка истории, пересобираем только свежие месяцы:
+	// старые месяцы догружаются миллионами строк, а их агрегаты нужны после
+	// завершения (тогда пересоберутся все месяцы). Это защищает от постоянной
+	// тяжёлой пересборки 50+ месяцев на каждом шаге выгрузки.
+	if w.cfg.BackfillEnabled {
+		if active, err := w.store.BackfillActive(ctx); err == nil && active {
+			cutoff := time.Date(time.Now().UTC().Year(), time.Now().UTC().Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, -1, 0)
+			filtered := months[:0]
+			for _, m := range months {
+				if !m.Before(cutoff) {
+					filtered = append(filtered, m)
+				}
+			}
+			months = filtered
+			if len(months) == 0 {
+				return
+			}
+		}
+	}
 	var aggRows, dimRows int64
 	for _, month := range months {
 		if ctx.Err() != nil {
