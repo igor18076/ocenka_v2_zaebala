@@ -100,22 +100,28 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 
 1. `ocenka-backfill-verify.sh` → `COMPLETE` (все 16 задач, витрины за все
    месяцы, нет failed).
-2. Выборочно по категориям/регионам:
+2. `ocenka-data-quality.sh` — итоговый снимок качества/целостности
+   (см. `docs/audit/ADS_DATA_QUALITY_20261216.md`): проверить orphan listings,
+   `land_area_unit_converted/unverified` (переобработка земли v3 должна
+   завершиться), пропуски `year_built`/`condition`, дубли истории; PG/CH
+   сверять после остановки скана (во время выгрузки возможна гонка).
+3. Выборочно по категориям/регионам:
    - `SELECT category_id, count(*), min(provider_id::bigint), max(provider_id::bigint) FROM ads_versions GROUP BY 1;`
-   - Иркутская область: категории 5/2/4/7/6/3/8, число версий;
+   - Иркутская область: категории 5/2/4/7/6/3/8/22, число версий;
    - поиск и подбор аналогов по Москве/Иркутску через UI/API;
    - «Аналитика рынка»: все месяцы, медианы, срезы; `series` без фильтров
      должен отдавать все месяцы после пересборки; с city/price — fallback
      `history-v1`.
-3. Оценка: демо-проекты/новый проект — поиск, расчёт, черновик, валидация,
+4. Оценка: демо-проекты/новый проект — поиск, расчёт, черновик, валидация,
    финализация и DOCX/PDF/XLSX; проверить, что новые отчёты получают
    `template_code=valuation_report_v1` и warnings без `template_not_found`.
-4. Инфраструктура: `disk-guard`, weekly full backup (RPO ADS ≤7 дней),
+5. Инфраструктура: `disk-guard`, weekly full backup (RPO ADS ≤7 дней),
    свободное место на HDD; при PG >~1,2–1,4 ТБ — второй носитель/off-host.
-5. Обновить `PROGRESS.md`, `TODO.md`, `docs/IMPLEMENTATION_STATUS.md`,
-   `docs/audit/REAL_DATA_VALUATION_20261216.md`, сделать финальный отчёт.
+6. Обновить `PROGRESS.md`, `TODO.md`, `docs/IMPLEMENTATION_STATUS.md`,
+   `docs/audit/REAL_DATA_VALUATION_20261216.md`,
+   `docs/audit/ADS_DATA_QUALITY_20261216.md`, сделать финальный отчёт.
 
-## 5. Остаточные ограничения (на момент 17:25 UTC 2026-12-16)
+## 5. Остаточные ограничения (на момент 18:20 UTC 2026-12-16)
 
 - Транспорт включён последней категорией (22, domain=vehicle); 21 — тот же
   набор строк (родитель), отдельно не сканируется. Транспорт не участвует в
@@ -123,12 +129,17 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
   при ненужности можно убрать 22 из `ADS_BACKFILL_CATEGORY_ORDER` и удалить
   pending-задачи 22 (или оставить как есть).
 - ClickHouse хранит все версии; аналитика дедуплицирует по observation_id,
-  поиск — по observation_id на этапе ключей, но разные месячные версии одного
-  объявления могут встречаться в выдаче как история.
+  поиск — по observation_id и listing_id (в выдаче свежая версия объявления;
+  история — через `HistoryForListing`).
+- Земля: идёт переобработка v3 (сотки/га → м², ~198k версий, ~1,5 ч);
+  дождаться завершения и проверить `land_area_unit_unverified`/медианы.
+- `year_built` в ADS 100% null, `condition` отсутствует; год — из описания/
+  документов; 3 002 осиротевших listings (без версий) не удалялись.
 - B9: `valuation_report_v1` зарегистрирован (встроенный нейтральный
-  рендерер, `requires_review`); нужен собственный методический шаблон и
-  вывод warnings в core `GET /reports`/UI.
-- Бэкапы: ADS RPO до 7 дней (weekly full), CH — проекция; off-host/WAL/PITR
-  нет; второй носитель нужен до подхода PG к ~1,2–1,4 ТБ.
+  рендерер, `requires_review`), warnings отдаются в core `GET /reports` и UI;
+  нужен собственный методический шаблон и перегенерация старых final-отчётов.
+- TLS: web HTTP 8080 + HTTPS 8443, Netdata HTTP 19998 + HTTPS 19997 (внутренние
+  CA, LAN-only, `SESSION_COOKIE_SECURE=false`); off-host/WAL/PITR нет, второй
+  носитель нужен до подхода PG к ~1,2–1,4 ТБ.
 - После завершения выгрузки полный rebuild CH/агрегатов и сверка полноты ещё
   не выполнялись — это следующие шаги.
