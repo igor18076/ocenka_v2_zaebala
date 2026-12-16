@@ -535,7 +535,11 @@ LogonType=Interactive (запуск при входе пользователя; 
   sha256 `372f1333…`; тестовый каталог удалён (пароль не сохранялся).
   **Первая реальная копия создана 18:31 UTC:** `D:\ocenka-offhost\encrypted\ocenka-backup-20261216T183124Z.tar.gz.enc`
   (505 577 520 Б, sha256 `82c8d52d…`; weekly `20261216T182222Z` + daily
-  `20261216T182534Z`, SHA OK); ключ — `C:\Users\igor1\.ocenka\offhost-passphrase.txt`
+  `20261216T182534Z`, SHA OK); **обновление 21:28 UTC:** latest full
+  `20261216T210519Z` (963 МБ) + daily `20261216T210306Z` → архив
+  `ocenka-backup-20261216T212824Z.tar.gz.enc` (**995 087 472 Б**, sha256
+  `ff3fa0d3…`; SHA 53+53 файла OK); в `D:\ocenka-offhost` 3 архива, свободно
+  160,7 ГБ; ключ — `C:\Users\igor1\.ocenka\offhost-passphrase.txt`
   (ACL: пользователь/SYSTEM/Administrators; не в git), рядом
   `D:\ocenka-offhost\README-RESTORE.txt`. Запуск пока ручной; ключ и архив на
   одной станции — ключ продублировать отдельно, архив при возможности вынести

@@ -827,7 +827,10 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   `Ocenka Offhost Backup` создан/проверен 18:40 UTC: вс 10:00 местного,
   interactive, `StartWhenAvailable`, лог `D:\ocenka-offhost\pull.log`;
   тестовый запуск `LastTaskResult=0`, архив `20261216T184020Z` (505 577 520 Б,
-  sha256 `bed3c1ac…`), следующий 2026-12-20 10:00; ключ и архив на одной
+  sha256 `bed3c1ac…`), следующий 2026-12-20 10:00; **21:28 UTC:** обновлён
+  на latest full 21:05 (963M) + core 21:03 → `ocenka-backup-20261216T212824Z.tar.gz.enc`
+  (995 087 472 Б, sha256 `ff3fa0d3…`, SHA 53+53 OK), 3 архива в D:\ocenka-offhost;
+  ключ и архив на одной
   станции (ключ продублировать отдельно, архив — на внешний носитель).
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),

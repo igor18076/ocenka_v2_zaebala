@@ -385,8 +385,11 @@
   Добавлен `-PassphraseFile` (чтение ключа из файла для Task Scheduler,
   переменная окружения очищается); проверено 18:33 UTC: weekly 52 + daily 53
   файла OK, архив 505 577 520 Б, sha256 `e8f60a06…`, тестовый каталог удалён.
-  Команда для расписания — в `D:\ocenka-offhost\README-RESTORE.txt` и
-  SERVER_BACKUP §6.6.
+  **Обновление 21:28 UTC:** off-host pull после full 21:05 — weekly
+  `20261216T210519Z` + daily `20261216T210306Z` (SHA 53+53 OK) → зашифрованный
+  архив `ocenka-backup-20261216T212824Z.tar.gz.enc` **995 087 472 Б**, sha256
+  `ff3fa0d3…`; в `D:\ocenka-offhost` 3 архива, свободно 160,7 ГБ. Команда для
+  расписания — в `D:\ocenka-offhost\README-RESTORE.txt` и SERVER_BACKUP §6.6.
 - **Task Scheduler `Ocenka Offhost Backup` создан и проверен 18:40 UTC:**
   еженедельно вс 10:00 местного (после full на сервере в 01:00 UTC/09:00
   Irkutsk), действие `D:\ocenka-offhost\pull-offhost.cmd`, лог

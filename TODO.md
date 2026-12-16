@@ -61,6 +61,9 @@
 - [x] Проверка восстановления из off-host архива (18:46 UTC): decrypt по
       README (`-pass file:<ключ>`) → 505 577 499 Б, tar OK, SHA256SUMS
       weekly 52/52 + daily 53/53 (bad=0); temp удалён
+- [x] Off-host обновлён 21:28 UTC на latest full 21:05 (963M) + core 21:03:
+      архив 20261216T212824Z, 995 087 472 Б, sha256 ff3fa0d3…, SHA 53+53 OK;
+      в D:\ocenka-offhost 3 архива; README-RESTORE обновлён
 - [x] Task Scheduler `Ocenka Offhost Backup`: вс 10:00 местного, wrapper
       D:\ocenka-offhost\pull-offhost.cmd, лог pull.log, StartWhenAvailable,
       2 ч, interactive; тестовый запуск 18:40 UTC — LastTaskResult=0, архив
