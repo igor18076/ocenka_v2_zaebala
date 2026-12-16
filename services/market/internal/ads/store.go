@@ -736,6 +736,26 @@ func isUniqueViolation(err error) bool {
 	return strings.Contains(msg, "SQLSTATE 23505") || strings.Contains(msg, "duplicate key value")
 }
 
+// ADSMonths возвращает месяцы (UTC), за которые есть ADS-версии.
+func (s *Store) ADSMonths(ctx context.Context) ([]time.Time, error) {
+	rows, err := s.pool.Query(ctx, `
+		SELECT DISTINCT date_trunc('month', observed_at) AS m
+		FROM ads_versions ORDER BY m DESC LIMIT 24`)
+	if err != nil {
+		return nil, fmt.Errorf("ads months: %w", err)
+	}
+	defer rows.Close()
+	var out []time.Time
+	for rows.Next() {
+		var m time.Time
+		if err := rows.Scan(&m); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
 // CountJobsActive — число активных заданий (для метрик/статуса).
 func (s *Store) CountJobsActive(ctx context.Context) (int, error) {
 	var n int

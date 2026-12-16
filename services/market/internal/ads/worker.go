@@ -35,6 +35,7 @@ type Worker struct {
 	nextMaintenanceAt time.Time
 	nextDuplicatesAt  time.Time
 	nextRenormalizeAt time.Time
+	nextAggregatesAt  time.Time
 	defsCache         map[int]map[string]string
 }
 
@@ -146,6 +147,12 @@ func (w *Worker) refreshParams(ctx context.Context) {
 		if err != nil {
 			if IsAuthError(err) {
 				authErr = true
+				reason := "auth: " + err.Error()
+				if perr := w.store.SetPaused(ctx, true, reason); perr != nil {
+					w.log.Error("ads pause set failed", "error", perr)
+				}
+				metrics.ADSImportPaused.Set(1)
+				w.log.Error("ads import paused due to authorization error", "reason", err.Error())
 				break
 			}
 			w.log.Warn("ads params fetch failed", "category_id", categoryID, "error", err)
@@ -775,4 +782,47 @@ func (w *Worker) maintenance(ctx context.Context) {
 			w.log.Warn("ads request log prune failed", "error", err)
 		}
 	}
+	if time.Now().After(w.nextAggregatesAt) {
+		w.rebuildAnalytics(ctx)
+		w.nextAggregatesAt = time.Now().Add(15 * time.Minute)
+	}
+}
+
+// rebuildAnalytics пересобирает месячные агрегаты и срезы для scope=system,
+// чтобы существующие экраны аналитики (цена за м², динамика, распределения)
+// видели реальные ADS-данные. Пересборка идёт не чаще раза в 15 минут.
+func (w *Worker) rebuildAnalytics(ctx context.Context) {
+	if w.ch == nil {
+		return
+	}
+	months, err := w.store.ADSMonths(ctx)
+	if err != nil {
+		w.log.Warn("ads months query failed", "error", err)
+		return
+	}
+	if len(months) == 0 {
+		return
+	}
+	var aggRows, dimRows int64
+	for _, month := range months {
+		if ctx.Err() != nil {
+			return
+		}
+		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		n, err := w.ch.RebuildAggregates(rctx, "system", month)
+		if err != nil {
+			w.log.Warn("ads aggregates rebuild failed", "month", month.Format("2006-01"), "error", err)
+			cancel()
+			continue
+		}
+		aggRows += n
+		d, err := w.ch.RebuildDimensions(rctx, "system", month)
+		if err != nil {
+			w.log.Warn("ads dimensions rebuild failed", "month", month.Format("2006-01"), "error", err)
+		} else {
+			dimRows += d
+		}
+		cancel()
+	}
+	w.log.Info("ads analytics rebuilt", "months", len(months), "aggregate_rows", aggRows, "dimension_rows", dimRows)
 }
