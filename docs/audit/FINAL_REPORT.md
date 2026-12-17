@@ -213,6 +213,10 @@
   ~1,1 ТБ из 1,8 ТБ (при 300 млн ~1,5 ТБ — tight); `D:` 158,5 ГБ не вместит
   финальный full + временную копию проверки (~2×146 ГБ) → нужен внешний диск
   >=500 ГБ либо стратегия «server weekly full + daily core-only off-host».
+  **Core-only restore test (17.12):** архив 024409Z расшифрован (SHA OK),
+  SHA256SUMS 54/54; PG restore 7 с; databases 10, roles 28, spatial 8500;
+  report alembic 0005 + template v2; core 2/8/12; market 31 таблица, 16 сканов,
+  ADS bulk 0; `minio-data.tar.gz` содержит объект шаблона v2; temp удалён.
 - Ограничения: RPO ADS ≤7 дней; CH — проекция (не бэкапится); off-host копии и
   ключ на одной станции; внешний/off-site носитель для финальных full пока не
   заведён (core-only ежедневно защищает метаданные/шаблоны/секреты).
@@ -238,7 +242,8 @@
   `py -3 -m compileall services/intelligence` — OK; `gofmt` чисто.
 - Восстановление PG (core 7 с, full 164 с / 286 с / **670 с** для 3,42 млн
   версий) — PASSED; SHA256SUMS — OK; полный restore 021728Z: 31 таблица
-  market, 3 421 759 версий, 1 188 444 listings; temp удалён.
+  market, 3 421 759 версий, 1 188 444 listings; core-only off-host restore:
+  7 с, alembic 0005/template v2, ADS bulk 0; temp удалён.
 - Поиск/аналитика на реальных данных: фильтры/дедуп/серии/срезы — проверено
   после CH 0014/0015 и правок поиска.
 - E2E оценки: два проекта FINALIZED, отчёты готовы; DOM/UI и HTTPS-вход

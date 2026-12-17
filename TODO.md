@@ -90,6 +90,10 @@
       `Ocenka Offhost Core` (ежедневно 10:05 local, KeepArchives 14,
       pull-core.log); тестовый запуск LastTaskResult=0, архив 024409Z
       (sha ba2b9b93…); next 2026-12-18 10:05; weekly full task не менялся
+- [x] Core-only restore test (17.12): архив 024409Z расшифрован, SHA 54/54,
+      PG restore 7 с; report alembic 0005 + template v2; core 2/8/12; market
+      31 таблица / 16 сканов / ADS bulk 0; minio-data.tar.gz содержит
+      templates/valuation_report_v1/v2.docx; temp удалён
 - [ ] Внешний носитель для финальных full-копий: `D:` 158,5 ГБ не вместит
       финальный full (~146 ГБ) + временную копию проверки; нужен диск >=500 ГБ
       либо стратегия «server weekly full + daily core-only off-host». Также

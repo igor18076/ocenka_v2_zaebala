@@ -883,7 +883,10 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   Ёмкость: к 210 млн версий оценка PG ~0,8 ТБ / full ~146 ГБ; `D:` 158,5 ГБ
   не вместит финальный full + проверку → внешний диск >=500 ГБ либо
   «server weekly full + daily core-only off-host»; core-only защищает
-  метаданные/шаблоны/секреты ежедневно.
+  метаданные/шаблоны/секреты ежедневно. Core-only restore test (архив
+  024409Z): decrypt+SHA 54/54, PG restore 7 с; report alembic 0005/template v2;
+  core 2/8/12; market 31 таблица/16 сканов/ADS bulk 0; MinIO-архив содержит
+  объект шаблона v2; temp удалён.
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).

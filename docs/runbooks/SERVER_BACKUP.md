@@ -576,6 +576,14 @@ MinIO/шаблоны, секреты/конфиги, CH schema; ~54 файла, 
   `ocenka-core-20261217T024409Z.tar.gz.enc` (1 179 984 Б, sha256 `ba2b9b93…`);
   следующий запуск 2026-12-18 10:05. Full-task `Ocenka Offhost Backup`
   (вс 10:00) не менялся.
+- **Проверка восстановления core-only (17.12):** архив `024409Z` расшифрован
+  по README (encrypted SHA OK), SHA256SUMS **54/54**, PG restore в temp
+  PostGIS — **7 с**; databases 10, roles 28, spatial 8500; `ocenka_report`:
+  alembic **0005**, template v2 (`templates/valuation_report_v1/v2.docx`,
+  requires_review); core 2 проекта / 8 отчётов / 12 артефактов; `ocenka_market`:
+  31 таблица, 16 сканов, 10 категорий, ADS bulk 0 (core их исключает);
+  `minio-data.tar.gz` содержит объект `ocenka-report/templates/valuation_report_v1/v2.docx`;
+  temp удалён.
 - **Оценка ёмкости (линейно от 3,42 млн версий, 17.12 — ориентир, не гарантия):**
   - сейчас: PG 13 ГБ, full dump 2 411 907 252 Б, full-архив 2 379 924 624 Б;
   - к 210 млн версий: PG ~0,8 ТБ; full dump/архив ~146 ГБ; сервер: PG ~0,8 ТБ +

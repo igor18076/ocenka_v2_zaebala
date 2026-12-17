@@ -383,6 +383,11 @@
   `pull-core.log`); тестовый запуск `LastTaskResult=0`, архив
   `ocenka-core-20261217T024409Z.tar.gz.enc` (sha `ba2b9b93…`); next
   2026-12-18 10:05. Weekly full task не менялся.
+  **Core-only restore test:** архив `024409Z` расшифрован (SHA OK), SHA256SUMS
+  54/54; PG restore 7 с; databases 10, roles 28, spatial 8500; report alembic
+  0005, template v2; core 2/8/12; market 31 таблица, 16 сканов, 10 категорий,
+  ADS bulk 0; `minio-data.tar.gz` содержит `templates/valuation_report_v1/v2.docx`;
+  temp удалён.
   **Ёмкость (оценка, линейно от 3,42 млн версий):** PG 13 ГБ / full 2,3 ГБ
   сейчас → к 210 млн: PG ~0,8 ТБ, full ~146 ГБ; сервер ~1,1 ТБ из 1,8 ТБ
   (при 300 млн ~1,5 ТБ — tight); `D:` 158,5 ГБ не вместит финальный full +
