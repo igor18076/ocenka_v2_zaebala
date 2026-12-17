@@ -27,6 +27,16 @@
       164 с; `ocenka_market` 31 таблица, 743 088 версий, 230 293 listings;
       `ocenka_core` 2 проекта/6 отчётов/8 артефактов; прочие БД 18/8/11/7
       таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён
+- [x] Core после CH 0016 (17.12 03:20:56 UTC): `daily/20261217T032056Z`,
+      1,6 МБ, SHA OK, retention 7/7; CH schema содержит `PARTITION BY
+      toYYYYMM(observed_at,'Europe/Moscow')`; core-only off-host 03:27:
+      daily 59 файлов OK, архив `ocenka-core-20261217T032749Z.tar.gz.enc`
+      1 191 616 Б, sha 623a24ba…; 3 core-архива
+- [x] DQ-снимок 03:19:53 UTC: версий 3 742 382, listings 1 266 611, осиротевших
+      2 966, дублей 0; CH rows=obs=3 744 309, дублей 0; земля 1 023 287
+      (converted 1 022 796, unverified 225, out 14, pending 0); квартиры
+      1 701 776, дома 584 200, коммерческая 149 976, гаражи 101 943, комнаты
+      92 666, транспорт 91 334
 - [x] Core после B9 (17.12 01:29–01:32 UTC): `daily/20261217T012913Z`, 1,5 МБ,
       SHA OK, 6/7; включает report DB 0005 + шаблон v2; образ report
       пересобран 01:45 UTC (0005 в образе, healthy, readyz 200)

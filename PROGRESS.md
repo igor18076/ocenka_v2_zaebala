@@ -421,6 +421,18 @@
   ingested 02:55); поиск/аналитика (land/apartment, series/dimensions)
   проверены; verify: CH-дублей 0, земля pending 0 (converted 1 006 543,
   unverified 224); скан возобновлён (823 стр., id 480 284 168).
+- **DQ-снимок и core-бэкап после CH 0016 (03:19–03:27 UTC 17.12):**
+  `ocenka-data-quality.sh` 03:19:53: версий **3 742 382**, listings 1 266 611
+  (ключей 1 263 645), extras 37 915, осиротевших **2 966**, дублей версий 0;
+  CH rows=obs=**3 744 309**, дублей 0 (`real_estate` 3 652 975, `vehicle`
+  91 334); квартиры 1 701 776, дома 584 200, земля 1 023 287 (converted
+  1 022 796, unverified 225, out 14, pending 0), коммерческая 149 976,
+  гаражи 101 943, комнаты 92 666, транспорт 91 334, зарубежная 126.
+  Core-бэкап 03:20:56–03:22:xx UTC: `daily/20261217T032056Z` 1,6 МБ, SHA OK,
+  schema содержит `PARTITION BY toYYYYMM(observed_at, 'Europe/Moscow')`
+  (0016); core-only off-host 03:27: 59 файлов OK, архив
+  `ocenka-core-20261217T032749Z.tar.gz.enc` 1 191 616 Б, sha `623a24ba…`
+  (3 core-архива).
 - **Автофинализация backfill (17.12 02:12 UTC):** установлен
   `ocenka-backfill-finalize.timer` (каждые 5 мин) + service
   (`scripts/server/ocenka-backfill-finalize.sh`, root, oneshot). Пока план не
