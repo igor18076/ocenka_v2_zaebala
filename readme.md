@@ -266,3 +266,20 @@ docs/{audit,architecture,adr,runbooks,performance}/
 сохраняются. Реальные документы клиентов в тестах не используются. Отчёт,
 сгенерированный системой, не считается юридически подтверждённой оценкой и
 требует экспертной проверки методики.
+
+## 17.12.2026 — новые отчёты и проверки
+
+- [UX_AUDIT_20261217.md](docs/audit/UX_AUDIT_20261217.md) — Web Interface Guidelines/UX-аудит;
+  Playwright: `npm run ui:playwright -- --base http://192.168.0.28:8080` (нужен `OCENKA_PW`;
+  `playwright-core` в devDependencies) — 63/63 PASS после исправлений.
+- [CAPACITY_FORECAST_20261217.md](docs/audit/CAPACITY_FORECAST_20261217.md) — прогноз дисков
+  до 210M: SAFE=1, HDD 52.08%, `/` 75.79% (узкое место; очистка/расширение до 220–240M);
+  [DISK_CAPACITY_WARNINGS.md](docs/runbooks/DISK_CAPACITY_WARNINGS.md) — ранние алерты
+  (70/80% и forecast), 6 Netdata alarms, hourly capacity timer.
+- [PG_CH_CONSISTENCY_20261217.md](docs/audit/PG_CH_CONSISTENCY_20261217.md) — PASS
+  (versions diff 0, listings −360 в допуске, дубли/сироты 0).
+- [ANALYTICS_PERF_20261217.md](docs/performance/ANALYTICS_PERF_20261217.md) — замер на 8,6 млн
+  версий: поиск 4 950/5 121 мс (SLO не выполняется), витрина 0,10–0,39 с, ads/overview 20,2 с;
+  узкое место — `FINAL` в ClickHouse; рекомендации P0/P1.
+- Orphan fix: `UpsertChecks` больше не создаёт listings для неизвестных checkfeed-объявлений;
+  `scripts/server/ocenka-cleanup-orphans.sh`, проверка в `ocenka-backfill-verify.sh`.

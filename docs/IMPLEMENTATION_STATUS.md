@@ -1186,7 +1186,7 @@ state `/mnt/ocenka-data/backups/ocenka/state/capacity-forecast.env` (0600, 18:20
 - 12/12 healthy; диски `/` 90G/466G (21%), `/mnt/ocenka-data` 39G/1.8T (3%);
   ADS alerts 7/7 CLEAR; capacity 6/6 загружены: root forecast WARNING 75.79, остальные CLEAR;
   WARNING в журнале — ранний capacity forecast; импорт не останавливался.
-- Коммиты: `b8fb28b` (orphan fix, rooms comparables, UX/Playwright, disk warning),
+- Коммиты: `9c41abb` (orphan fix, rooms comparables, UX/Playwright, disk warning),
   `ac58c6d` (analytics benchmark + ASCII alarms), `847ca08` (capacity/consistency reports,
   runbook); запушены в `origin/main` (igor18076/ocenka_v2_zaebala), сервер синхронизирован.
   GitHub CLI установлен/авторизован (`gh 2.108.0`, аккаунт `igor18076`) — использован для
