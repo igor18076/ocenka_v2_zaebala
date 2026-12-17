@@ -232,9 +232,10 @@
 - Автофинализатор: `--dry-run` на сервере (`16/8/8/0`, exit 0, `.env` не
   изменён); ручной запуск systemd-юнита (1 с, success, `.env` не изменён);
   mock-прогон полной ветки (env → market → incremental → verify → data
-  quality → core backup → success) и повторный запуск — OK; автоматический
-  запуск таймера 02:15:01 UTC — success (<1 с, no-op, `.env` не изменён,
-  next 02:20).
+  quality → core backup → success) и повторный запуск — OK; mock-прогон
+  сбоя/повтора (incremental running → exit 1; затем done → success;
+  идемпотентный `compose up` на каждом запуске) — OK; автоматический запуск
+  таймера 02:15:01 UTC — success (<1 с, no-op, `.env` не изменён, next 02:20).
 - Скрипты: `scripts/server/ocenka-backfill-verify.sh` (план, земля v3/v4/v5,
   CH-дубли 0, витрины), `scripts/server/ocenka-data-quality.sh`,
   `scripts/backup/pull-offhost.ps1`.

@@ -120,8 +120,11 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
      `ocenka-data-quality.sh` (`data-quality.log`), запускает core-бэкап
      (`systemctl start ocenka-backup.service`);
   5. пишет `FINALIZE_STATUS=success` в `state/finalize/finalize.env`.
-- При сбое шага — exit 1, таймер повторит; уже применённые env/market не
-  пересоздаются повторно; после `success` — мгновенный выход.
+- При сбое шага — exit 1, таймер повторит; `docker compose up -d --no-deps
+  market` вызывается идемпотентно на каждом запуске (закрывает сбой «env
+  записан, market ещё не пересоздан» — следующий запуск применит env и
+  пересоздаст контейнер только при отличии конфигурации); после `success` —
+  мгновенный выход.
 - Ручной запуск: `sudo ./scripts/server/ocenka-backfill-finalize.sh`;
   только проверка: `... --dry-run` (ничего не меняет).
 
@@ -141,7 +144,10 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
   `.env` не изменён, state/finalize пуст (до завершения плана), next 02:20;
 - mock-прогон полной ветки (16/16 → env → market healthy → incremental done →
   verify → data quality → core backup → success) и повторный запуск
-  (идемпотентность) — успешно (локальный harness).
+  (идемпотентность) — успешно (локальный harness);
+- mock-прогон ветки сбоя/повтора (env уже применён, incremental `running`):
+  первый запуск — exit 1 без `FINALIZE_STATUS=success`; после `done` второй
+  запуск — success; `compose up` вызывается идемпотентно в обоих — успешно.
 
 Ограничения: финализатор **не** запускает weekly full и off-host pull — они
 остаются на штатных таймерах (вс 01:00 UTC / вс 10:00 местного); после

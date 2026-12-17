@@ -172,11 +172,12 @@ wait_market_healthy() {
   return 1
 }
 
-if [ "$restart_market" -eq 1 ]; then
-  if ! docker compose up -d --no-deps market >"$FINAL_DIR/market-up.log" 2>&1; then
-    log "market recreate failed; see $FINAL_DIR/market-up.log"
-    exit 1
-  fi
+# Всегда вызываем compose up: это идемпотентно (если контейнер уже соответствует
+# .env — recreate не будет) и закрывает случай сбоя после записи .env, но до
+# пересоздания market: следующий запуск гарантированно применит новый env.
+if ! docker compose up -d --no-deps market >"$FINAL_DIR/market-up.log" 2>&1; then
+  log "market recreate failed; see $FINAL_DIR/market-up.log"
+  exit 1
 fi
 if ! wait_market_healthy; then
   log "market is not healthy (status=$(market_health)); see $FINAL_DIR/market-up.log"
@@ -184,6 +185,8 @@ if ! wait_market_healthy; then
 fi
 if [ "$restart_market" -eq 1 ]; then
   log "market recreated and healthy (env applied at epoch $ENV_APPLIED_EPOCH)"
+else
+  log "market ensured up to date (idempotent compose up); healthy"
 fi
 
 # --- 2. новый incremental job (проверка возврата инкремента) --------------
