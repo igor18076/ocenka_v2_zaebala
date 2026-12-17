@@ -664,6 +664,11 @@ docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -
     state застыл на 21:13 UTC, три алерта не публиковались ~7,5 ч. Теперь
     regex принимает `e/E`, счётчики нормализуются `as_int`; watcher снова
     публикует метрики (state обновлён), добавлены finalize-gauges/алерт.
+  - **Тест алерта finalize (05:03–05:11 UTC):** watcher-таймер остановлен,
+    mock `systemctl` (`inactive`/`failed`) → `finalize_failed=1` → alarm
+    `ocenka_ads_backfill_finalize_failed` **CRITICAL 1** через ~130 с; после
+    восстановления watcher/таймера (`finalize_failed=0`, down-delay 5 мин) —
+    **CLEAR 0**; mock удалён, оба таймера active, сервис Result=success.
   - Проверка: selftest stall на том же chart ID (16:36:22 UTC) → WARNING,
     `alerts.log`+syslog подтверждены; selftest удалён, Netdata перезапущен,
     боевой `ocenka_ads_backfill_stalled` `CLEAR` (0 с); симуляция state с

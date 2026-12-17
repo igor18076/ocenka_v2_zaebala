@@ -197,7 +197,9 @@
       снова (state обновлён); добавлены gauges finalize_status/finalize_failed
       и alarm `ocenka_ads_backfill_finalize_failed` (on:
       `statsd_ocenka.ads.finalize_failed_gauge`); Netdata health перезагружен,
-      4/4 backfill-алерта CLEAR; SERVER_INFRA §5/runbook §3.1 обновлены
+      4/4 backfill-алерта CLEAR; SERVER_INFRA §5/runbook §3.1 обновлены;
+      тест отказа 05:03–05:11 UTC: mock systemctl → CRITICAL 1 (~130 с),
+      восстановление → CLEAR 0 после down-delay; таймеры active
 - [x] Автофинализация (17.12 02:12 UTC): `ocenka-backfill-finalize.timer`
       (каждые 5 мин) + скрипт; при 16/16 и verify COMPLETE сам ставит
       `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет 22 в `ADS_CATEGORIES`,

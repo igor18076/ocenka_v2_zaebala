@@ -451,11 +451,11 @@
   таймера 02:15:01 UTC — success (<1 с, no-op), `.env` не изменён; следующее
   усиление: `compose up` вызывается на каждом запуске (закрыт crash-after-env).
   Детали — `docs/runbooks/ADS_BACKFILL_COMPLETION.md` §3.1.
-- **Общий проход: земля (04:58 UTC 17.12):** running, **1 317 стр.**,
-  id 542 527 281; земля всего **1 492 394** версии, версий всего **4 229 793**;
-  CH rows=obs=4 229 793, дублей 0; ошибок нет; плотность растёт (на 04:51–04:58
-  ~40 тыс. ID/стр.), ID до ~691 млн, ETA земли — ~4–10 ч (уточняется);
-  затем all-region cat2 (319 стр. сохранённого прогресса).
+- **Общий проход: земля (05:11 UTC 17.12):** running, **1 384 стр.**,
+  id 545 556 007; земля всего **1 558 762** версии, версий всего **4 297 477**;
+  CH rows=obs=4 297 875 (в пределах страницы), дублей 0; ошибок нет; плотность
+  растёт, ID до ~691 млн, ETA земли — ~4–10 ч (уточняется); затем all-region
+  cat2 (319 стр. сохранённого прогресса).
 - **Мониторинг: исправлен watcher + добавлен алерт финализатора
   (04:50–05:00 UTC 17.12):** `market_ads_backfill_rows_received` при rows≥1e6
   отдаётся в экспоненциальной записи (`4.121139e+06`); `is_num` в
@@ -470,7 +470,12 @@
   `ocenka_ads_backfill_finalize_failed` (`on: statsd_ocenka.ads.finalize_failed_gauge`;
   исправлена опечатка в имени графика). Проверено: 4/4 backfill-алерта
   (stalled, failed, inactive_incomplete, finalize_failed) — **CLEAR 0**;
-  health.d перезагружен; timer работает.
+  health.d перезагружен; timer работает. **Тест алерта (05:03–05:11 UTC):**
+  таймер watcher остановлен, mock systemctl (`failed`/`inactive`) → watcher
+  `finalize_failed=1` → alarm `ocenka_ads_backfill_finalize_failed` перешёл в
+  **CRITICAL 1** через ~130 с; после восстановления watcher/таймера
+  (`finalize_failed=0`) и down-delay 5 мин — снова **CLEAR 0**; mock удалён,
+  оба таймера active, `ocenka-backfill-finalize.service` Result=success.
 - **Проверка регионального фильтра (20:46 UTC):** пробные запросы
   `city=Иркутская область`, `limit=1`, `startid=1` для категорий 3, 4, 6, 7,
   8, 22 вернули по строке из Иркутской области с нужным `cat2_id`. Cat 8 —
