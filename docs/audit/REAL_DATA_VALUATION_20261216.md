@@ -697,3 +697,31 @@ neutral_template_requires_review` (без `template_not_found` и
 final — исторические `template_not_found…`. Остаётся: собственно методический
 шаблон вместо встроенного нейтрального рендерера и перегенерация старых
 final-отчётов (они остались на `system.neutral`).
+
+## Addendum (2026-12-17 01:35 UTC): B9 — техническая часть закрыта DOCX-шаблоном v2
+
+Report-миграция `0005_valuation_template_v2` зарегистрировала версию 2
+системного шаблона `valuation_report_v1` (`templates/valuation_report_v1/v2.docx`,
+38 987 Б, SHA-256 `7674e9c5…`, статус `requires_review`). Файл — DOCX-шаблон:
+титульный лист, «Общие сведения», «Методические основания и порядок
+подготовки», «Состав отчёта» с маркером `{{REPORT_BODY}}`, «Подписи»; в
+репозитории — `infrastructure/report/templates/valuation_report_v1_v2.docx`,
+порядок загрузки/проверки — `docs/runbooks/REPORT_TEMPLATES.md`.
+
+Проверено на реальных данных (проект №2, ревизия 30, проект остался FINALIZED):
+- draft-отчёт `a1e68c05-4514-4fc9-bb3e-bdec901e3672` (formats docx/xlsx):
+  `template_code=valuation_report_v1`, `template_version=2`, warnings
+  **`["template_requires_review"]`** (без neutral/not_found); DOCX 44 683 Б
+  (sha `77c97f79…`), XLSX 11 088 Б; неразрешённых `{{…}}` — 0; в DOCX
+  титульный лист, общие сведения, методические основания, разделы 1–10
+  отчёта, подписи; встроенный neutral не используется.
+- draft-отчёт `675c0cd2-a0f6-40b8-a039-c87e1f91ed35` (formats pdf/docx):
+  PDF 313 737 Б, magic `%PDF-`, sha `7f89de55…`; template_version=2,
+  warnings `["template_requires_review"]`.
+- Старые final-отчёты не пересобирались и остаются на историческом
+  `system.neutral`; перегенерация — только из FINALIZING отдельным решением.
+- **Остаётся:** методическая и юридическая проверка/утверждение шаблона
+  владельцем (статус `requires_review` сохраняется; ЭП не реализована);
+  возможность перегенерации старых final-отчётов; XLSX не зависит от
+  DOCX-шаблона. Технически B9 (собственный DOCX-шаблон вместо встроенного
+  нейтрального рендерера) закрыт.

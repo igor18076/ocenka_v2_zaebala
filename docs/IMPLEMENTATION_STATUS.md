@@ -820,6 +820,20 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   проверки; нейтральный шаблон требует проверки»; старый final — исторические
   `template_not_found…`). Остаются: собственно методический шаблон и
   перегенерация старых final-отчётов (остались на system.neutral).
+- **B9 (DOCX-шаблон v2, 01:35 UTC 17.12):** миграция `0005_valuation_template_v2`
+  зарегистрировала версию 2 `valuation_report_v1` (S3
+  `templates/valuation_report_v1/v2.docx`, 38 987 Б, sha `7674e9c5…`,
+  `requires_review`): титульный лист, общие сведения, методические основания,
+  `{{REPORT_BODY}}`, подписи; файл/генератор/скрипт загрузки/runbook — в
+  репозитории. Проверено на проекте №2 (FINALIZED, ревизия 30): draft
+  `a1e68c05-4514-4fc9-bb3e-bdec901e3672` (docx/xlsx) — template_version=2,
+  warnings только `template_requires_review`, DOCX 44 683 Б (sha `77c97f79…`),
+  неразрешённых `{{…}}` 0; draft `675c0cd2-a0f6-40b8-a039-c87e1f91ed35`
+  (pdf/docx) — PDF 313 737 Б (`%PDF-`, sha `7f89de55…`); neutral не
+  используется. Старые final-отчёты остались на `system.neutral`.
+  **Остаётся:** методическая/юридическая проверка и утверждение шаблона
+  владельцем (статус `requires_review`, ЭП нет); перегенерация старых final —
+  только из FINALIZING по решению. Runbook: `docs/runbooks/REPORT_TEMPLATES.md`.
 - **TLS (18:00–18:05 UTC):** Netdata LAN HTTPS `19997` (Caddy `tls internal`,
   CA `/home/igor/ocenka-netdata-ca.crt`, HTTP 19998 сохранён); web —
   HTTP `8080` + HTTPS `8443` (Caddy `tls internal` + `default_sni`, CA
