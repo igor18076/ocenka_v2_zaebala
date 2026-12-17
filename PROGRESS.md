@@ -451,11 +451,26 @@
   таймера 02:15:01 UTC — success (<1 с, no-op), `.env` не изменён; следующее
   усиление: `compose up` вызывается на каждом запуске (закрыт crash-after-env).
   Детали — `docs/runbooks/ADS_BACKFILL_COMPLETION.md` §3.1.
-- **Общий проход: земля (04:42 UTC 17.12):** running, **1 227 стр.**,
-  id 538 748 762; земля всего **1 403 998** версий, версий всего **4 141 331**;
-  CH rows=obs=4 141 331, дублей 0; ошибок нет; плотность растёт
-  (~66 тыс. ID/стр. на последнем отрезке; ID до ~691 млн), ETA земли —
-  ~4–6 ч; затем all-region cat2 (319 стр. сохранённого прогресса).
+- **Общий проход: земля (04:58 UTC 17.12):** running, **1 317 стр.**,
+  id 542 527 281; земля всего **1 492 394** версии, версий всего **4 229 793**;
+  CH rows=obs=4 229 793, дублей 0; ошибок нет; плотность растёт; ID до
+  ~691 млн, ETA земли — ~4–6 ч; затем all-region cat2 (319 стр. сохранённого
+  прогресса).
+- **Мониторинг: исправлен watcher + добавлен алерт финализатора
+  (04:50–05:00 UTC 17.12):** `market_ads_backfill_rows_received` при rows≥1e6
+  отдаётся в экспоненциальной записи (`4.121139e+06`); `is_num` в
+  `netdata-ads-backfill-watch.sh` её не принимал → watcher падал с
+  `metric rows missing/invalid`, state застыл на 21:13 UTC, stall/failed/
+  inactive алерты не публиковались ~7,5 ч (обнаружено при проверке).
+  Исправлено: regex принимает `e/E`, счётчики приводятся `as_int`;
+  watcher снова публикует (`active=1 pages=4147 rows=4.142e+06 stall=0`,
+  state обновлён). Добавлены gauges `ocenka.ads.finalize_status` (0/1/2 из
+  `state/finalize/finalize.env`) и `ocenka.ads.finalize_failed`
+  (таймер не active или последний Result=failed), Netdata-alarm
+  `ocenka_ads_backfill_finalize_failed` (`on: statsd_ocenka.ads.finalize_failed_gauge`;
+  исправлена опечатка в имени графика). Проверено: 4/4 backfill-алерта
+  (stalled, failed, inactive_incomplete, finalize_failed) — **CLEAR 0**;
+  health.d перезагружен; timer работает.
 - **Проверка регионального фильтра (20:46 UTC):** пробные запросы
   `city=Иркутская область`, `limit=1`, `startid=1` для категорий 3, 4, 6, 7,
   8, 22 вернули по строке из Иркутской области с нужным `cat2_id`. Cat 8 —

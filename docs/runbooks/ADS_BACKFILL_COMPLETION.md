@@ -149,6 +149,14 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
   первый запуск — exit 1 без `FINALIZE_STATUS=success`; после `done` второй
   запуск — success; `compose up` вызывается идемпотентно в обоих — успешно.
 
+Мониторинг: watcher (`netdata-ads-backfill-watch.sh`) публикует
+`ocenka.ads.finalize_status` (0/1/2) и `ocenka.ads.finalize_failed`; Netdata
+alarm `ocenka_ads_backfill_finalize_failed` срабатывает, если таймер не
+active или последний запуск сервиса = failed. 17.12 05:00 UTC: 4/4
+backfill-алерта CLEAR, health перезагружен. (Заодно исправлен дефект watcher:
+экспоненциальная запись `rows_received` ≥1e6 ломала `is_num`; state застыл
+на 21:13 UTC, алерты не публиковались ~7,5 ч — см. SERVER_INFRA §5.)
+
 Ограничения: финализатор **не** запускает weekly full и off-host pull — они
 остаются на штатных таймерах (вс 01:00 UTC / вс 10:00 местного); после
 завершения убедиться, что свежий full/off-host есть. Он также не

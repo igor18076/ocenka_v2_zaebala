@@ -12,7 +12,12 @@
 # Also publishes derived gauges:
 #   ocenka.ads.backfill_failed             — число failed-задач (alarm >0);
 #   ocenka.ads.backfill_inactive_incomplete — active=0, но done<total
-#   (alarm: «выгрузка не активна, но не завершена» — ловит failed/пустой план).
+#   (alarm: «выгрузка не активна, но не завершена» — ловит failed/пустой план);
+#   ocenka.ads.finalize_status             — 0 не начата, 1 env применён/ждёт,
+#   2 success (из state/finalize/finalize.env);
+#   ocenka.ads.finalize_failed             — 1, если таймер финализатора не
+#   active или последний запуск ocenka-backfill-finalize.service = failed
+#   (alarm: автофинализация не работает после 16/16).
 #
 # The new market metrics are also collected by go.d/prometheus as charts
 # prometheus_ocenka_market.market_ads_backfill_*; this script adds only the
@@ -22,6 +27,7 @@ set -euo pipefail
 
 REPO_DIR="${OCENKA_REPO_DIR:-/opt/ocenka}"
 STATE_FILE="${OCENKA_ADS_WATCH_STATE_FILE:-/mnt/ocenka-data/backups/ocenka/state/ads-backfill-watch.env}"
+FINALIZE_STATE_FILE="${OCENKA_ADS_FINALIZE_STATE_FILE:-/mnt/ocenka-data/backups/ocenka/state/finalize/finalize.env}"
 STATSD_HOST="${NETDATA_STATSD_HOST:-127.0.0.1}"
 STATSD_PORT="${NETDATA_STATSD_PORT:-8125}"
 
@@ -59,7 +65,12 @@ fi
 metric() {
   awk -v n="$1" '$1==n {print $2; exit}' "$TMP"
 }
-is_num() { [[ "$1" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; }
+# Prometheus/Go может отдавать большие значения в экспоненциальной записи
+# (например, rows_received 4.121139e+06) — принимаем и её; иначе watcher
+# падал с «metric rows missing/invalid» при rows >= 1e6 и stall-алерты
+# переставали публиковаться (обнаружено 17.12 04:5x UTC; state застыл 21:13).
+is_num() { [[ "$1" =~ ^-?[0-9]+([.][0-9]+)?([eE][+-]?[0-9]+)?$ ]]; }
+as_int() { awk -v x="$1" 'BEGIN { printf "%.0f", x }'; }
 
 active="$(metric market_ads_backfill_active)"
 pages="$(metric market_ads_backfill_pages)"
@@ -74,6 +85,11 @@ done
 # Новые метрики могут отсутствовать при откате market на старую версию.
 is_num "$total_cats" || total_cats=0
 is_num "$failed_cats" || failed_cats=0
+# Приводим счётчики к целым для shell-арифметики/сравнений (экспонента допустима).
+pages="$(as_int "$pages")"
+done_cats="$(as_int "$done_cats")"
+total_cats="$(as_int "$total_cats")"
+failed_cats="$(as_int "$failed_cats")"
 
 now="$(date +%s)"
 last_pages="$(get_state LAST_PAGES 0)"
@@ -120,4 +136,21 @@ send_gauge "ocenka.ads.backfill_progress_percent" "$progress"
 send_gauge "ocenka.ads.backfill_failed" "$failed_cats"
 send_gauge "ocenka.ads.backfill_inactive_incomplete" "$inactive_incomplete"
 
-echo "ads backfill: active=${active} pages=${pages} progress=${progress}% rows=${rows} done_categories=${done_cats}/${total_cats} failed=${failed_cats} inactive_incomplete=${inactive_incomplete} stall=${stall}s"
+# Автофинализация: статус из state/finalize/finalize.env + состояние systemd.
+finalize_status=0
+if [ -f "$FINALIZE_STATE_FILE" ]; then
+  if grep -q '^FINALIZE_STATUS=success$' "$FINALIZE_STATE_FILE" 2>/dev/null; then
+    finalize_status=2
+  elif grep -q '^ENV_APPLIED=1$' "$FINALIZE_STATE_FILE" 2>/dev/null; then
+    finalize_status=1
+  fi
+fi
+finalize_timer="$(systemctl is-active ocenka-backfill-finalize.timer 2>/dev/null || true)"
+finalize_result="$(systemctl show -p Result --value ocenka-backfill-finalize.service 2>/dev/null || true)"
+finalize_failed=0
+[ "$finalize_timer" = "active" ] || finalize_failed=1
+[ "$finalize_result" = "failed" ] && finalize_failed=1
+send_gauge "ocenka.ads.finalize_status" "$finalize_status"
+send_gauge "ocenka.ads.finalize_failed" "$finalize_failed"
+
+echo "ads backfill: active=${active} pages=${pages} progress=${progress}% rows=${rows} done_categories=${done_cats}/${total_cats} failed=${failed_cats} inactive_incomplete=${inactive_incomplete} stall=${stall}s finalize_status=${finalize_status} finalize_failed=${finalize_failed} (timer=${finalize_timer:-unknown}, last_result=${finalize_result:-unknown})"

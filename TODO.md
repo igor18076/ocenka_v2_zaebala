@@ -190,6 +190,14 @@
       сервере (инкремент раз в сутки, checkfeed остаётся); замер 20:23–20:30:
       47 стр. за 6 мин 23 с = 7,36 стр./мин (было ~5,5–6,1), только scan,
       ошибок нет; `.env.example`/ADS_IMPORT/runbook обновлены
+- [x] Мониторинг финализатора + фикс watcher (17.12 04:50–05:00 UTC):
+      `rows_received` ≥1e6 в экспоненциальной записи (`4.121139e+06`) ломал
+      `is_num` → watcher падал, state застыл на 21:13 UTC (~7,5 ч без stall/
+      failed/inactive алертов); исправлены regex/as_int; watcher публикует
+      снова (state обновлён); добавлены gauges finalize_status/finalize_failed
+      и alarm `ocenka_ads_backfill_finalize_failed` (on:
+      `statsd_ocenka.ads.finalize_failed_gauge`); Netdata health перезагружен,
+      4/4 backfill-алерта CLEAR; SERVER_INFRA §5/runbook §3.1 обновлены
 - [x] Автофинализация (17.12 02:12 UTC): `ocenka-backfill-finalize.timer`
       (каждые 5 мин) + скрипт; при 16/16 и verify COMPLETE сам ставит
       `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет 22 в `ADS_CATEGORIES`,

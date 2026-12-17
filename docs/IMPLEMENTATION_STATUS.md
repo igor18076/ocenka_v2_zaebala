@@ -642,6 +642,15 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   `/var/backups/ocenka-alerts/alerts.log`, добавлены ADS-алерты
   (`market_ads_import_paused`, `market_ads_queue_failed`). Prometheus-метрики
   `market_ads_*` видны в Netdata.
+- **Мониторинг backfill/финализатора (17.12 05:00 UTC):** watcher падал из-за
+  экспоненциальной записи `rows_received` (`4.121139e+06`); state застыл на
+  21:13 UTC (~7,5 ч без stall/failed/inactive-алертов); исправлены regex и
+  `as_int`, state снова обновляется. Добавлены `ocenka.ads.finalize_status`/
+  `finalize_failed`; alarm `ocenka_ads_backfill_finalize_failed` (`on:
+  statsd_ocenka.ads.finalize_failed_gauge`); health перезагружен, 4/4
+  backfill-алерта CLEAR. На 04:59: версий 4 230 969, земля 1 493 570; CH
+  rows=obs, дублей 0; verify 04:58: CH-дублей 0, земля pending 0 (converted
+  1 495 553, unverified 381).
 - ADS-импорт (Market Service, седьмого сервиса нет): клиент `ads-api.ru`,
   PostgreSQL rate limiter (≥5 с, по умолчанию 6 с), `withphone=0`, лимит 1000,
   429/сетевые ретраи, пауза при 401/402/403/452/455, историческая и

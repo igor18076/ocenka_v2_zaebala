@@ -646,10 +646,24 @@ docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -
     - `ocenka_ads_backfill_inactive_incomplete` на
       `statsd_ocenka.ads.backfill_inactive_incomplete_gauge`; warn `> 0`,
       delay up 5m — ловит ситуацию `active=0`, но `done<total` (failed-задача
-      или пустой/неполный план).
+      или пустой/неполный план);
+    - `ocenka_ads_backfill_finalize_failed` на
+      `statsd_ocenka.ads.finalize_failed_gauge`; warn/crit `> 0`, delay up 2m —
+      таймер `ocenka-backfill-finalize.timer` не active или последний
+      `ocenka-backfill-finalize.service` = failed (автофинализация после 16/16).
+      Watcher также публикует `ocenka.ads.finalize_status` (0/1/2).
+      Проверено 17.12 05:00 UTC: все 4 backfill-алерта `CLEAR`, health
+      перезагружен; при добавлении нового алерта важно, чтобы `on:` совпадал с
+      chart ID (`statsd_ocenka.ads.finalize_failed_gauge`, без `backfill_`).
     Все `to: sysadmin`; причина/значение в `alerts.log`+syslog; при активном
     stall смотреть `ads_backfill_scans`/админку/логи market. Во время паузы
     `active=0` — stall=0; пауза покрывается `ocenka_ads_import_paused`/guard.
+  - **Исправление watcher (17.12 04:50–05:00 UTC):** `rows_received` при
+    ≥1e6 приходит в экспоненциальной записи (`4.121139e+06`); прежний
+    `is_num` её не принимал → watcher падал `metric rows missing/invalid`,
+    state застыл на 21:13 UTC, три алерта не публиковались ~7,5 ч. Теперь
+    regex принимает `e/E`, счётчики нормализуются `as_int`; watcher снова
+    публикует метрики (state обновлён), добавлены finalize-gauges/алерт.
   - Проверка: selftest stall на том же chart ID (16:36:22 UTC) → WARNING,
     `alerts.log`+syslog подтверждены; selftest удалён, Netdata перезапущен,
     боевой `ocenka_ads_backfill_stalled` `CLEAR` (0 с); симуляция state с
