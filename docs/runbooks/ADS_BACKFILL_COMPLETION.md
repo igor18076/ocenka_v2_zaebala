@@ -137,6 +137,8 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
   `.env` до/после совпал;
 - ручной запуск systemd-юнита: 1 с, `Result=success`, exit 0, `.env` не
   изменён;
+- автоматический запуск таймера 02:15:01 UTC: service success (<1 с, no-op),
+  `.env` не изменён, state/finalize пуст (до завершения плана), next 02:20;
 - mock-прогон полной ветки (16/16 → env → market healthy → incremental done →
   verify → data quality → core backup → success) и повторный запуск
   (идемпотентность) — успешно (локальный harness).
