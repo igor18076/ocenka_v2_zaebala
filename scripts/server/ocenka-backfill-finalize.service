@@ -1,0 +1,19 @@
+[Unit]
+Description=Finalize Ocenka ADS backfill (revert speed mode, enable transport incremental, verify, core backup)
+Documentation=file:/opt/ocenka/docs/runbooks/ADS_BACKFILL_COMPLETION.md
+After=docker.service network-online.target
+Wants=network-online.target docker.service
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+UMask=0077
+ExecStart=/bin/bash /opt/ocenka/scripts/server/ocenka-backfill-finalize.sh
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7
+TimeoutStartSec=45min
+SyslogIdentifier=ocenka-backfill-finalize
+StandardOutput=journal
+StandardError=journal

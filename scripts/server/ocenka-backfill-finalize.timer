@@ -1,0 +1,12 @@
+[Unit]
+Description=Check Ocenka ADS backfill completion every 5 minutes
+Documentation=file:/opt/ocenka/docs/runbooks/ADS_BACKFILL_COMPLETION.md
+
+[Timer]
+OnCalendar=*-*-* *:0/5:00
+AccuracySec=30s
+Persistent=false
+Unit=ocenka-backfill-finalize.service
+
+[Install]
+WantedBy=timers.target
