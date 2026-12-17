@@ -835,6 +835,20 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   штатные WARNING: disk backlog sdb 6 091,7 мс и PG cache hit ratio 50–52%
   (нагрузка backfill; не ошибки сервисов). Off-host preflight/
   AutoCoreFallback проверены; 5 full + 4 core архива, D: 152,3 ГБ.
+- **Обновление 11:50 UTC:** земля 3 264 стр. (ID 582,8 млн), земля 3 415 172,
+  версий 6 206 587, CH rows=obs=6 208 561, дублей 0; verify 11:46: done=8/16,
+  running=1, pending=7, failed=0, прогресс 2,90%; DQ 11:48: listings 1 739 207,
+  extras 95 497, осиротевших 2 941; земля converted 3 408 176, unverified
+  4 253, out 82, pending 0. Добавлен мониторинг зависания завершения: gauge
+  `ocenka.ads.completion_pending_seconds` + Netdata alarm
+  `ocenka_ads_backfill_completion_pending` (warn >1 ч, crit >2 ч; mock-тесты;
+  5/5 backfill-алертов CLEAR). Витрины: 51 месяц в PG, aggregates 25,
+  dimensions 2 — во время backfill пересобираются 2 свежих месяца, после
+  завершения все; verify проверяет покрытие при plan_done; риск таймаута
+  2 мин/месяц на финале — под наблюдением. Рекомендации: PG-тюнинг
+  (shared_buffers 128MB→4GB, effective_cache_size 4GB→24GB; окно/restart),
+  внеплановый core/full, внешний диск >=500–600 ГБ, решения по orphans/B9/
+  аренде. ETA земли ~1–1,5 суток, общая ~4–8 недель.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

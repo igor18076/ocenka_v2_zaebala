@@ -997,3 +997,58 @@
 - Тесты HTTP-клиента с моками (429/сеть/401) и интеграционные ADS-тесты.
 - После завершения backfill: полная пересборка агрегатов, сверка полноты,
   оценка достаточности/качества данных, ML-модели.
+
+## 17.12 11:50 UTC — улучшение мониторинга и свежая оценка
+
+- **Исправлен пробел мониторинга завершения:** при плане 16/16 и
+  `verify!=COMPLETE` (пересборка витрин, verify-after, incremental, core-бэкап)
+  алерта не было: `finalize_failed` смотрит только таймер/Result, а
+  `inactive_incomplete` — только `done<total`. Добавлены:
+  - watcher: `PLAN_DONE_EPOCH`/`COMPLETION_PENDING_SECONDS` в state и gauge
+    `ocenka.ads.completion_pending_seconds` (растёт с первого наблюдения
+    `active=0, done>=total` до `finalize_status=2`; при success/active=1 → 0);
+  - Netdata-alarm `ocenka_ads_backfill_completion_pending` (warn >1 ч,
+    crit >2 ч; `on: statsd_ocenka.ads.completion_pending_seconds_gauge`);
+  - mock-тесты: plan done → pending 0→3 с; finalize success → 0;
+    ENV_APPLIED=1 → растёт; active=1 → 0; установлено, health перезагружен:
+    **5/5 backfill-алертов CLEAR** (stalled, failed, inactive_incomplete,
+    finalize_failed, completion_pending); watcher выводит `plan_done=0
+    completion_pending=0s`.
+- **Состояние 11:48 UTC:** земля **3 264 стр.**, id 582 836 324; земля
+  **3 415 172**; версий всего **6 206 587**; CH rows=obs=**6 208 561**,
+  дублей 0; verify: done=8/16, running=1, pending=7, failed=0; pages=6 098,
+  rows_received=6 093 139, прогресс **2,90%**; земля pending 0, converted
+  3 408 176, unverified 4 253 (0,12%), out 82; DQ: listings 1 739 207,
+  extras 95 497, осиротевших **2 941**; квартиры 1 754 678, дома 596 349,
+  земля 3 415 172, коммерческая 156 814, гаражи 102 457, комнаты 92 802;
+  топ-регионы: Иркутская 2 491 363, Московская 318 552, Краснодар 237 075,
+  Крым 168 780, Ленинградская 112 120. Контейнеры 12/12 healthy, 5/5 ADS-
+  алертов CLEAR, core/full success, finalize Result=success; WARNING только
+  `disk_backlog.sdb` 6 159,9 мс (порог 5000; HDD под backfill; PG cache-
+  WARNING ранее очистились); PG 22 ГБ; HDD 27 ГБ / 1,8 ТБ; `/` 60 ГБ / 466 ГБ.
+- **ETA:** плотность земли упала до ~11,6 тыс. ID/стр. (осталось ~108 млн ID);
+  ориентир земли — **~1–1,5 суток**, общая оценка — **~4–8 недель**
+  (уточняется; cat2 впереди).
+- **Витрины:** в PG 51 месяц версий; `market_aggregates` — 25 месяцев,
+  `market_dimensions` — 2 месяца; во время backfill воркер пересобирает только
+  2 свежих месяца (каждые ~15 мин, без ошибок), после завершения — все;
+  verify проверяет покрытие месяцев при `plan_done`, новый алерт ловит
+  зависание пост-обработки. Риск: на финальном объёме пересборка 51 месяца
+  может быть тяжёлой (таймаут 2 мин/месяц) — следить за логами
+  `ads analytics rebuilt` и алертом.
+- **Что ещё можно улучшить (приоритеты):**
+  1. PG-тюнинг: `shared_buffers=128MB`, `effective_cache_size=4GB` при 61 ГиБ
+     RAM (40 ГиБ buff/cache, 56 ГиБ available), PG на HDD; диск-бэклог 6 с.
+     Рекомендуется `shared_buffers=4GB`, `effective_cache_size=24GB`,
+     `work_mem=16MB`, `maintenance_work_mem=1GB` (shared_buffers — короткий
+     restart PG; делать в окно, не во время активного скана).
+  2. RPO/бэкапы: core последний 03:20, full 02:17; сейчас 6,2 млн версий;
+     следующие — daily core 18.12 00:00 UTC, weekly full 20.12 01:00 UTC;
+     при желании — внеплановый core/full + off-host (D: 152 ГБ хватает;
+     preflight ~4,2×+2 ГБ; full ~146 ГБ на финале — только внешний диск).
+  3. Осиротевшие listings (2 941) — решение владельца; B9 — методическая
+     проверка/утверждение и перегенерация старых final; аренда — отдельная
+     нормализация; `year_built` — низкий приоритет.
+  4. 4 253 unverified земли (0,12%): явные единицы в заголовке лишь у ~22;
+     остальные — без явной единицы; улучшение парсинга описаний/ручная
+     проверка — низкий приоритет.

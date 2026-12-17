@@ -654,7 +654,16 @@ docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -
       Watcher также публикует `ocenka.ads.finalize_status` (0/1/2).
       Проверено 17.12 05:00 UTC: все 4 backfill-алерта `CLEAR`, health
       перезагружен; при добавлении нового алерта важно, чтобы `on:` совпадал с
-      chart ID (`statsd_ocenka.ads.finalize_failed_gauge`, без `backfill_`).
+      chart ID (`statsd_ocenka.ads.finalize_failed_gauge`, без `backfill_`);
+    - `ocenka_ads_backfill_completion_pending` (17.12 11:50 UTC) на
+      `statsd_ocenka.ads.completion_pending_seconds_gauge`; warn `> 3600`
+      (1 ч), crit `> 7200` (2 ч), delay up 2m/down 5m — ловит ситуацию
+      «план done=16, active=0, но `finalize_status != 2`» (зависла пересборка
+      всех витрин/verify-after/incremental/core-бэкап; `finalize_failed` такой
+      случай не видит). Watcher хранит `PLAN_DONE_EPOCH` и
+      `COMPLETION_PENDING_SECONDS` в state. Mock-тесты: plan done → pending
+      растёт, success → 0, ENV_APPLIED=1 → растёт, active=1 → 0; установлено,
+      health перезагружен, **5/5** backfill-алертов CLEAR.
     Все `to: sysadmin`; причина/значение в `alerts.log`+syslog; при активном
     stall смотреть `ads_backfill_scans`/админку/логи market. Во время паузы
     `active=0` — stall=0; пауза покрывается `ocenka_ads_import_paused`/guard.

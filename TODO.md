@@ -1,16 +1,15 @@
 # TODO — сервер, полная выгрузка ADS и развитие оценки
 
-> **Статус 17.12 07:14 UTC (финальный снимок сессии):** иркутский проход
-> завершён 8/8; идёт общий проход по регионам — земля running (1 994 стр.,
-> ID 568 млн); версий 4 912 023; земля 2 157 863; CH rows=obs, дублей 0;
-> `verify`: done=8/16, running=1, pending=7, failed=0, прогресс 2,29%;
-> DQ 07:13: listings 1 470 646, осиротевших 2 953; B9-шаблон v2,
-> автофинализатор, watcher/аллерты (4/4 CLEAR), core/off-host бэкапы,
-> restore-тесты, off-host preflight/AutoCoreFallback готовы. ETA земли
-> ~9–12 ч, общая — ~3–6+ недель. Штатные WARNING под нагрузкой: disk backlog
-> sdb и PG cache-hit (не ошибки). Сводка и остаток:
-> [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md) (§9–10), runbook
-> завершения — `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
+> **Статус 17.12 11:50 UTC:** иркутский проход завершён 8/8; идёт общий проход
+> по регионам — земля running (3 264 стр., ID 582,8 млн); версий 6 206 587;
+> земля 3 415 172; CH rows=obs=6 208 561, дублей 0; `verify`: done=8/16,
+> running=1, pending=7, failed=0, прогресс 2,90%; DQ 11:48: listings
+> 1 739 207, осиротевших 2 941; 5/5 backfill-алертов CLEAR (добавлен
+> completion_pending); B9-шаблон v2, автофинализатор, watcher, core/off-host
+> бэкапы, restore-тесты, off-host preflight/AutoCoreFallback готовы. ETA земли
+> ~1–1,5 суток, общая — ~4–8 недель. Штатный WARNING: disk backlog sdb
+> (не ошибка). Сводка и остаток: [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md)
+> (§9–11), runbook завершения — `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
 
 ## Инфраструктура сервера
 
@@ -216,6 +215,20 @@
       сервере (инкремент раз в сутки, checkfeed остаётся); замер 20:23–20:30:
       47 стр. за 6 мин 23 с = 7,36 стр./мин (было ~5,5–6,1), только scan,
       ошибок нет; `.env.example`/ADS_IMPORT/runbook обновлены
+- [x] Мониторинг зависания завершения (17.12 11:50 UTC): gauge
+      `ocenka.ads.completion_pending_seconds` (state `PLAN_DONE_EPOCH`) +
+      alarm `ocenka_ads_backfill_completion_pending` (warn >1 ч, crit >2 ч) —
+      ловит «done=16/active=0, но finalize_status!=2» (пересборка витрин/
+      verify/incremental/core-бэкап); mock-тесты пройдены; 5/5 алертов CLEAR;
+      SERVER_INFRA/runbook/FINAL_REPORT §11 обновлены
+- [ ] Рекомендуемые улучшения (обсудить/окно): PG-тюнинг (`shared_buffers`
+      128MB→4GB, `effective_cache_size` 4GB→24GB, `work_mem` 16MB,
+      `maintenance_work_mem` 1GB; shared_buffers требует короткий restart PG);
+      внеплановый core/full + off-host для снижения RPO (сейчас core 03:20,
+      full 02:17, 6,2 млн версий); контроль финальной пересборки 51 месяца
+      (сейчас aggregates 25 / dimensions 2; после 16/16 — все; таймаут
+      2 мин/месяц); внешний диск >=500–600 ГБ и дублирование ключа;
+      решение по 2 941 осиротевшим listings; B9-утверждение; аренда
 - [x] Мониторинг финализатора + фикс watcher (17.12 04:50–05:00 UTC):
       `rows_received` ≥1e6 в экспоненциальной записи (`4.121139e+06`) ломал
       `is_num` → watcher падал, state застыл на 21:13 UTC (~7,5 ч без stall/

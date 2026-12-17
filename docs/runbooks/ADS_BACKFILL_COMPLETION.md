@@ -158,6 +158,16 @@ backfill-алерта CLEAR, health перезагружен. (Заодно ис
 на 21:13 UTC, алерты не публиковались ~7,5 ч — см. SERVER_INFRA §5.)
 Тест отказа: mock `systemctl` → `finalize_failed=1` → **CRITICAL 1** через
 ~130 с; после восстановления — **CLEAR 0** (down-delay 5 мин), таймеры active.
+Дополнительно (17.12 11:50 UTC): alarm `ocenka_ads_backfill_completion_pending`
+(warn >1 ч, crit >2 ч) по gauge `ocenka.ads.completion_pending_seconds` —
+сигнализирует, что план 16/16 и `active=0`, но `finalize_status != 2`
+(например, зависла пересборка всех витрин/verify-after/incremental/core-бэкап;
+`finalize_failed` этот случай не видит). Mock-тесты пройдены; 5/5 алертов CLEAR.
+**Риск финальной пересборки:** в PG 51 месяц, `market_aggregates` — 25,
+`market_dimensions` — 2 (во время backfill пересобираются 2 свежих месяца,
+после завершения — все; verify проверяет покрытие при `plan_done`; таймаут
+2 мин/месяц на 210 млн может быть тесным — следить за `ads analytics rebuilt`
+и новым алертом, при необходимости — ручная пересборка/увеличение таймаута).
 
 Ограничения: финализатор **не** запускает weekly full и off-host pull — они
 остаются на штатных таймерах (вс 01:00 UTC / вс 10:00 местного); после
