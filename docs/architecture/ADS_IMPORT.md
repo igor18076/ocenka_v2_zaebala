@@ -243,6 +243,30 @@ rows=obs=1 297 506, дублей 0; после 0015 (20:59 UTC): rows=obs=1 323 
 500..5000 м², PPM 550–13 750; серия land — 51 месяц; `ads_722c…` (две записи
 мая/июня) после 0015 — одна строка с `observed_at` 2026-06-29.
 
+**CH 0016 — смена города/региона внутри месяца (17.12 03:15 UTC).** После
+включения инкремента с категорией 22 (проверка 02:54–03:08 UTC: два job
+`d4599b99-…` и `a9e43a69-…` с categories `{2,3,4,5,6,7,8,22}` завершены,
+90/90 и 12/12 интервалов, failed 0, rows_loaded 44 188 + 2 719, new
+38 979 + 1 481, ошибок 0; транспорт `vehicle` 91 334; env возвращён в
+`2..8`/1440) обнаружились **47 групп дублей** `observation_id` (все
+house/sale): инкремент обновил город «Москва» → «Новая Москва» у того же
+`observation_id` (хеш source+avitoid+месяц), а таблица партиционировалась по
+`region_code` и ORDER BY включал `region_id, city_id, property_type,
+deal_type` — старая и новая строки оказывались в разных партициях, `FINAL` их
+не схлопывал (в PG при этом одна каноническая версия месяца). Миграция
+`0016_history_dedup_month`: `PARTITION BY toYYYYMM(observed_at,
+'Europe/Moscow')` (месяц версии, как в ObservationID), `ORDER BY (scope_key,
+observation_id)`, дедупликация по `observation_id` (последняя по
+`observed_at DESC, ingested_at DESC`), bloom-индексы по
+`region_code/city/region_id/city_id/property_type/deal_type/source_code`.
+Применена 03:12:58–03:15:09 UTC при остановленном market (новый бинарник с
+embedded-миграцией; `schema_migrations`: `0016_history_dedup_month`,
+checksum `28d4d4d98486…`). После: `rows = obs`, дублей **0**
+(3 727 829 → 3 728 560 на момент проверки), PG = CH = 3 728 560 на 03:17;
+ранее дублировавшийся `ads_4ed0af6f…` — одна строка с городом «Новая
+Москва», observed 01:48, ingested 02:55; поиск/аналитика (land/apartment)
+проверены после миграции; 108 активных партов, партиции 202210–202612.
+
 **Дедупликация аналитики.** В историю пишутся все версии/обновления, но при
 пересборке агрегатов и срезов на каждый `observation_id` (месячная версия)
 берётся самая свежая строка (`ORDER BY observation_id, observed_at DESC,

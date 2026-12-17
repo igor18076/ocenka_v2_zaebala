@@ -294,6 +294,48 @@ unverified **184**, `area_null` 579, `area_out_of_range` **14**; медианы
   `uniqExact(observation_id)` и `FINAL`-строки; ключ сортировки истории не
   должен включать payload-хеш.
 
+### 4.3. CH 0016 — смена города/региона внутри месяца и инкремент с транспортом (17.12 03:15 UTC)
+
+- **Проверка инкремента с категорией 22 (02:54–03:08 UTC):** временно
+  `ADS_CATEGORIES=2..8,22`, `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, market
+  пересоздан (healthy); два `incremental` job (`d4599b99-…`, `a9e43a69-…`,
+  categories `{2,3,4,5,6,7,8,22}`) завершены: 90/90 и 12/12 интервалов,
+  failed 0, rows_loaded 44 188 + 2 719 (new 38 979 + 1 481, updated 4 428 +
+  1 172, skipped 781 + 66), ошибок 0; `listings`-запросы ok; транспорт
+  `vehicle` 91 334 (без изменений), `real_estate` не затронут. После теста
+  env возвращён в `2..8`/1440 (скоростной режим). Вывод: инкремент с 22
+  работает; автофинализатор может безопасно добавлять 22.
+- **Дефект (47 групп дублей):** тот же инкремент обновил у части домов
+  (source 5) город «Москва» → «Новая Москва» при том же `observation_id`
+  (source+avitoid+месяц). Таблица партиционировалась по `region_code`, а
+  ORDER BY включал `region_id/city_id/property_type/deal_type`, поэтому старая
+  строка оставалась в партиции «МОСКВА», новая — в «НОВАЯ МОСКВА»; `FINAL` их
+  не схлопывал (в PG — одна каноническая версия месяца). На 03:10 UTC:
+  `dups=47`, все house/sale; пример `ads_4ed0af6f…` (1029472256): Москва
+  observed 2026-12-16 19:45 / ingested 20:19 и Новая Москва observed
+  2026-12-17 01:48 / ingested 02:55.
+- **Исправление:** CH-миграция `0016_history_dedup_month`:
+  - `PARTITION BY toYYYYMM(observed_at, 'Europe/Moscow')` (месяц версии, как в
+    ObservationID; проверено: 2026-11-30 22:30 UTC → партиция 202612);
+  - `ORDER BY (scope_key, observation_id)` — один observation_id = одна
+    строка истории, побеждает последняя по `ingested_at`;
+  - копирование с `ORDER BY observation_id, observed_at DESC, ingested_at DESC
+    LIMIT 1 BY observation_id`; bloom-индексы по `region_code`, `city`,
+    `region_id`, `city_id`, `property_type`, `deal_type`, `source_code`
+    (фильтры поиска/аналитики вместо pruning по региону).
+- **Применение:** 03:12:58–03:15:09 UTC при остановленном market; новый
+  бинарник market с embedded-миграцией; `schema_migrations`:
+  `0016_history_dedup_month` (checksum `28d4d4d98486…`); скан возобновлён.
+- **После:** rows=obs=**3 728 560**, дублей **0**; PG = CH = 3 728 560
+  (03:17 UTC); `ads_4ed0af6f…` — одна строка «Новая Москва», observed 01:48 /
+  ingested 02:55; 108 активных партов, партиции 202210–202612; поиск/аналитика
+  (land/apartment, series/dimensions) проверены; verify: CH-дублей 0, земля
+  pending 0 (converted 1 006 543, unverified 224).
+- **Остаточное:** следить за `dups=0` после инкрементов; при смене
+  города/региона теперь остаётся свежая версия. Производительность поиска
+  после 0016 проверена на 3,7 млн строк (ответы корректны); на финальном
+  объёме — контроль времени запросов.
+
 ## 5. Запросы к ADS
 
 На 18:12 UTC: всего 1 285 запросов (1 273 ok, 6 `rate_limit`, 6 прочих

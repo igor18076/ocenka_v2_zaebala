@@ -788,6 +788,20 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   `ORDER BY observed_at DESC, ingested_at DESC`. ADS paused 20:57:59–21:00:01;
   после 0015 rows=obs=1 323 380, дублей 0; на 21:00 UTC: PG = CH rows =
   CH obs = **1 329 337**, дублей **0**; скан 750 стр., id 641 734 060.
+- **CH 0016 + инкремент с транспортом (17.12 03:15 UTC):** live-тест
+  инкремента с categories `{2..8,22}` (02:54–03:08): 2 job, 90/90 и 12/12
+  интервалов, failed 0, 44 188 + 2 719 строк, ошибок 0; env возвращён в
+  `2..8`/1440. Тот же инкремент выявил 47 групп дублей house/sale при смене
+  города «Москва» → «Новая Москва» (партиция по region_code + city_id в
+  ORDER BY); `0016_history_dedup_month`: `PARTITION BY
+  toYYYYMM(observed_at,'Europe/Moscow')`, `ORDER BY (scope_key,
+  observation_id)`, дедуп по observation_id, bloom-индексы region/city/
+  region_id/city_id/property_type/deal_type/source_code; применена
+  03:12:58–03:15:09 при остановленном market (новый бинарник с embedded-
+  миграцией; checksum `28d4d4d98486…`). После: rows=obs=3 728 560, дублей 0,
+  PG=CH=3 728 560; `ads_4ed0af6f…` — одна строка «Новая Москва»; поиск/
+  аналитика и verify (CH-дублей 0) — OK; на 03:18: версий 3 732 756, земля
+  1 010 735, скан 826 стр., id 480 775 715.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

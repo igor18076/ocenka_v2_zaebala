@@ -398,6 +398,29 @@
   временную копию проверки → нужен внешний диск >=500 ГБ либо стратегия
   «server weekly full + daily core-only off-host»; core-only (~1,2 МБ×14)
   помещается всегда. Детали — SERVER_BACKUP §6.6.1.
+- **Инкремент с транспортом (22) — live-тест 02:54–03:08 UTC (17.12):**
+  временно `ADS_CATEGORIES=2..8,22`, `ADS_INCREMENTAL_INTERVAL_MINUTES=5`;
+  market пересоздан; два `incremental` job (`d4599b99-…`, `a9e43a69-…`,
+  categories `{2..8,22}`) завершены: 90/90 и 12/12 интервалов, failed 0,
+  rows_loaded 44 188 + 2 719 (new 38 979 + 1 481), ошибок 0; `vehicle`
+  91 334, `real_estate` не затронут. После теста env возвращён:
+  `ADS_CATEGORIES=2,3,4,5,6,7,8`, `ADS_INCREMENTAL_INTERVAL_MINUTES=1440`;
+  market перезапущен (healthy); автофинализатор добавит 22 и поставит 5.
+- **CH 0016 — смена города/региона внутри месяца (03:15 UTC 17.12):** тот же
+  инкремент выявил **47 групп дублей** house/sale: у одного observation_id
+  город менялся «Москва» → «Новая Москва», а таблица партиционировалась по
+  `region_code` и ORDER BY включал `region_id/city_id/property_type/deal_type`
+  → строки в разных партициях, FINAL не схлопывал. Миграция
+  `0016_history_dedup_month`: `PARTITION BY toYYYYMM(observed_at,
+  'Europe/Moscow')`, `ORDER BY (scope_key, observation_id)`, дедупликация по
+  observation_id, bloom-индексы region_code/city/region_id/city_id/
+  property_type/deal_type/source_code. Применена 03:12:58–03:15:09 UTC при
+  остановленном market (новый бинарник с embedded-миграцией; checksum
+  `28d4d4d98486…`). После: **rows=obs=3 728 560, дублей 0; PG=CH=3 728 560**
+  (03:17); `ads_4ed0af6f…` — одна строка «Новая Москва» (observed 01:48,
+  ingested 02:55); поиск/аналитика (land/apartment, series/dimensions)
+  проверены; verify: CH-дублей 0, земля pending 0 (converted 1 006 543,
+  unverified 224); скан возобновлён (823 стр., id 480 284 168).
 - **Автофинализация backfill (17.12 02:12 UTC):** установлен
   `ocenka-backfill-finalize.timer` (каждые 5 мин) + service
   (`scripts/server/ocenka-backfill-finalize.sh`, root, oneshot). Пока план не

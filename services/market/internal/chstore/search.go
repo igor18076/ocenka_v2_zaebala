@@ -277,10 +277,11 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	// остаётся самая свежая версия объявления.
 	const searchKeyScanFactor = 10
 	keyLimit := candidateLimit * searchKeyScanFactor
-	// FINAL: после 0014 ключ сортировки не включает payload_sha256, поэтому
-	// перепроекции одного observation_id схлопываются по ingested_at; фильтры
-	// применяются к актуальной строке (раньше старая v2-строка могла пройти
-	// фильтр по площади/цене, а detail возвращал другую версию).
+	// FINAL: после 0014/0015/0016 ключ сортировки не включает payload_sha256,
+	// observed_at и регион/город/тип; партиции — по месяцу версии (МСК), ORDER BY
+	// (scope_key, observation_id). Один observation_id = одна строка истории
+	// (последняя по ingested_at), даже если инкремент изменил город/регион;
+	// фильтры применяются к актуальной строке, detail не вернёт устаревшую.
 	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id FROM market.listings_history FINAL
 		WHERE %s ORDER BY observed_at DESC, observation_id DESC LIMIT %d`,
 		where, keyLimit)

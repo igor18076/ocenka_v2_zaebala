@@ -160,7 +160,11 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 
 1. `ocenka-backfill-verify.sh` → `COMPLETE` (все 16 задач, витрины за все
    месяцы, переобработка земли v3/v4/v5 завершена: `pending=0`, нет failed,
-   дублей `observation_id` в CH истории 0 — проверка после CH 0014/0015).
+   дублей `observation_id` в CH истории 0 — проверка после CH 0014–0016;
+   0016 дополнительно гарантирует одну строку при смене города/региона
+   внутри месяца: партиции по месяцу (МСК), ORDER BY `(scope_key,
+   observation_id)`, дедуп по observation_id, bloom-индексы region/city/
+   property/deal/source; после инкрементов проверять `dups=0`).
    Если дубли появились — проверить ORDER BY `listings_history` и
    `SearchCandidates`/`GetObservation` (FINAL + latest).
 2. `ocenka-data-quality.sh` — итоговый снимок качества/целостности
