@@ -91,7 +91,7 @@ make ui-check          # браузерные проверки (Chrome headless,
 
 # тесты Python-сервисов (в контейнере; токен снят, иначе эндпоинты требуют Bearer)
 docker compose run --rm --no-deps -v "$PWD:/work" -w /work/services/report \
-  --entrypoint pytest report -q                                  # 114 passed
+  --entrypoint pytest report -q                                  # 119 passed
 docker compose run --rm --no-deps -v "$PWD:/work" -w /work/services/intelligence \
   --entrypoint sh intelligence -c "unset INTERNAL_SERVICE_TOKEN; pytest -q"  # 128 passed
 ```
@@ -106,7 +106,7 @@ ADS_ENABLED=true
 ADS_API_USER=<email учётной записи ads-api.ru>
 ADS_API_TOKEN=<токен; только .env, не в git>
 ADS_MIN_INTERVAL_SECONDS=6   # минимум 5 по условиям API
-ADS_CATEGORIES=2,3,4,5,6,7,8
+ADS_CATEGORIES=2,3,4,5,6,7,8  # после завершения backfill автофинализатор добавит 22
 ```
 
 Воркер сам загружает исторические и инкрементальные интервалы, проверяет
@@ -131,6 +131,17 @@ API за тот же месяц сохраняются в `ads_version_extras`; 
 новые строки не дублируют `description`/`normalized` JSONB (сырьё и
 описание — в `raw`). На сервере PostgreSQL вынесен на отдельный HDD
 (`POSTGRES_DATA_DIR`).
+
+**Статус 17.12 02:50 UTC:** иркутский проход завершён 8/8 (2 490 951 версия;
+транспорт 91 334, CH `vehicle`), идёт общий проход по регионам — земля
+running (762 стр., 947 272 земельные версии); всего 3 628 304 версии;
+ClickHouse rows=obs, дублей 0; ETA — недели. После 16/16 и `verify=COMPLETE`
+таймер `ocenka-backfill-finalize.timer` автоматически вернёт
+`ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавит 22 в `ADS_CATEGORIES`,
+пересоздаст market, проверит incremental/verify/data quality и сделает
+core-бэкап. Детали и ETA — [`PROGRESS.md`](PROGRESS.md),
+[`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md),
+[`docs/runbooks/ADS_BACKFILL_COMPLETION.md`](docs/runbooks/ADS_BACKFILL_COMPLETION.md).
 
 Администрирование: «Администрирование» → вкладка «Импорт объявлений»
 (`orgadmin@ocenka.local`; право `market.ads`). Там же запуск/пауза, историческая
@@ -183,18 +194,31 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
 - рынок: на сервере `home` работает импорт ADS API (реальные объявления ads-api.ru,
   `ads:*`; см. [`docs/architecture/ADS_IMPORT.md`](docs/architecture/ADS_IMPORT.md));
   идёт полная выгрузка истории (~199 млн версий недвижимости + ~8–10 млн
-  транспорта, ETA — недели, PostgreSQL на HDD); синтетические строки dev-БД
-  удалены по требованию владельца, поиск и
-  аналитика проверены на реальных данных; исторические замеры на 160 млн — в
-  `docs/performance/MARKET_BENCHMARK.md`;
-- качество данных ADS и переработка земли: единицы площади земли приведены к м²
-  (v3–v5: 198 377 из 198 840 версий, 99,77%; медианы 1 030 м² / 1 000 000 ₽ /
-  820–833 ₽/м²); снимок качества —
+  транспорта, ETA — недели, PostgreSQL на HDD); иркутский проход завершён
+  (8/8, 2 490 951 версия), идёт общий проход (земля; 3,63 млн версий на
+  02:50 UTC); синтетические строки dev-БД удалены по требованию владельца,
+  поиск и аналитика проверены на реальных данных; исторические замеры на
+  160 млн — в `docs/performance/MARKET_BENCHMARK.md`;
+- качество данных ADS: единицы площади земли приведены к м² (v3–v5; по всем
+  регионам на 01:52 UTC — 539 977 из 540 726, 99,86%; медианы 1 300 м² /
+  600 000 ₽ / 371 ₽/м²); дубли observation_id в CH устранены (0014/0015;
+  rows=obs, дублей 0); снимок качества —
   [`docs/audit/ADS_DATA_QUALITY_20261216.md`](docs/audit/ADS_DATA_QUALITY_20261216.md);
-- бэкапы: tiered-схема (core daily + full weekly) на HDD, restore проверен;
-  шифрованная off-host копия (`D:\ocenka-offhost`, AES-256) и Task Scheduler
-  `Ocenka Offhost Backup` (вс 10:00) — `scripts/backup/pull-offhost.ps1`,
+- B9/отчёты: зарегистрирован DOCX-шаблон `valuation_report_v1` v2
+  (`0005_valuation_template_v2`, `requires_review`): титульный лист, общие
+  сведения, методические основания, `{{REPORT_BODY}}`, подписи; новые
+  черновики получают `template_requires_review`; старые final не
+  пересобирались; методическая проверка/утверждение — за владельцем;
+  [`docs/runbooks/REPORT_TEMPLATES.md`](docs/runbooks/REPORT_TEMPLATES.md);
+- бэкапы: tiered-схема (core daily + full weekly) на HDD; full 02:17 UTC
+  (2,3 ГБ) и restore 3,42 млн версий — PASSED 670 с; шифрованная off-host
+  копия (`D:\ocenka-offhost`, AES-256): weekly full+daily (`Ocenka Offhost
+  Backup`, вс 10:00; 2,38 ГБ на 02:26) и **ежедневная core-only**
+  (`Ocenka Offhost Core`, 10:05; ~1,2 МБ, восстановление проверено);
+  `scripts/backup/pull-offhost.ps1`,
   [`docs/runbooks/SERVER_BACKUP.md`](docs/runbooks/SERVER_BACKUP.md);
+  на финальном объёме full ~146 ГБ не поместится на `D:` — нужен внешний
+  диск >=500 ГБ (или server weekly full + daily core-only off-host);
 - миграция SQLite/localStorage (AC16) выполнена как импорт legacy-данных с dry-run
   (`docs/runbooks/LEGACY_IMPORT.md`); localStorage и `analytics_properties` требуют решения владельца данных;
 - приёмка SLO на 160 млн наблюдений — `blocked`: сценарий и пороги готовы
