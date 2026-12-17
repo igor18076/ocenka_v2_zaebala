@@ -673,22 +673,30 @@ func (w *Worker) renormalizeBatch(ctx context.Context, limit int) (int, bool, er
 	//    v5 — «3 га» при area=300/30000);
 	//  - успешные converted v3/v4 и уже обработанные v5 не трогаем;
 	//  - прочие категории — только совсем старые (<2).
-	rows, err := w.store.Pool().Query(ctx, `
-		SELECT id, listing_id, category_id, raw::text
-		FROM ads_versions
-		WHERE (
-		    category_id = 5
-		    AND normalization_version < $1
-		    AND (
-		      normalization_version < 3
-		      OR 'land_area_unit_unverified' = ANY(quality_flags)
-		    )
-		  )
-		  OR (
-		    category_id IS DISTINCT FROM 5
-		    AND normalization_version < 2
-		  )
-		ORDER BY id LIMIT $2`, CurrentNormalizationVersion, limit)
+	// Запрос разбит на три селективные ветки (UNION ALL): при 210 млн строк
+	// исходный OR с normalization_version < 5 заставлял планировщик сканировать
+	// всю таблицу (на 6,8 млн — 10+ минут параллельного seq scan, блокируя
+	// backfill). Ветки используют ads_versions_normalization_idx и дают 0 строк,
+	// когда repair завершён (land pending=0).
+	// Для v3/v4 unverified остаётся явный IN (3,4): v5-строки с флагом
+	// unverified не требуют repair.
+	qctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	rows, err := w.store.Pool().Query(qctx, `
+		SELECT id, listing_id, category_id, raw::text FROM (
+			SELECT id, listing_id, category_id, raw::text
+			FROM ads_versions
+			WHERE category_id = 5 AND normalization_version < 3
+			UNION ALL
+			SELECT id, listing_id, category_id, raw::text
+			FROM ads_versions
+			WHERE category_id = 5 AND normalization_version IN (3, 4)
+			  AND 'land_area_unit_unverified' = ANY(quality_flags)
+			UNION ALL
+			SELECT id, listing_id, category_id, raw::text
+			FROM ads_versions
+			WHERE category_id IS DISTINCT FROM 5 AND normalization_version < 2
+		) q ORDER BY id LIMIT $1`, limit)
 	if err != nil {
 		return 0, false, fmt.Errorf("select outdated versions: %w", err)
 	}
@@ -867,7 +875,7 @@ func (w *Worker) updateBackfillUpper(ctx context.Context) {
 	defer cancel()
 	var maxID int64
 	if err := w.store.Pool().QueryRow(qctx, `
-		SELECT COALESCE(MAX(provider_id::bigint), 0)
+		SELECT COALESCE(MAX(provider_id::numeric), 0)::bigint
 		FROM ads_versions WHERE provider_id ~ '^[0-9]+$'`).Scan(&maxID); err != nil {
 		w.log.Warn("ads backfill upper id query failed", "error", err)
 		return
