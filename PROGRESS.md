@@ -1052,3 +1052,54 @@
   4. 4 253 unverified земли (0,12%): явные единицы в заголовке лишь у ~22;
      остальные — без явной единицы; улучшение парсинга описаний/ручная
      проверка — низкий приоритет.
+
+## 17.12 12:40–13:35 UTC — доведение до ideal: PG-тюнинг, аналитика, FK-индекс, orphan-очистка, свежие бэкапы
+
+- **PG-тюнинг применён (12:48 UTC):** `shared_buffers=4GB`, `effective_cache_size=24GB`,
+  `work_mem=16MB`, `maintenance_work_mem=1GB`, `max_wal_size=4GB`,
+  `checkpoint_timeout=15min` (ALTER SYSTEM); в compose добавлены
+  `shm_size: 1gb` и `stop_grace_period: 60s`; postgres пересоздан
+  12:48:25–12:49:51 UTC (86 с, recovery-checkpoint 70 с); backfill продолжился,
+  failed=0, 12/12 контейнеров healthy; ошибки market только во время старта PG.
+  После восстановления `disk_backlog.sdb` снизился 6 159→~4 490 мс, PG cache-
+  WARNING очистились; затем полный бэкап снова поднял I/O (~6,5 с — WARNING,
+  не ошибка).
+- **Market image пересобран (12:53 и 13:19 UTC) и развёрнут:** таймаут
+  пересборки месяца в `rebuildAnalytics` увеличен 2→10 мин, добавлено логирование
+  длительности месяца; добавлен операторский CLI
+  `docker compose run --rm --no-deps market rebuild-analytics [YYYY-MM ...]`.
+  Проверено: 2022-10 — 0,4 с; **все 51 месяц — 44,03 с, failed=0**; покрытие
+  `market_aggregates` 51/51, `market_dimensions` 51/51; verify 13:24 —
+  «агрегаты и срезы пересобраны за все месяцы».
+- **PG-миграция 0010 + FK-индекс:** `ads_versions_listing_idx` по
+  `ads_versions(listing_id)` (для FK `ON DELETE CASCADE`); создан
+  `CREATE INDEX CONCURRENTLY` за 12 с (96 МБ); миграция
+  `0010_ads_versions_listing_idx` применена владельцем; без индекса удаление
+  2 939 осиротевших listings упиралось в statement_timeout (каскад сканировал
+  всю таблицу).
+- **CH-миграции приведены к чистому состоянию:** checksum 0016 в
+  `market.schema_migrations` соответствовал CRLF-версии файла (28d4…), а в
+  git/на сервере файл LF (8472a113…); checksum исправлен на 8472a113…;
+  `market migrate` теперь: PG — 0 pending, CH — 0 pending, «migrations complete».
+- **Осиротевшие listings очищены (13:22 UTC):** экспорт 2 939 строк →
+  `/mnt/ocenka-data/backups/ocenka/state/orphans/orphans-20261217T130436Z.csv`
+  (SHA256 `d6ce557c…`; до очистки сняты fresh full+core); удаление через temp-
+  таблицу с FK-индексом — 10 с; **orphans=0**; DQ 13:22: listings 1 842 445,
+  versions 6 716 948, extras 101 006, CH rows=obs=6 718 895, дублей 0.
+- **Бэкапы/RPO:** full `20261217T125256Z` (13:05:29 UTC, 12 мин 33 с, dump
+  3 735 673 981 Б; weekly 2/2); core `20261217T130634Z` (13:12:15 UTC,
+  5 мин 41 с, 59 файлов); off-host full+core `ocenka-backup-20261217T132219Z`
+  (3 683 807 840 Б, SHA256 `b8dacabe…`, 59+59 файлов OK; preflight weekly
+  3,5 ГБ → required 16,6 ГБ, free 152,3 ГБ; pruned 212824Z; 5 full + 4 core;
+  `D:` 149,8 ГБ). Core restore 130634Z — **PASSED 7 с** (report alembic 0005,
+  templates 3, runs 5; core 2/8/12; market listings/versions 0, scans 16;
+  temp удалён). Full restore 125256Z запущен 13:28 UTC (6,7 млн версий).
+- **Состояние 13:31 UTC:** версий 6 763 885; земля 3 964 468; listings 1 852 757;
+  CH rows=obs=6 763 885, дублей 0; земля 3 836 стр., id 588 521 099;
+  verify 13:24: done=8/16, running=1, pending=7, failed=0, progress 3,15%;
+  земля pending 0 (v5 3 854 590, converted 3 914 660, unverified 5 512);
+  5/5 ADS-алертов CLEAR; 12/12 healthy; WARNING только disk_backlog sdb.
+- **Остаётся владельцу:** внешний диск >=500–600 ГБ и дублирование ключа;
+  методическая/юридическая проверка B9 и перегенерация старых final; аренда
+  (сутки/месяц) — отдельная методология; `year_built`; наблюдение disk_backlog
+  под нагрузкой.

@@ -1,15 +1,19 @@
 # TODO — сервер, полная выгрузка ADS и развитие оценки
 
-> **Статус 17.12 11:50 UTC:** иркутский проход завершён 8/8; идёт общий проход
-> по регионам — земля running (3 264 стр., ID 582,8 млн); версий 6 206 587;
-> земля 3 415 172; CH rows=obs=6 208 561, дублей 0; `verify`: done=8/16,
-> running=1, pending=7, failed=0, прогресс 2,90%; DQ 11:48: listings
-> 1 739 207, осиротевших 2 941; 5/5 backfill-алертов CLEAR (добавлен
-> completion_pending); B9-шаблон v2, автофинализатор, watcher, core/off-host
-> бэкапы, restore-тесты, off-host preflight/AutoCoreFallback готовы. ETA земли
-> ~1–1,5 суток, общая — ~4–8 недель. Штатный WARNING: disk backlog sdb
-> (не ошибка). Сводка и остаток: [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md)
-> (§9–11), runbook завершения — `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
+> **Статус 17.12 13:35 UTC:** иркутский проход завершён 8/8; идёт общий проход
+> по регионам — земля running (3 836 стр., ID 588,5 млн); версий 6 763 885;
+> земля 3 964 468; listings 1 852 757; CH rows=obs=6 763 885, дублей 0;
+> `verify` 13:24: done=8/16, running=1, pending=7, failed=0, прогресс 3,15%;
+> земля pending 0, unverified 5 512; **агрегаты/срезы 51/51**; **orphans 0**
+> (2 939 архивированы и удалены); **PG-тюнинг** (4GB/24GB/16MB/1GB) и
+> **FK-индекс** применены; market image с `rebuild-analytics` CLI и таймаутом
+> 10 мин; свежие full `125256Z` / core `130634Z` / off-host `132219Z`;
+> core restore 130634Z — PASSED 7 с; 5/5 ADS-алертов CLEAR; ETA земли
+> ~1–1,5 суток, общая — ~4–8 недель. Остаётся владельцу: внешний диск
+> >=500–600 ГБ + ключ, B9-утверждение/старые final, аренда, `year_built`;
+> full restore 125256Z — в процессе/результат в FINAL_REPORT §12. Сводка:
+> [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md) (§12), runbook —
+> `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
 
 ## Инфраструктура сервера
 
@@ -221,14 +225,27 @@
       ловит «done=16/active=0, но finalize_status!=2» (пересборка витрин/
       verify/incremental/core-бэкап); mock-тесты пройдены; 5/5 алертов CLEAR;
       SERVER_INFRA/runbook/FINAL_REPORT §11 обновлены
-- [ ] Рекомендуемые улучшения (обсудить/окно): PG-тюнинг (`shared_buffers`
-      128MB→4GB, `effective_cache_size` 4GB→24GB, `work_mem` 16MB,
-      `maintenance_work_mem` 1GB; shared_buffers требует короткий restart PG);
-      внеплановый core/full + off-host для снижения RPO (сейчас core 03:20,
-      full 02:17, 6,2 млн версий); контроль финальной пересборки 51 месяца
-      (сейчас aggregates 25 / dimensions 2; после 16/16 — все; таймаут
-      2 мин/месяц); внешний диск >=500–600 ГБ и дублирование ключа;
-      решение по 2 941 осиротевшим listings; B9-утверждение; аренда
+- [x] PG-тюнинг (12:48 UTC): `shared_buffers=4GB`, `effective_cache_size=24GB`,
+      `work_mem=16MB`, `maintenance_work_mem=1GB`, `max_wal_size=4GB`,
+      `checkpoint_timeout=15min`; compose `shm_size: 1gb`,
+      `stop_grace_period: 60s`; restart 86 с, backfill продолжился, failed=0;
+      disk backlog 6 159→~4 490 мс, PG cache-warning очистились
+- [x] Аналитика: таймаут месяца 2→10 мин + логи; CLI
+      `market rebuild-analytics [YYYY-MM ...]`; 51 месяц — 44,03 с, failed=0;
+      покрытие 51/51; verify OK; образ пересобран/развёрнут
+- [x] PG-миграция 0010 + FK-индекс `ads_versions(listing_id)` (CONCURRENTLY
+      12 с, 96 МБ); CH 0016 checksum приведён к repo LF; `market migrate` чистый
+- [x] Orphan listings: 2 939 экспортированы (`state/orphans/…130436Z.csv`,
+      SHA256 `d6ce557c…`) и удалены после fresh full+core; orphans=0
+- [x] RPO: full `20261217T125256Z` (dump 3 735 673 981 Б, 12 мин 33 с),
+      core `20261217T130634Z`, off-host `132219Z` (3 683 807 840 Б, sha
+      `b8dacabe…`, 59+59 OK); core restore 130634Z — PASSED 7 с; full restore
+      125256Z — в процессе/результат §12
+- [ ] Остаётся владельцу/вне кода: внешний диск >=500–600 ГБ и дублирование
+      ключа; B9 — методическая/юридическая проверка и утверждение, решение о
+      перегенерации старых final; аренда — отдельная нормализация сутки/месяц
+      и порог rent PPM; `year_built`/`condition`; наблюдение disk_backlog на
+      финальном объёме; финальная версия отчёта после 16/16 + finalize
 - [x] Мониторинг финализатора + фикс watcher (17.12 04:50–05:00 UTC):
       `rows_received` ≥1e6 в экспоненциальной записи (`4.121139e+06`) ломал
       `is_num` → watcher падал, state застыл на 21:13 UTC (~7,5 ч без stall/

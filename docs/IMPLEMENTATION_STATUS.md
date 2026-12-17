@@ -1009,3 +1009,31 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   WARNING/CRITICAL алертов нет. Последний бэкап 15:16 UTC — 93 МБ.
   Исправлены startup-race RabbitMQ (fail-fast), возврат running-интервалов
   при старте, вырезание URL/user из ошибок и журналов.
+
+### Доведение до ideal (17.12 12:40–13:35 UTC)
+
+- **PG-тюнинг:** `shared_buffers=4GB`, `effective_cache_size=24GB`,
+  `work_mem=16MB`, `maintenance_work_mem=1GB`, `max_wal_size=4GB`,
+  `checkpoint_timeout=15min`; compose `shm_size: 1gb`, `stop_grace_period: 60s`;
+  restart 86 с, backfill продолжился, failed=0; disk backlog 6 159→~4 490 мс,
+  PG cache-warning очистились; fresh full+core/offhost; core restore 130634Z —
+  PASSED 7 с; full restore 125256Z — см. FINAL_REPORT §12.
+- **Аналитика:** таймаут пересборки месяца 2→10 мин + логи; CLI
+  `market rebuild-analytics [YYYY-MM ...]`; rebuild всех 51 месяца — 44,03 с,
+  failed=0; покрытие `market_aggregates` 51/51, `market_dimensions` 51/51;
+  verify 13:24 — OK.
+- **PG 0010 + FK-индекс:** `ads_versions_listing_idx` CONCURRENTLY (12 с,
+  96 МБ); CH 0016 checksum выровнен с repo LF (8472a113…); `market migrate`
+  чистый (PG 0/CH 0).
+- **Orphans:** 2 939 экспортированы (`state/orphans/…130436Z.csv`, SHA256
+  `d6ce557c…`) и удалены после fresh full+core; orphans=0; DQ 13:22: listings
+  1 842 445, versions 6 716 948, extras 101 006, CH rows=obs=6 718 895,
+  дублей 0; земля 3 920 476 (converted 3 909 237, unverified 5 508, out 98,
+  pending 0).
+- **Состояние 13:31:** версий 6 763 885; земля 3 964 468; listings 1 852 757;
+  CH rows=obs=6 763 885, дублей 0; земля 3 836 стр., ID 588 521 099; verify:
+  done=8/16, running=1, pending=7, failed=0, progress 3,15%; 5/5 ADS-алертов
+  CLEAR; 12/12 healthy; WARNING только disk_backlog sdb.
+- **Остаётся владельцу:** внешний диск >=500–600 ГБ + дублирование ключа;
+  B9-утверждение/перегенерация старых final; аренда; `year_built`; финальный
+  отчёт после 16/16 и автофинализации.

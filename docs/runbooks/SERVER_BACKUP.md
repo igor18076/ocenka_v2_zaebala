@@ -492,6 +492,11 @@ ocenka_admin` требует инициализировать временный
 | core backup после CH 0016 (03:20–03:22 UTC 17.12) | success; `daily/20261217T032056Z` — 1,6 МБ, SHA OK; retention 7/7; CH schema содержит `PARTITION BY toYYYYMM(observed_at, 'Europe/Moscow')` (0016); core-only off-host 03:27: daily 59 файлов OK, архив `ocenka-core-20261217T032749Z.tar.gz.enc` — 1 191 616 Б, sha256 `623a24ba…`; 3 core-архива |
 | core restore temp PG (daily 032056Z, 17.12 05:13 UTC) | **PASSED, 6 с**; databases 10, roles 28, spatial 8500; `ocenka_report`: alembic **0005**, template_versions 3, report_runs 5; `ocenka_core`: 2 проекта / 8 отчётов / 12 артефактов; `ocenka_market`: ads_versions 0 (core), scans 16; temp-контейнер удалён |
 | **full restore temp PG (17.12, full 021728Z)** | **PASSED, 670 с**; dump 2 411 907 252 Б; 6 прикладных БД; `ocenka_market`: 31 таблица, **3 421 759 версий**, 1 188 444 listings, 31 674 extras, 4 262 запроса, 16 сканов, 10 категорий; `ocenka_core`: 2 проекта, 8 отчётов, 12 артефактов; control 18 / valuation 8 / intelligence 11 / report 7 таблиц; roles 28, databases 10, `spatial_ref_sys` 8500; temp-контейнер удалён |
+| manual full backup (12:52–13:05 UTC 17.12) | success, **12 мин 33 с**; `weekly/20261217T125256Z`; pg_dumpall **3 735 673 981 Б** (6,7 млн версий + orphan до очистки); weekly 2/2; SHA OK; HDD 1,7 ТБ free |
+| manual core backup (13:06–13:12 UTC 17.12) | success, **5 мин 41 с**; `daily/20261217T130634Z` — 59 файлов, pg dump 332 922 Б; daily 7/7; SHA OK |
+| off-host full+core 13:22 UTC 17.12 | preflight weekly 3,5 ГБ → required 16,6 ГБ, free 152,3 ГБ; SHA 59+59 OK; архив `ocenka-backup-20261217T132219Z` — **3 683 807 840 Б**, sha256 `b8dacabe…`; pruned 212824Z; 5 full + 4 core; `D:` 149,8 ГБ |
+| core restore temp PG (daily 130634Z, 13:28 UTC) | **PASSED, 7 с**; report alembic 0005, templates 3, runs 5; core 2/8/12; market listings/versions 0, scans 16; temp удалён |
+| full restore temp PG (full 125256Z, 13:28 UTC) | **в процессе на 13:35 UTC** (6,7 млн версий, 3,74 ГБ dump); результат — в FINAL_REPORT §12/README-RESTORE |
 | `sha256sum -c` / `gzip -t` | OK для core и full |
 | CH data backup | не выполняется по дизайну; только schema; restore данных не тестировался |
 | MinIO | архив целостен; полный restore не тестировался |

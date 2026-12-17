@@ -966,3 +966,28 @@ sudo find /mnt/ocenka-data/backups/ocenka -maxdepth 3 -type f -printf '%s %p\n' 
 sudo journalctl --namespace=netdata --since '1 hour ago' | grep -E 'ALERT|netdata (WARNING|CRITICAL|CLEAR)'
 cd /opt/ocenka && docker compose logs -f --tail=100 core
 ```
+
+## Доведение до ideal (17.12 12:40–13:35 UTC)
+
+- **PostgreSQL tuning (12:48 UTC):** `shared_buffers=4GB`, `effective_cache_size=24GB`,
+  `work_mem=16MB`, `maintenance_work_mem=1GB`, `max_wal_size=4GB`,
+  `checkpoint_timeout=15min` (ALTER SYSTEM, auto.conf); compose postgres:
+  `shm_size: 1gb`, `stop_grace_period: 60s`. Пересоздание 86 с
+  (12:48:25–12:49:51 UTC, recovery-checkpoint 70 с), backfill продолжился,
+  failed=0; `disk_backlog.sdb` снизился 6 159→~4 490 мс, PG cache-warning
+  очистились; затем full backup снова поднял I/O (~6,5 с).
+- **Market image (12:53, 13:19 UTC):** таймаут пересборки месяца 2→10 мин и
+  лог длительности; CLI `market rebuild-analytics [YYYY-MM ...]`; rebuild всех
+  51 месяца — 44,03 с, failed=0; покрытие aggregates 51/51, dimensions 51/51.
+- **PG migration 0010:** `ads_versions_listing_idx` на `ads_versions(listing_id)`
+  для FK ON DELETE CASCADE; создан CONCURRENTLY (12 с, 96 МБ), миграция
+  применена; без индекса каскадное удаление 2 939 orphan listings упиралось в
+  statement_timeout.
+- **CH migrate clean:** checksum 0016 исправлен с CRLF-версии (28d4…) на
+  repo LF-версию (8472a113…); `market migrate` — PG 0 pending, CH 0 pending.
+- **Orphan cleanup (13:22 UTC):** 2 939 listings экспортированы в
+  `state/orphans/orphans-20261217T130436Z.csv` (SHA256 `d6ce557c…`) и удалены
+  после fresh full+core; orphans 0; listings 1 842 445; DQ 13:22.
+- **Бэкапы:** full `125256Z` (dump 3 735 673 981 Б, 12 мин 33 с), core
+  `130634Z`, off-host `132219Z` (3 683 807 840 Б, sha `b8dacabe…`);
+  core restore 130634Z — PASSED 7 с; full restore 125256Z — см. FINAL_REPORT §12.

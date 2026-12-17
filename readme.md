@@ -132,10 +132,11 @@ API за тот же месяц сохраняются в `ads_version_extras`; 
 описание — в `raw`). На сервере PostgreSQL вынесен на отдельный HDD
 (`POSTGRES_DATA_DIR`).
 
-**Статус 17.12 11:48 UTC:** иркутский проход завершён 8/8 (2 490 951 версия;
+**Статус 17.12 13:35 UTC:** иркутский проход завершён 8/8 (2 490 951 версия;
 транспорт 91 334, CH `vehicle`), идёт общий проход по регионам — земля
-running (3 264 стр., 3 415 172 земельные версии); всего 6 206 587 версий;
+running (3 836 стр., 3 964 468 земельных версий); всего 6 763 885 версий;
 ClickHouse rows=obs, дублей 0; инкремент с категорией 22 проверен live;
+**агрегаты/срезы 51/51**, **orphans 0**, PG-тюнинг и FK-индекс применены;
 ETA земли ~1–1,5 суток, общая — ~4–8 недель. После 16/16 и `verify=COMPLETE`
 таймер `ocenka-backfill-finalize.timer` автоматически вернёт
 `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавит 22 в `ADS_CATEGORIES`,
@@ -196,13 +197,14 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
   `ads:*`; см. [`docs/architecture/ADS_IMPORT.md`](docs/architecture/ADS_IMPORT.md));
   идёт полная выгрузка истории (~199 млн версий недвижимости + ~8–10 млн
   транспорта, ETA — недели, PostgreSQL на HDD); иркутский проход завершён
-  (8/8, 2 490 951 версия), идёт общий проход (земля; 6,21 млн версий на
-  11:48 UTC, 3 264 стр., ID 582,8 млн); синтетические строки dev-БД удалены по требованию владельца,
+  (8/8, 2 490 951 версия), идёт общий проход (земля; 6,76 млн версий на
+  13:31 UTC, 3 836 стр., ID 588,5 млн); синтетические строки dev-БД удалены по требованию владельца,
   поиск и аналитика проверены на реальных данных; исторические замеры на
   160 млн — в `docs/performance/MARKET_BENCHMARK.md`;
 - качество данных ADS: единицы площади земли приведены к м² (v3–v5; на
-  11:48 UTC земля 3 415 172; DQ 11:48: converted 3 408 176, unverified 4 253,
-  out 82, pending 0; медианы 1 300 м² / 600 000 ₽ / 371 ₽/м²); дубли
+  13:31 UTC земля 3 964 468; DQ 13:22: converted 3 909 237, unverified 5 508,
+  out 98, pending 0; медианы 1 300 м² / 600 000 ₽ / 371 ₽/м²; осиротевших
+  listings **0** — 2 939 экспортированы и удалены); дубли
   observation_id в CH устранены (0014–0016;
   rows=obs, дублей 0, включая смену города/региона; 0016 — партиции по месяцу
   МСК и ORDER BY `(scope_key, observation_id)`); снимок качества —
@@ -213,12 +215,14 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
   черновики получают `template_requires_review`; старые final не
   пересобирались; методическая проверка/утверждение — за владельцем;
   [`docs/runbooks/REPORT_TEMPLATES.md`](docs/runbooks/REPORT_TEMPLATES.md);
-- бэкапы: tiered-схема (core daily + full weekly) на HDD; full 02:17 UTC
-  (2,3 ГБ) и restore 3,42 млн версий — PASSED 670 с; шифрованная off-host
-  копия (`D:\ocenka-offhost`, AES-256): weekly full+daily (`Ocenka Offhost
-  Backup`, вс 10:00; 2,38 ГБ на 02:26) и **ежедневная core-only**
-  (`Ocenka Offhost Core`, 10:05; ~1,2 МБ, восстановление проверено);
-  `scripts/backup/pull-offhost.ps1`,
+- бэкапы: tiered-схема (core daily + full weekly) на HDD; **17.12 12:52–13:12**
+  сняты fresh full `20261217T125256Z` (dump 3 735 673 981 Б, 12 мин 33 с;
+  6,7 млн версий) и core `20261217T130634Z` (5 мин 41 с); core restore —
+  PASSED 7 с; full restore 125256Z — см. FINAL_REPORT §12; шифрованная off-host
+  копия (`D:\ocenka-offhost`, AES-256): `ocenka-backup-20261217T132219Z`
+  (3 683 807 840 Б, sha256 `b8dacabe…`, 59+59 файлов OK; preflight weekly
+  3,5 ГБ → required 16,6 ГБ) и **ежедневная core-only** (`Ocenka Offhost Core`,
+  10:05; ~1,2 МБ, восстановление проверено); `scripts/backup/pull-offhost.ps1`,
   [`docs/runbooks/SERVER_BACKUP.md`](docs/runbooks/SERVER_BACKUP.md);
   preflight требует ~4,2× full + 2 ГБ; при нехватке weekly wrapper
   (`-AutoCoreFallback`) уходит в CoreOnly; на финальном объёме full ~146 ГБ

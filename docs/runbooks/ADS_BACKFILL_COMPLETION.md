@@ -163,11 +163,22 @@ backfill-алерта CLEAR, health перезагружен. (Заодно ис
 сигнализирует, что план 16/16 и `active=0`, но `finalize_status != 2`
 (например, зависла пересборка всех витрин/verify-after/incremental/core-бэкап;
 `finalize_failed` этот случай не видит). Mock-тесты пройдены; 5/5 алертов CLEAR.
-**Риск финальной пересборки:** в PG 51 месяц, `market_aggregates` — 25,
-`market_dimensions` — 2 (во время backfill пересобираются 2 свежих месяца,
-после завершения — все; verify проверяет покрытие при `plan_done`; таймаут
-2 мин/месяц на 210 млн может быть тесным — следить за `ads analytics rebuilt`
-и новым алертом, при необходимости — ручная пересборка/увеличение таймаута).
+**Риск финальной пересборки (снят 13:19 UTC):** таймаут месяца увеличен
+2→10 мин, добавлено логирование длительности; добавлен операторский CLI
+`docker compose run --rm --no-deps market rebuild-analytics [YYYY-MM ...]`
+(без аргументов — все месяцы из `ads_versions`). Замер: 2022-10 — 0,4 с;
+**все 51 месяц — 44,03 с, failed=0**; покрытие `market_aggregates` 51/51,
+`market_dimensions` 51/51; verify 13:24 — «агрегаты и срезы пересобраны за все
+месяцы». Если после 16/16 фоновая пересборка всё же не успеет — запустить CLI
+вручную (после неё повторить verify; finalizer подхватит). Алерт
+`completion_pending` (warn 1 ч/crit 2 ч) сигнализирует о зависании.
+**PG-тюнинг (12:48 UTC):** `shared_buffers=4GB`, `effective_cache_size=24GB`,
+`work_mem=16MB`, `maintenance_work_mem=1GB`, `max_wal_size=4GB`,
+`checkpoint_timeout=15min`; postgres пересоздан за 86 с, backfill продолжился,
+failed=0; `disk_backlog.sdb` снизился 6,2→~4,5 с (полный бэкап снова поднимает
+I/O). **Orphans:** 2 939 экспортированы и удалены 13:22 (orphans 0) после
+fresh full+core; PG-миграция 0010 (`ads_versions_listing_idx`) ускорила каскад;
+CH checksum 0016 приведён к repo LF; `market migrate` чистый.
 
 Ограничения: финализатор **не** запускает weekly full и off-host pull — они
 остаются на штатных таймерах (вс 01:00 UTC / вс 10:00 местного); после
