@@ -107,6 +107,16 @@
       `Ocenka Offhost Core` (ежедневно 10:05 local, KeepArchives 14,
       pull-core.log); тестовый запуск LastTaskResult=0, архив 024409Z
       (sha ba2b9b93…); next 2026-12-18 10:05; weekly full task не менялся
+- [x] Off-host preflight/AutoCoreFallback (17.12 06:03–06:12 UTC):
+      `pull-offhost.ps1` проверяет размер latest weekly и свободное место
+      (~4,2× full + 2 ГБ); `-AutoCoreFallback` → CoreOnly, иначе ошибка до
+      копирования. Тесты: forced fallback (MinFreeFactor=1000) → core-архив
+      060316Z (sha 6da2534d…, 59 файлов, exit 0); guard без fallback → error
+      exit 1, tmp удалён; full → 060333Z (2 379 935 264 Б, sha ab108efb…,
+      59+59 OK); scheduled full (wrapper с -AutoCoreFallback) → 060721Z
+      (sha d4eba908…, LastTaskResult=0, pruned 184020Z). 5 full + 4 core,
+      D: 152,3 ГБ; полный off-host до ~35 ГБ, далее авто-CoreOnly; финальный
+      full ~146 ГБ требует ~615 ГБ (внешний диск >=500–600 ГБ)
 - [x] Full-mode regression после CoreOnly (17.12 02:49 UTC): pull weekly+daily —
       SHA 59+54 OK; архив 024914Z (2 379 924 624 Б, sha 99a7482d…); 5 full +
       2 core архива, D: 156,2 ГБ свободно

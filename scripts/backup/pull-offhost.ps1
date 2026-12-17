@@ -20,6 +20,12 @@
     MinIO/шаблоны, секреты/конфиги, CH schema, ~2 МБ). Архивы складываются в
     отдельный каталог encrypted-core/ с префиксом ocenka-core- и своей
     ротацией; weekly full остаётся на сервере/внешнем носителе.
+  - preflight места: перед full проверяется размер latest weekly на сервере и
+    свободное место на диске назначения; требуется ~4.2× размера full + 2 ГБ
+    (временный tar, распаковка, encrypt/decrypt-проверка). Если места не хватает:
+    с -AutoCoreFallback скрипт автоматически переходит на CoreOnly (weekly
+    пропускается, архив в encrypted-core/), иначе — понятная ошибка до копирования.
+    Для финального full (~146 ГБ) нужен внешний диск >=500–600 ГБ.
 
 .EXAMPLE
   $env:OCENKA_OFFHOST_PASSPHRASE = Read-Host -AsSecureString | ConvertFrom-SecureString -AsPlainText
@@ -43,6 +49,9 @@ param(
     [string]$Remote = 'home',
     [switch]$Encrypt,
     [switch]$CoreOnly,
+    [switch]$AutoCoreFallback,
+    [double]$MinFreeFactor = 4.2,
+    [double]$MinFreeMarginGB = 2,
     [int]$KeepArchives = 5,
     [int]$KeepWeekly = 2,
     [int]$KeepDaily = 7,
@@ -127,8 +136,33 @@ $keepLocalPlain = $false
 
 Write-Host "Off-host backup pull: $Remote -> $destRoot"
 try {
-    $weekly = if ($CoreOnly) { '' } else { Get-RemoteLatest 'weekly' }
+    $weekly = ''
     $daily = Get-RemoteLatest 'daily'
+    if (-not $CoreOnly) {
+        $weekly = Get-RemoteLatest 'weekly'
+        $sizeOut = & ssh -o BatchMode=yes $Remote "sudo du -sb '$BackupRoot/weekly/$weekly' | cut -f1"
+        if ($LASTEXITCODE -ne 0 -or -not $sizeOut) { throw "cannot stat weekly backup $weekly on $Remote" }
+        $fullBytes = [int64](($sizeOut | Select-Object -Last 1).Trim())
+        $requiredBytes = [int64]($fullBytes * $MinFreeFactor + $MinFreeMarginGB * 1GB)
+        $freeBytes = [int64]::MaxValue
+        try {
+            $driveLetter = [System.IO.Path]::GetPathRoot($destRoot).TrimEnd('\').TrimEnd(':')
+            $drive = Get-PSDrive -Name $driveLetter -ErrorAction Stop
+            $freeBytes = [int64]$drive.Free
+        } catch {
+            Write-Warning "не удалось определить свободное место для $destRoot; preflight пропущен"
+        }
+        Write-Host ("  preflight: weekly={0} size={1:N1} GB, required~{2:N1} GB (x{3}+{4} GB), free={5:N1} GB" -f $weekly, ($fullBytes/1GB), ($requiredBytes/1GB), $MinFreeFactor, $MinFreeMarginGB, ($freeBytes/1GB))
+        if ($freeBytes -lt $requiredBytes) {
+            if ($AutoCoreFallback) {
+                Write-Warning ("not enough free space for full off-host ({0:N1} GB free < {1:N1} GB required); falling back to CoreOnly" -f ($freeBytes/1GB), ($requiredBytes/1GB))
+                $CoreOnly = $true
+                $weekly = ''
+            } else {
+                throw ("Not enough free space on {0}: free {1:N1} GB, required ~{2:N1} GB for weekly {3} ({4:N1} GB); use an external disk >=500-600 GB or -CoreOnly / -AutoCoreFallback" -f $destRoot, ($freeBytes/1GB), ($requiredBytes/1GB), $weekly, ($fullBytes/1GB))
+            }
+        }
+    }
     Write-Host "  latest weekly=$(if ($weekly) { $weekly } else { '(CoreOnly: skipped)' }) daily=$daily"
 
     Write-Host '  packing on server (sudo tar)...'

@@ -564,7 +564,7 @@ LogonType=Interactive (запуск при входе пользователя; 
 Полный off-host архив растёт вместе с ADS; на финальном объёме он не поместится
 на `D:` (свободно 158,5 ГБ). Поэтому добавлен режим **`-CoreOnly`** (только с
 `-Encrypt`): тянет лишь последний **daily core** (метаданные, report DB,
-MinIO/шаблоны, секреты/конфиги, CH schema; ~54 файла, ~1,2 МБ), weekly full
+MinIO/шаблоны, секреты/конфиги, CH schema; ~54–59 файлов, ~1,2 МБ), weekly full
 пропускается; архивы складываются в `encrypted-core/` с префиксом
 `ocenka-core-` и отдельной ротацией. Weekly full остаётся на сервере
 (2 копии) и для внешнего носителя.
@@ -577,7 +577,21 @@ MinIO/шаблоны, секреты/конфиги, CH schema; ~54 файла, 
   interactive/StartWhenAvailable; тестовый запуск `LastTaskResult=0`, архив
   `ocenka-core-20261217T024409Z.tar.gz.enc` (1 179 984 Б, sha256 `ba2b9b93…`);
   следующий запуск 2026-12-18 10:05. Full-task `Ocenka Offhost Backup`
-  (вс 10:00) не менялся.
+  (вс 10:00) теперь вызывает `pull-offhost.ps1 -AutoCoreFallback` (см. ниже).
+- **Preflight места и `-AutoCoreFallback` (17.12):** перед weekly full скрипт
+  проверяет размер latest weekly на сервере и свободное место на диске
+  назначения; требуется **~4,2 × full + 2 ГБ** (tar, распаковка, encrypt/
+  decrypt-проверка). Если места не хватает: с `-AutoCoreFallback` — warning и
+  автоматический переход на `CoreOnly` (архив в `encrypted-core/`); без него —
+  ошибка до копирования, без частичных файлов. Проверено: forced fallback
+  (`MinFreeFactor=1000`) → `ocenka-core-20261217T060316Z` (1 191 616 Б, sha
+  `6da2534d…`, 59 файлов, exit 0); guard без fallback → понятная ошибка, exit 1,
+  tmp удалён; обычный full → `ocenka-backup-20261217T060333Z` (2 379 935 264 Б,
+  sha `ab108efb…`, 59+59 OK); scheduled task с новым wrapper →
+  `ocenka-backup-20261217T060721Z` (2 379 935 264 Б, sha `d4eba908…`,
+  `LastTaskResult=0`, при этом pruned старый 184020Z). Сейчас: 5 full-архивов
+  (212824Z, 022625Z, 024914Z, 060333Z, 060721Z) и 4 core (024351Z, 024409Z,
+  032749Z, 060316Z); `D:` свободно 152,3 ГБ.
 - **Проверка восстановления core-only (17.12):** архив `024409Z` расшифрован
   по README (encrypted SHA OK), SHA256SUMS **54/54**, PG restore в temp
   PostGIS — **7 с**; databases 10, roles 28, spatial 8500; `ocenka_report`:
@@ -591,10 +605,11 @@ MinIO/шаблоны, секреты/конфиги, CH schema; ~54 файла, 
   - к 210 млн версий: PG ~0,8 ТБ; full dump/архив ~146 ГБ; сервер: PG ~0,8 ТБ +
     2 weekly full ~0,3 ТБ ≈ 1,1 ТБ из 1,8 ТБ (при фактическом объёме 300 млн —
     ~1,5 ТБ, tight; следить за preflight/disk-guard);
-  - `D:` 158,5 ГБ: финальный full-архив ~146 ГБ + временная копия при проверке
-    (~146 ГБ) не помещаются. Для финальных full-копий нужен внешний диск
-    (>=500 ГБ) либо стратегия «server weekly full + daily core-only off-host»;
-    core-only архивы (~1,2 МБ × 14) помещаются всегда.
+  - `D:` 152 ГБ: при preflight **~4,2×+2 ГБ** full off-host работает, пока
+    размер full не превысит ~35 ГБ; далее weekly task автоматически уходит в
+    `CoreOnly`. Финальный full ~146 ГБ требует ~615 ГБ свободных (4,2× + 2 ГБ):
+    нужен внешний диск **>=500–600 ГБ** либо стратегия «server weekly full +
+    daily core-only off-host». Core-only архивы (~1,2 МБ × 14) помещаются всегда.
 
 ## 7. ADS backfill, ETA и влияние на бэкапы
 

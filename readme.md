@@ -132,11 +132,11 @@ API за тот же месяц сохраняются в `ads_version_extras`; 
 описание — в `raw`). На сервере PostgreSQL вынесен на отдельный HDD
 (`POSTGRES_DATA_DIR`).
 
-**Статус 17.12 06:02 UTC:** иркутский проход завершён 8/8 (2 490 951 версия;
+**Статус 17.12 06:14 UTC:** иркутский проход завершён 8/8 (2 490 951 версия;
 транспорт 91 334, CH `vehicle`), идёт общий проход по регионам — земля
-running (1 631 стр., 1 800 237 земельных версий); всего 4 548 606 версий;
+running (1 690 стр., 1 858 865 земельных версий); всего 4 608 961 версия;
 ClickHouse rows=obs, дублей 0; инкремент с категорией 22 проверен live;
-ETA земли ~13–18 ч, общая — 3–6+ недель. После 16/16 и `verify=COMPLETE`
+ETA земли ~12–18 ч, общая — 3–6+ недель. После 16/16 и `verify=COMPLETE`
 таймер `ocenka-backfill-finalize.timer` автоматически вернёт
 `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавит 22 в `ADS_CATEGORIES`,
 пересоздаст market, проверит incremental/verify/data quality и сделает
@@ -201,8 +201,8 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
   поиск и аналитика проверены на реальных данных; исторические замеры на
   160 млн — в `docs/performance/MARKET_BENCHMARK.md`;
 - качество данных ADS: единицы площади земли приведены к м² (v3–v5; на
-  05:26 UTC земля 1 628 767, converted 1 627 860, unverified 419, out 52,
-  pending 0; медианы 1 300 м² / 600 000 ₽ / 371 ₽/м²); дубли
+  06:14 UTC земля 1 858 865; DQ 05:26: converted 1 627 860, unverified 419,
+  out 52, pending 0; медианы 1 300 м² / 600 000 ₽ / 371 ₽/м²); дубли
   observation_id в CH устранены (0014–0016;
   rows=obs, дублей 0, включая смену города/региона; 0016 — партиции по месяцу
   МСК и ORDER BY `(scope_key, observation_id)`); снимок качества —
@@ -220,8 +220,10 @@ Runbooks: `docs/runbooks/` (backup/restore, DLQ/retry, обновления, IdP
   (`Ocenka Offhost Core`, 10:05; ~1,2 МБ, восстановление проверено);
   `scripts/backup/pull-offhost.ps1`,
   [`docs/runbooks/SERVER_BACKUP.md`](docs/runbooks/SERVER_BACKUP.md);
-  на финальном объёме full ~146 ГБ не поместится на `D:` — нужен внешний
-  диск >=500 ГБ (или server weekly full + daily core-only off-host);
+  preflight требует ~4,2× full + 2 ГБ; при нехватке weekly wrapper
+  (`-AutoCoreFallback`) уходит в CoreOnly; на финальном объёме full ~146 ГБ
+  требует ~615 ГБ — нужен внешний диск >=500–600 ГБ (или server weekly full +
+  daily core-only off-host);
 - миграция SQLite/localStorage (AC16) выполнена как импорт legacy-данных с dry-run
   (`docs/runbooks/LEGACY_IMPORT.md`); localStorage и `analytics_properties` требуют решения владельца данных;
 - приёмка SLO на 160 млн наблюдений — `blocked`: сценарий и пороги готовы
