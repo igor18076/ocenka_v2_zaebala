@@ -103,6 +103,10 @@
 - [x] Full-mode regression после CoreOnly (17.12 02:49 UTC): pull weekly+daily —
       SHA 59+54 OK; архив 024914Z (2 379 924 624 Б, sha 99a7482d…); 5 full +
       2 core архива, D: 156,2 ГБ свободно
+- [x] Core restore после CH 0016/B9 (05:13 UTC): `daily/20261217T032056Z` —
+      PASSED, 6 с; databases 10, roles 28, spatial 8500; report alembic 0005,
+      template_versions 3, runs 5; core 2/8/12; market ads_versions 0, scans
+      16; temp удалён (тот же daily в off-host архиве 032749Z)
 - [x] Core-only restore test (17.12): архив 024409Z расшифрован, SHA 54/54,
       PG restore 7 с; report alembic 0005 + template v2; core 2/8/12; market
       31 таблица / 16 сканов / ADS bulk 0; minio-data.tar.gz содержит

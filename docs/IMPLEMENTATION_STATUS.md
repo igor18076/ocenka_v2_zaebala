@@ -820,7 +820,9 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   гаражи 101 943, комнаты 92 666, транспорт 91 334. Core после 0016
   (03:20:56): `daily/20261217T032056Z` 1,6 МБ, SHA OK, 7/7, schema 0016;
   core-only off-host 03:27: архив `ocenka-core-20261217T032749Z` 1 191 616 Б,
-  sha 623a24ba…, 59 файлов OK.
+  sha 623a24ba…, 59 файлов OK. Core restore 032056Z (05:13): PASSED 6 с;
+  databases 10, roles 28, spatial 8500; report alembic 0005, template_versions
+  3, runs 5; core 2/8/12; market ads_versions 0, scans 16; temp удалён.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в

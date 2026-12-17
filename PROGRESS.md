@@ -456,6 +456,12 @@
   CH rows=obs=4 297 875 (в пределах страницы), дублей 0; ошибок нет; плотность
   растёт, ID до ~691 млн, ETA земли — ~4–10 ч (уточняется); затем all-region
   cat2 (319 стр. сохранённого прогресса).
+- **Core restore после CH 0016/B9 (05:13 UTC 17.12):** восстановление
+  `daily/20261217T032056Z` в temp PostGIS — **PASSED, 6 с**; databases 10,
+  roles 28, spatial 8500; `ocenka_report`: alembic **0005**, template_versions
+  3, report_runs 5; `ocenka_core`: 2 проекта / 8 отчётов / 12 артефактов;
+  `ocenka_market`: ads_versions 0 (core), scans 16; temp удалён. Т.е. core
+  после 0016 восстановим и содержит B9-шаблон/миграцию.
 - **Health-check 05:12 UTC 17.12:** все 12 контейнеров healthy; Netdata:
   WARNING/CRITICAL нет (только 3 штатных `UNDEFINED`: load_cpu_number,
   net_packets in/out); таймеры active (watch/finalize/disk-guard — каждые
