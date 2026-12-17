@@ -290,6 +290,7 @@
         h('div', { className: 'strong' }, 'Срез по качеству предложения'),
         h(P.Select, {
           id: 'analytics-dimension',
+          'aria-label': 'Измерение качества предложения',
           value: dimension,
           options: DIMENSION_OPTIONS,
           onChange: function (event) { setDimension(event.target.value); }

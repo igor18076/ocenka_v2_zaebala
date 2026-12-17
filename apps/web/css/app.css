@@ -1362,3 +1362,64 @@ mark.highlight {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* =====================================================================
+   Web Interface Guidelines / UX hardening (17–18.12.2026)
+   ===================================================================== */
+
+/* Units, codes and numeric columns align tabularly. */
+.ock-table th, .ock-table td, .mono, .tabular-nums,
+.kpi-value, .metric-value, .stat-value {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Anchored headings and skip-link target must not hide behind sticky chrome. */
+#main-content, main, [id] {
+  scroll-margin-top: 20px;
+}
+
+/* Touch: remove 300ms delay on controls; tap highlight follows the design. */
+button, a, [role="button"], summary, input, select, textarea, label {
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: rgba(15, 23, 42, 0.08);
+}
+
+/* Desktop rubber-banding is suppressed; coarse-pointer devices keep pull-to-refresh. */
+@media (pointer: fine) {
+  html { overscroll-behavior: none; }
+}
+
+/* iOS Safari must not auto-zoom on form focus (inputs >= 16px on narrow screens). */
+@media (max-width: 700px) {
+  input, select, textarea { font-size: 16px !important; }
+}
+
+/* Honor reduced-motion: no smooth scrolling, spinners/animations/transitions become
+   effectively instant; content stays fully operable. */
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto !important; }
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .app-content { scroll-behavior: auto; }
+}
+
+/* Skip-link visibility (keyboard focus) and desktop hit-target floor for link-buttons. */
+.skip-link:focus, .skip-link:focus-visible { top: 12px; }
+.ock-btn--link { min-height: 28px; align-items: center; }
+
+/* Mobile touch targets: primary controls >= 44px (WCAG 2.5.5 / Apple HIG). */
+@media (max-width: 900px) {
+  button, .ock-btn, .ock-iconbtn, input, select, textarea,
+  .ock-input, .ock-select__el, .app-sidebar__collapse, .app-nav-item {
+    min-height: 44px;
+  }
+  button, .ock-btn, .ock-iconbtn, .app-sidebar__collapse {
+    min-width: 44px;
+  }
+  .app-sidebar__collapse { width: 44px; height: 44px; }
+  .ock-iconbtn--sm { width: 44px; height: 44px; }
+}

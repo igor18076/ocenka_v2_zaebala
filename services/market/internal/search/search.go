@@ -32,16 +32,19 @@ import (
 
 // AlgorithmVersion — версия baseline-ранжирования. Меняется при изменении
 // формулы score; старые снимки аналогов в Core не пересчитываются.
-const AlgorithmVersion = "baseline-v1"
+// baseline-v2 (17.12.2026): добавлен компонент rooms (совпадение комнатности
+// объекта оценки и кандидата, когда оба значения известны).
+const AlgorithmVersion = "baseline-v2"
 
 // Веса baseline-ранжирования. Сумма нормируется по доступным компонентам:
-// отсутствие координат или площади не «обнуляет» score, а перераспределяет вес
-// (и это явно указано в explanation).
+// отсутствие координат, площади или комнатности не «обнуляет» score, а
+// перераспределяет вес (и это явно указано в explanation).
 const (
 	WeightGeo       = 0.35
 	WeightArea      = 0.25
 	WeightType      = 0.20
 	WeightRecency   = 0.20
+	WeightRooms     = 0.12
 	recencyHalfLife = 180.0 // дней
 	minRadiusM      = 250.0
 )
@@ -118,6 +121,7 @@ type SubjectInput struct {
 	AreaM2       *decimal.Decimal `json:"area_m2,omitempty"`
 	PropertyType *string          `json:"property_type,omitempty"`
 	RadiusM      *int             `json:"radius_m,omitempty"`
+	Rooms        *int             `json:"rooms,omitempty"`
 }
 
 // Filters — allowlist фильтров. Nil-поля означают «не задано»; строки
@@ -429,6 +433,9 @@ type Subject struct {
 	AreaM2       *decimal.Decimal
 	PropertyType string
 	RadiusM      int
+	// Rooms — комнатность объекта оценки (0 = студия); участвует в ранжировании,
+	// если известно и у кандидата (см. WeightRooms).
+	Rooms *int
 }
 
 // buildSubject валидирует параметры объекта оценки. Если отдельный subject не
@@ -454,6 +461,12 @@ func buildSubject(req Request) (Subject, error) {
 		}
 		if req.Subject.PropertyType != nil {
 			subj.PropertyType = normalize.NormalizePropertyType(*req.Subject.PropertyType)
+		}
+		if req.Subject.Rooms != nil {
+			if *req.Subject.Rooms < 0 || *req.Subject.Rooms > 100 {
+				return Subject{}, fmt.Errorf("subject.rooms must be between 0 and 100")
+			}
+			subj.Rooms = req.Subject.Rooms
 		}
 		if req.Subject.RadiusM != nil {
 			if *req.Subject.RadiusM < 0 || *req.Subject.RadiusM > geo.MaxRadiusM {
@@ -533,6 +546,20 @@ func ScoreObservation(o *domain.Observation, subject Subject, ref time.Time) dom
 		areaMode = "exact"
 	}
 
+	roomsMode := ""
+	if subject.Rooms != nil && o.Rooms != nil {
+		diff := *subject.Rooms - *o.Rooms
+		if diff < 0 {
+			diff = -diff
+		}
+		value := 1.0 / (1.0 + float64(diff))
+		components = append(components, component{
+			name: "rooms", weight: WeightRooms, value: value,
+			detail: fmt.Sprintf("subject=%d rooms, candidate=%d rooms, |Δ|=%d", *subject.Rooms, *o.Rooms, diff),
+		})
+		roomsMode = "exact"
+	}
+
 	if subject.PropertyType != "" && subject.PropertyType != "unknown" && o.PropertyType != "" {
 		value := 0.0
 		detail := "different property type"
@@ -559,7 +586,8 @@ func ScoreObservation(o *domain.Observation, subject Subject, ref time.Time) dom
 	totalWeight := 0.0
 	weighted := 0.0
 	expl := domain.Explanation{AlgorithmVersion: AlgorithmVersion, GeoMode: geoMode, AreaMode: areaMode,
-		Weights:    map[string]float64{"distance": WeightGeo, "area": WeightArea, "type": WeightType, "recency": WeightRecency},
+		RoomsMode:  roomsMode,
+		Weights:    map[string]float64{"distance": WeightGeo, "area": WeightArea, "type": WeightType, "recency": WeightRecency, "rooms": WeightRooms},
 		Components: make([]domain.ScoreComponent, 0, len(components))}
 	for _, c := range components {
 		totalWeight += c.weight

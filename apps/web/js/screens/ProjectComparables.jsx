@@ -15,12 +15,25 @@
     return React.createElement.apply(null, arguments);
   }
 
-  var SNAPSHOT_PRIMARY = ['address', 'price', 'currency', 'area_m2', 'price_per_m2', 'source', 'source_url', 'observed_at'];
+  var SNAPSHOT_PRIMARY = ['address', 'rooms', 'floor', 'area_m2', 'price', 'currency', 'price_per_m2', 'year_built', 'wall_material', 'condition', 'source', 'source_url', 'observed_at'];
+  var SNAPSHOT_LABELS = {
+    address: 'Адрес', rooms: 'Комнатность', floor: 'Этаж', area_m2: 'Площадь',
+    price: 'Цена', currency: 'Валюта', price_per_m2: 'Цена за м²',
+    year_built: 'Год постройки', wall_material: 'Стены', condition: 'Состояние',
+    source: 'Источник', source_url: 'Ссылка', observed_at: 'Дата наблюдения'
+  };
+
+  function snapshotLabel(key) {
+    return SNAPSHOT_LABELS[key] || U.humanizeKey(key);
+  }
 
   function snapshotValue(snapshot, key) {
     if (!snapshot || snapshot[key] == null || snapshot[key] === '') return null;
     if (key === 'price' || key === 'price_per_m2') return U.fmtMoney(snapshot[key], snapshot.currency);
     if (key === 'area_m2') return U.fmtNumber(snapshot[key]) + ' м²';
+    if (key === 'rooms') return Number(snapshot[key]) === 0 ? 'Студия' : String(snapshot[key]) + ' комн.';
+    if (key === 'floor') return String(snapshot[key]) + (snapshot.floors_total ? ' / ' + snapshot.floors_total : '') + ' эт.';
+    if (key === 'year_built') return String(snapshot[key]) + ' г.';
     if (key === 'observed_at') return U.fmtDateTime(snapshot[key]);
     return String(snapshot[key]);
   }
@@ -47,7 +60,7 @@
               ? h(
                   'div',
                   { key: key, className: 'small' },
-                  h('span', { className: 'muted' }, U.humanizeKey(key) + ': '),
+                  h('span', { className: 'muted' }, snapshotLabel(key) + ': '),
                   h('span', { className: key === 'address' ? 'strong' : undefined }, value)
                 )
               : null;
@@ -70,7 +83,7 @@
               'div',
               { className: 'score-explanation', style: { marginTop: 6 } },
               rest.map(function (key) {
-                return h('span', { key: key, className: 'score-explanation__item' }, U.humanizeKey(key) + ': ' + U.valueSummary(snapshot[key]));
+                return h('span', { key: key, className: 'score-explanation__item' }, snapshotLabel(key) + ': ' + U.valueSummary(snapshot[key]));
               })
             )
           )

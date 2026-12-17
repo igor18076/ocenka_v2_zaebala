@@ -421,7 +421,20 @@
     return h(
       React.Fragment,
       null,
-      h('a', { className: 'skip-link', href: '#main-content' }, 'Перейти к содержимому'),
+      h('a', {
+        className: 'skip-link',
+        href: '#main-content',
+        onClick: function (event) {
+          // Hash-роутер не должен воспринимать #main-content как маршрут:
+          // переводим фокус в main вручную, не меняя location.hash.
+          event.preventDefault();
+          var target = document.getElementById('main-content');
+          if (target) {
+            target.focus();
+            if (target.scrollIntoView) target.scrollIntoView({ block: 'start' });
+          }
+        }
+      }, 'Перейти к содержимому'),
       h(
         'div',
         { className: 'app-shell' },

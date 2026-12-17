@@ -1,0 +1,11 @@
+[Unit]
+Description=Hourly Ocenka capacity forecast (read-only) for disk warnings
+
+[Timer]
+OnCalendar=hourly
+Persistent=true
+AccuracySec=1min
+RandomizedDelaySec=120
+
+[Install]
+WantedBy=timers.target

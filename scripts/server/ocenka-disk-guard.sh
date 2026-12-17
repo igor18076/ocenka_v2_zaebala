@@ -4,6 +4,14 @@
 # from filling the disk; resume is intentionally manual (admin panel or API)
 # after cleanup/investigation.
 #
+# Ранние предупреждения (17.12.2026):
+#   * usage > OCENKA_DISK_EARLY_WARN (по умолчанию "70 80", %) — WARNING в
+#     alerts.log/syslog с cooldown OCENKA_DISK_EARLY_COOLDOWN (6 ч), не пауза;
+#   * forecast-файл state/capacity-forecast.env (пишет
+#     ocenka-capacity-forecast.sh): SAFE=0 или прогноз >90% на 210M — WARNING;
+#   * каждый запуск публикует в Netdata StatsD gauges ocenka.disk.root_used_pct,
+#     ocenka.disk.hdd_used_pct, ocenka.capacity.* (alarms — ocenka-capacity.health.conf).
+#
 # Runs from ocenka-disk-guard.timer every 5 minutes. Calls the market internal
 # API (loopback) with the service token; does not restart market and never
 # resumes automatically. If ADS is already paused, it is a no-op (no duplicate
@@ -22,6 +30,12 @@ THRESHOLD="${OCENKA_DISK_GUARD_THRESHOLD:-85}"
 ALERT_LOG="${OCENKA_ALERT_LOG:-/var/backups/ocenka-alerts/alerts.log}"
 REPO_DIR="${OCENKA_REPO_DIR:-/opt/ocenka}"
 MOUNTS=("/" "/mnt/ocenka-data")
+EARLY_WARN="${OCENKA_DISK_EARLY_WARN:-70 80}"
+EARLY_COOLDOWN="${OCENKA_DISK_EARLY_COOLDOWN:-21600}"
+EARLY_STATE_DIR="${OCENKA_DISK_EARLY_STATE_DIR:-/mnt/ocenka-data/backups/ocenka/state/disk-guard}"
+FORECAST_FILE="${OCENKA_CAPACITY_FORECAST_FILE:-/mnt/ocenka-data/backups/ocenka/state/capacity-forecast.env}"
+STATSD_HOST="${OCENKA_STATSD_HOST:-127.0.0.1}"
+STATSD_PORT="${OCENKA_STATSD_PORT:-8125}"
 
 for arg in "$@"; do
   case "$arg" in
@@ -70,12 +84,14 @@ append_alert() {
 
 violations=()
 summary=""
+declare -A MOUNT_PCT
 for mount in "${MOUNTS[@]}"; do
   if ! mountpoint -q "$mount" 2>/dev/null; then
     log "skip $mount: not a mountpoint"
     continue
   fi
   pct="$(df -P -k "$mount" | awk 'NR==2 { used=$3; avail=$4; if (used+avail == 0) { print "100.00"; exit } printf "%.2f", used*100/(used+avail) }')"
+  MOUNT_PCT["$mount"]="$pct"
   state="ok"
   if awk -v u="$pct" -v t="$THRESHOLD" 'BEGIN { exit !(u > t) }'; then
     state="over"; violations+=("${mount}=${pct}%")
@@ -83,6 +99,82 @@ for mount in "${MOUNTS[@]}"; do
   log "usage $mount: ${pct}% (threshold ${THRESHOLD}%) [$state]"
   summary="${summary}${summary:+; }${mount}=${pct}%"
 done
+
+## ---------------------------------------------------------------------------
+## 1b. Early warnings, capacity forecast gauges and cooldown (even below pause)
+## ---------------------------------------------------------------------------
+
+read_kv() {
+  local file="$1" key="$2" line
+  [ -f "$file" ] || return 0
+  line="$(grep -E "^${key}=" "$file" | tail -n 1 || true)"
+  [ -n "$line" ] || return 0
+  printf '%s' "${line#*=}"
+}
+is_num() { [[ "$1" =~ ^-?[0-9]+([.][0-9]+)?$ ]]; }
+send_gauge() {
+  [ -n "$2" ] || return 0
+  printf '%s:%s|g\n' "$1" "$2" > "/dev/udp/${STATSD_HOST}/${STATSD_PORT}" 2>/dev/null || true
+}
+
+now="$(date +%s)"
+root_pct="${MOUNT_PCT[/]:-}"
+hdd_pct="${MOUNT_PCT[/mnt/ocenka-data]:-}"
+[ -n "$root_pct" ] && send_gauge "ocenka.disk.root_used_pct" "$root_pct"
+[ -n "$hdd_pct" ] && send_gauge "ocenka.disk.hdd_used_pct" "$hdd_pct"
+
+fc_hdd="$(read_kv "$FORECAST_FILE" HDD_FORECAST_USED_PCT_210M)"
+fc_hdd_peak="$(read_kv "$FORECAST_FILE" HDD_FORECAST_PEAK_USED_PCT_210M)"
+fc_root="$(read_kv "$FORECAST_FILE" ROOT_FORECAST_USED_PCT_210M)"
+fc_free="$(read_kv "$FORECAST_FILE" HDD_FREE_GB_210M)"
+fc_full="$(read_kv "$FORECAST_FILE" PROJECTED_FULL_BACKUP_GB_210M)"
+fc_safe="$(read_kv "$FORECAST_FILE" SAFE)"
+fc_limit="$(read_kv "$FORECAST_FILE" SAFE_LIMIT)"
+for pair in "ocenka.capacity.hdd_forecast_pct_210m:$fc_hdd" "ocenka.capacity.hdd_forecast_peak_pct_210m:$fc_hdd_peak" \
+            "ocenka.capacity.root_forecast_pct_210m:$fc_root" "ocenka.capacity.hdd_free_gb_210m:$fc_free" \
+            "ocenka.capacity.full_backup_gb_210m:$fc_full"; do
+  is_num "${pair#*:}" && send_gauge "${pair%%:*}" "${pair#*:}"
+done
+case "$fc_safe" in 0|1) send_gauge "ocenka.capacity.safe" "$fc_safe" ;; esac
+
+mkdir -p "$EARLY_STATE_DIR" 2>/dev/null || true
+chmod 0700 "$EARLY_STATE_DIR" 2>/dev/null || true
+early_alert() {
+  local key="$1" line="$2" file last=0
+  file="$EARLY_STATE_DIR/${key}.last"
+  [ -f "$file" ] && last="$(cat "$file" 2>/dev/null || echo 0)"
+  [[ "$last" =~ ^[0-9]+$ ]] || last=0
+  if [ $((now - last)) -ge "$EARLY_COOLDOWN" ]; then
+    append_alert "$line"
+    printf '%s\n' "$now" > "$file" 2>/dev/null || true
+    chmod 0600 "$file" 2>/dev/null || true
+    log "early warning issued: $key"
+  fi
+}
+
+ts_now="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+for mount in "${MOUNTS[@]}"; do
+  pct="${MOUNT_PCT[$mount]:-}"
+  [ -n "$pct" ] || continue
+  label="root"; [ "$mount" = "/mnt/ocenka-data" ] && label="hdd"
+  for thr in $EARLY_WARN; do
+    is_num "$thr" || continue
+    if awk -v u="$pct" -v t="$thr" 'BEGIN { exit !(u > t) }'; then
+      early_alert "disk-${label}-${thr}" \
+        "${ts_now} host=$(hostname) status=WARNING name=ocenka_disk_early_warning chart=disk.space value=\"${mount}=${pct}%\" old_value=\"\" info=\"Раннее предупреждение о месте: ${mount} занят ${pct}% (порог ${thr}%, пауза guard ${THRESHOLD}%); прогноз 210M: HDD steady=${fc_hdd:-?}% peak=${fc_hdd_peak:-?}%, /=${fc_root:-?}%, SAFE=${fc_safe:-?}\""
+    fi
+  done
+done
+
+fc_bad=0
+[ "$fc_safe" = "0" ] && fc_bad=1
+if is_num "$fc_hdd" && awk -v v="$fc_hdd" 'BEGIN { exit !(v > 90) }'; then fc_bad=1; fi
+if is_num "$fc_root" && awk -v v="$fc_root" 'BEGIN { exit !(v > 90) }'; then fc_bad=1; fi
+if [ "$fc_bad" = "1" ]; then
+  early_alert "forecast-210m" \
+    "${ts_now} host=$(hostname) status=WARNING name=ocenka_capacity_forecast_warning chart=disk.capacity value=\"HDD=${fc_hdd:-?}% peak=${fc_hdd_peak:-?}% root=${fc_root:-?}%\" old_value=\"\" info=\"Прогноз на 210M версий небезопасен: SAFE=${fc_safe:-?} limit=${fc_limit:-?}, HDD free=${fc_free:-?} GiB, full~${fc_full:-?} GiB; проверьте capacity-forecast.env и план места (внешний диск/очистка)\""
+fi
+log "early check: root=${root_pct:-?}% hdd=${hdd_pct:-?}% forecast210M hdd=${fc_hdd:-?}%(peak ${fc_hdd_peak:-?}%) root=${fc_root:-?}% safe=${fc_safe:-?}"
 
 if [ "${#violations[@]}" -eq 0 ]; then
   exit 0

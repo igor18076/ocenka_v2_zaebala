@@ -51,6 +51,16 @@ echo "Регионы (топ-10 по объёму):"
 pg "select coalesce(nullif(region,''),'(пусто)'), count(*) from ads_versions group by 1 order by 2 desc limit 10;"
 echo "Иркутская область по категориям:"
 pg "select category_id, count(*) from ads_versions where region='Иркутская область' group by category_id order by category_id;"
+orphans="$(pg "select count(*) from ads_listings l where not exists (select 1 from ads_versions v where v.source_id=l.source_id and v.avitoid=l.avitoid);")"
+orphans="${orphans:-0}"
+extras_orphans="$(pg "select count(*) from ads_version_extras e where not exists (select 1 from ads_versions v where v.source_id=e.source_id and v.avitoid=e.avitoid);")"
+extras_orphans="${extras_orphans:-0}"
+echo "Осиротевшие listings (без версий): $orphans; extras без версий: $extras_orphans"
+if [ "$orphans" -eq 0 ] 2>/dev/null && [ "$extras_orphans" -eq 0 ] 2>/dev/null; then
+  ok "осиротевших listings и extras без версий нет"
+else
+  note_fail "осиротевшие записи: listings=$orphans extras=$extras_orphans (проверить UpsertChecks; см. scripts/server/ocenka-cleanup-orphans.sh)"
+fi
 echo
 
 echo "-- ClickHouse (market) --"

@@ -1,6 +1,9 @@
 package store
 
 import (
+	"strconv"
+	"strings"
+
 	"github.com/google/uuid"
 )
 
@@ -40,6 +43,28 @@ func comparablesSearchPayload(searchID uuid.UUID, asset *Asset, valuationDate *s
 	if asset.Lon != nil {
 		assetPayload["lon"] = *asset.Lon
 	}
+	// Характеристики для ранжирования/подбора аналогов (rooms — в attributes,
+	// floor/floors_total — в attributes; поля карточки дублируются).
+	if v, ok := attrInt(asset.Attributes, "rooms"); ok {
+		assetPayload["rooms"] = v
+	}
+	if v, ok := attrInt(asset.Attributes, "floor"); ok {
+		assetPayload["floor"] = v
+	}
+	if v, ok := attrInt(asset.Attributes, "floors_total"); ok {
+		assetPayload["floors_total"] = v
+	} else if asset.Floors != nil {
+		assetPayload["floors_total"] = *asset.Floors
+	}
+	if asset.YearBuilt != nil && *asset.YearBuilt > 0 {
+		assetPayload["year_built"] = *asset.YearBuilt
+	}
+	if strings.TrimSpace(asset.Walls) != "" {
+		assetPayload["wall_material"] = strings.TrimSpace(asset.Walls)
+	}
+	if strings.TrimSpace(asset.Condition) != "" {
+		assetPayload["condition"] = strings.TrimSpace(asset.Condition)
+	}
 	if valuationDate != nil && *valuationDate != "" {
 		assetPayload["valuation_date"] = *valuationDate
 	}
@@ -65,6 +90,31 @@ func comparablesSearchPayload(searchID uuid.UUID, asset *Asset, valuationDate *s
 		"filters":                   filterPayload,
 		"allow_future_observations": false,
 	}
+}
+
+// attrInt читает целое из attributes объекта (JSONB может дать float64/string).
+func attrInt(attrs map[string]any, key string) (int, bool) {
+	if attrs == nil {
+		return 0, false
+	}
+	v, ok := attrs[key]
+	if !ok || v == nil {
+		return 0, false
+	}
+	switch x := v.(type) {
+	case float64:
+		return int(x), true
+	case int:
+		return x, true
+	case int64:
+		return int(x), true
+	case string:
+		n, err := strconv.Atoi(strings.TrimSpace(x))
+		if err == nil {
+			return n, true
+		}
+	}
+	return 0, false
 }
 
 // valuationRequestedPayload собирает команду расчёта с неизменяемым входом.

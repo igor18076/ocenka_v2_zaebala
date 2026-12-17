@@ -37,6 +37,7 @@
   }
 
   function BoardScreen(props) {
+    if (window.Forms && window.Forms.useTitle) window.Forms.useTitle('Доска проектов');
     var state = Forms.useAsync(
       function (signal) {
         return API.get('/projects/board?per_column=30', { signal: signal });

@@ -26,9 +26,10 @@
     var navigate = props.navigate;
     var route = props.route || {};
     var initialQuery = (route.query && route.query.q) || '';
+    var initialStatus = (route.query && route.query.status) || '';
 
     var [search, setSearch] = React.useState(initialQuery);
-    var [status, setStatus] = React.useState('');
+    var [status, setStatus] = React.useState(initialStatus);
     var [items, setItems] = React.useState([]);
     var [nextCursor, setNextCursor] = React.useState(null);
     var [loading, setLoading] = React.useState(true);
@@ -78,10 +79,27 @@
       return function () { window.removeEventListener('app:new-project', handler); };
     }, []);
 
+    /* URL as state: фильтры q/status живут в hash-запросе (#/projects?q=…&status=…),
+       поэтому шаринг, обновление и Back/Forward восстанавливают выдачу. */
     React.useEffect(function () {
-      if (route.query && route.query.q != null && route.query.q !== search) setSearch(route.query.q);
+      var routeQ = (route.query && route.query.q) || '';
+      var routeStatus = (route.query && route.query.status) || '';
+      if (routeQ !== search) setSearch(routeQ);
+      if (routeStatus !== status) setStatus(routeStatus);
       /* eslint-disable-next-line react-hooks/exhaustive-deps */
-    }, [route.query && route.query.q]);
+    }, [route.query && route.query.q, route.query && route.query.status]);
+
+    React.useEffect(function () {
+      if (!route || route.path !== '/projects' || (route.parts && route.parts[1])) return;
+      var params = new URLSearchParams();
+      if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+      if (status) params.set('status', status);
+      var qs = params.toString();
+      var target = '/projects' + (qs ? '?' + qs : '');
+      var current = String(window.location.hash || '').replace(/^#/, '').replace(/^\/+/, '');
+      if (current !== target) navigate(target);
+      /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [debouncedSearch, status]);
 
     React.useEffect(function () {
       if (!createOpen) return;

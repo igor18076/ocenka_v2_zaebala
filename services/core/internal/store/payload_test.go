@@ -75,7 +75,9 @@ func TestDocumentExtractPayload(t *testing.T) {
 
 func TestComparablesSearchPayload(t *testing.T) {
 	searchID := uuid.New()
-	asset := &Asset{Kind: "apartment", AreaM2: strPtrValue("74.5"), Region: "Москва", City: "Москва"}
+	asset := &Asset{Kind: "apartment", AreaM2: strPtrValue("74.5"), Region: "Москва", City: "Москва",
+		Floors: intPtrValue(12), YearBuilt: intPtrValue(2008), Walls: "brick", Condition: "good",
+		Attributes: map[string]any{"rooms": float64(2), "floor": "7"}}
 	date := "2026-01-01"
 	radius := 1500
 	limit := 50
@@ -99,6 +101,12 @@ func TestComparablesSearchPayload(t *testing.T) {
 	}
 	if assetPayload["area_m2"] != "74.5" || assetPayload["kind"] != "apartment" {
 		t.Fatalf("asset заполнен неверно: %v", assetPayload)
+	}
+	if assetPayload["rooms"] != 2 || assetPayload["floor"] != 7 || assetPayload["floors_total"] != 12 {
+		t.Fatalf("характеристики объекта не переданы: %v", assetPayload)
+	}
+	if assetPayload["year_built"] != 2008 || assetPayload["wall_material"] != "brick" || assetPayload["condition"] != "good" {
+		t.Fatalf("год/стены/состояние не переданы: %v", assetPayload)
 	}
 	if payload["allow_future_observations"] != false {
 		t.Fatal("allow_future_observations по умолчанию false")
@@ -145,3 +153,5 @@ func TestReportRequestedPayload(t *testing.T) {
 }
 
 func strPtrValue(s string) *string { return &s }
+
+func intPtrValue(v int) *int { return &v }

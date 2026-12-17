@@ -302,6 +302,13 @@ type Check struct {
 
 // UpsertChecks сохраняет результаты проверки актуальности. Отсутствие записи
 // не трактуется как снятие объявления с публикации.
+//
+// Важно: проверка НЕ создаёт ads_listings для неизвестного объявления.
+// Раньше checkfeed для sources 3/5/6 вставлял listing-заглушку, и если версия
+// так и не приходила (источник не входит в историческую выгрузку или
+// объявление вне категорий), оставался «осиротевший» listing без версий.
+// Теперь проверка сохраняется с listing_id = NULL; привязка появится, если
+// объявление позднее попадёт в импорт (сама проверка остаётся в истории).
 func (s *Store) UpsertChecks(ctx context.Context, checks []Check) (int64, error) {
 	if len(checks) == 0 {
 		return 0, nil
@@ -322,29 +329,40 @@ func (s *Store) UpsertChecks(ctx context.Context, checks []Check) (int64, error)
 			rawJSON = []byte("{}")
 		}
 		var listingID uuid.UUID
-		if err := tx.QueryRow(ctx, `
-			INSERT INTO ads_listings (source_id, avitoid) VALUES ($1, $2)
-			ON CONFLICT (source_id, avitoid) DO UPDATE SET updated_at = ads_listings.updated_at
-			RETURNING id`, c.SourceID, c.Avitoid).Scan(&listingID); err != nil {
-			return processed, fmt.Errorf("ads check listing: %w", err)
+		var listingArg any
+		var hasListing bool
+		err := tx.QueryRow(ctx, `SELECT id FROM ads_listings WHERE source_id = $1 AND avitoid = $2`,
+			c.SourceID, c.Avitoid).Scan(&listingID)
+		switch {
+		case err == nil:
+			hasListing = true
+			listingArg = listingID
+		case errors.Is(err, pgx.ErrNoRows):
+			// Неизвестное объявление: не создаём listing-заглушку (см. комментарий
+			// к функции); сохраняем проверку с listing_id = NULL.
+			listingArg = nil
+		default:
+			return processed, fmt.Errorf("ads check listing select: %w", err)
 		}
 		if _, err := tx.Exec(ctx, `
 			INSERT INTO ads_actual_checks
 				(source_id, avitoid, provider_id, is_actual, checked_at, api_time, url, listing_id, raw)
 			VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
 			ON CONFLICT (source_id, avitoid, checked_at) DO NOTHING`,
-			c.SourceID, c.Avitoid, c.ProviderID, c.IsActual, c.CheckedAt, c.APITime, c.URL, listingID, rawJSON); err != nil {
+			c.SourceID, c.Avitoid, c.ProviderID, c.IsActual, c.CheckedAt, c.APITime, c.URL, listingArg, rawJSON); err != nil {
 			return processed, fmt.Errorf("ads check insert: %w", err)
 		}
-		if _, err := tx.Exec(ctx, `
-			UPDATE ads_listings
-			SET last_check_at = GREATEST(COALESCE(last_check_at, to_timestamp(0)), $2),
-				is_actual = CASE
-					WHEN $2 >= COALESCE(last_check_at, to_timestamp(0)) THEN $3
-					ELSE is_actual END,
-				updated_at = now()
-			WHERE id = $1`, listingID, c.CheckedAt, c.IsActual); err != nil {
-			return processed, fmt.Errorf("ads listing check update: %w", err)
+		if hasListing {
+			if _, err := tx.Exec(ctx, `
+				UPDATE ads_listings
+				SET last_check_at = GREATEST(COALESCE(last_check_at, to_timestamp(0)), $2),
+					is_actual = CASE
+						WHEN $2 >= COALESCE(last_check_at, to_timestamp(0)) THEN $3
+						ELSE is_actual END,
+					updated_at = now()
+				WHERE id = $1`, listingID, c.CheckedAt, c.IsActual); err != nil {
+				return processed, fmt.Errorf("ads listing check update: %w", err)
+			}
 		}
 		processed++
 	}

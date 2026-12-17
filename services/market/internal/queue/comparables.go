@@ -17,6 +17,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"ocenka/libs/go/evt"
+	"ocenka/services/market/internal/domain"
 	"ocenka/services/market/internal/search"
 )
 
@@ -32,6 +33,12 @@ type comparablesSearchPayload struct {
 		Lat           *float64 `json:"lat"`
 		Lon           *float64 `json:"lon"`
 		ValuationDate string   `json:"valuation_date"`
+		Rooms         *int     `json:"rooms"`
+		Floor         *int     `json:"floor"`
+		FloorsTotal   *int     `json:"floors_total"`
+		YearBuilt     *int     `json:"year_built"`
+		WallMaterial  string   `json:"wall_material"`
+		Condition     string   `json:"condition"`
 	} `json:"asset"`
 	Filters struct {
 		PriceMin *string `json:"price_min"`
@@ -69,6 +76,16 @@ type candidatePayload struct {
 	DistanceM     *float64        `json:"distance_m,omitempty"`
 	Score         float64         `json:"score"`
 	Explanation   json.RawMessage `json:"explanation,omitempty"`
+	// Характеристики объекта-аналога для автоматического подбора и проверки:
+	// rooms/floor/floors_total/year_built/wall_material/condition + quality.
+	Rooms        *int     `json:"rooms,omitempty"`
+	Floor        *int     `json:"floor,omitempty"`
+	FloorsTotal  *int     `json:"floors_total,omitempty"`
+	YearBuilt    *int     `json:"year_built,omitempty"`
+	WallMaterial string   `json:"wall_material,omitempty"`
+	Condition    string   `json:"condition,omitempty"`
+	QualityScore *int     `json:"quality_score,omitempty"`
+	QualityFlags []string `json:"quality_flags,omitempty"`
 }
 
 func decPtr(d *decimal.Decimal) *string {
@@ -124,6 +141,9 @@ func (c *Consumer) handleComparablesSearch(ctx context.Context, env evt.Envelope
 	if payload.Asset.Kind != "" {
 		kind := payload.Asset.Kind
 		subject.PropertyType = &kind
+	}
+	if payload.Asset.Rooms != nil {
+		subject.Rooms = payload.Asset.Rooms
 	}
 	if payload.Filters.RadiusM != nil {
 		r := *payload.Filters.RadiusM
@@ -196,25 +216,7 @@ func (c *Consumer) handleComparablesSearch(ctx context.Context, env evt.Envelope
 		Candidates:     make([]candidatePayload, 0, len(res.Items)),
 	}
 	for _, hit := range res.Items {
-		o := hit.Observation
-		explanation, _ := json.Marshal(hit.Explanation)
-		found.Candidates = append(found.Candidates, candidatePayload{
-			ObservationID: o.ObservationID,
-			ListingID:     o.ListingID,
-			Source:        o.SourceCode,
-			SourceURL:     o.SourceURL,
-			ObservedAt:    o.ObservedAt.UTC().Format(time.RFC3339Nano),
-			Price:         decPtr(o.Price),
-			Currency:      o.Currency,
-			PriceKind:     o.PriceKind,
-			DealType:      o.DealType,
-			AreaM2:        decPtr(o.AreaM2),
-			PricePerM2:    decPtr(o.PricePerM2),
-			Address:       o.Address,
-			DistanceM:     hit.DistanceM,
-			Score:         hit.Score,
-			Explanation:   explanation,
-		})
+		found.Candidates = append(found.Candidates, candidateFromHit(hit.Observation, hit))
 	}
 
 	// Результат поиска — не доменное изменение, поэтому публикуем напрямую
@@ -250,6 +252,44 @@ func (c *Consumer) handleComparablesSearch(ctx context.Context, env evt.Envelope
 	c.Log.Info("comparables search completed",
 		"search_id", searchID, "candidates", len(found.Candidates), "algorithm", res.AlgorithmVer)
 	return nil
+}
+
+// candidateFromHit преобразует наблюдение и результат ранжирования в
+// кандидата события comparables.found.v1. Вынесено отдельно для unit-теста
+// полноты характеристик (rooms/floor/...), которые нужны для автоматического
+// подбора и проверки аналогов в Core.
+func candidateFromHit(o domain.Observation, hit domain.SearchHit) candidatePayload {
+	explanation, _ := json.Marshal(hit.Explanation)
+	qualityScore := o.QualityScore
+	var qualityFlags []string
+	if len(o.QualityFlags) > 0 {
+		qualityFlags = append([]string(nil), o.QualityFlags...)
+	}
+	return candidatePayload{
+		ObservationID: o.ObservationID,
+		ListingID:     o.ListingID,
+		Source:        o.SourceCode,
+		SourceURL:     o.SourceURL,
+		ObservedAt:    o.ObservedAt.UTC().Format(time.RFC3339Nano),
+		Price:         decPtr(o.Price),
+		Currency:      o.Currency,
+		PriceKind:     o.PriceKind,
+		DealType:      o.DealType,
+		AreaM2:        decPtr(o.AreaM2),
+		PricePerM2:    decPtr(o.PricePerM2),
+		Address:       o.Address,
+		DistanceM:     hit.DistanceM,
+		Score:         hit.Score,
+		Explanation:   explanation,
+		Rooms:         o.Rooms,
+		Floor:         o.Floor,
+		FloorsTotal:   o.FloorsTotal,
+		YearBuilt:     o.YearBuilt,
+		WallMaterial:  o.WallMaterial,
+		Condition:     o.Condition,
+		QualityScore:  &qualityScore,
+		QualityFlags:  qualityFlags,
+	}
 }
 
 func uuidOrNil(raw string) uuid.UUID {

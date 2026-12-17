@@ -1,17 +1,24 @@
 {
-  "name": "ocenka",
+  "name": "ocenka-pro-v2",
   "version": "0.1.0",
   "private": true,
-  "description": "Ocenka — B2B SaaS платформа оценки недвижимости: шесть сервисов (core, control, market, valuation, intelligence, report)",
   "type": "commonjs",
   "scripts": {
+    "db:seed": "node --no-warnings backend/scripts/seed.js",
+    "start": "node --no-warnings backend/server.js",
+    "check": "node --check backend/server.js && node --check backend/scripts/seed.js && node --check backend/scripts/smoke.js",
+    "smoke": "node --no-warnings backend/scripts/smoke.js",
     "ui:check": "node apps/web/tools/browser-check.mjs",
-    "ui:sweep": "node apps/web/tools/route-sweep.mjs"
+    "ui:playwright": "node apps/web/tools/playwright-ux-audit.mjs"
   },
   "engines": {
     "node": ">=22.5.0"
   },
+  "dependencies": {
+    "pdfjs-dist": "^6.1.200"
+  },
   "devDependencies": {
+    "playwright-core": "^1.66.0",
     "puppeteer-core": "^23.11.1"
   }
 }

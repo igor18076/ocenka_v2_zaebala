@@ -372,8 +372,9 @@ type Explanation struct {
 	Score            float64            `json:"score"`
 	Weights          map[string]float64 `json:"weights"`
 	Components       []ScoreComponent   `json:"components"`
-	GeoMode          string             `json:"geo_mode"`  // exact | unavailable
-	AreaMode         string             `json:"area_mode"` // exact | unavailable
+	GeoMode          string             `json:"geo_mode"`             // exact | unavailable
+	AreaMode         string             `json:"area_mode"`            // exact | unavailable
+	RoomsMode        string             `json:"rooms_mode,omitempty"` // exact | unavailable
 }
 
 // SearchHit — одно найденное наблюдение с оценкой.

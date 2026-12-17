@@ -257,3 +257,50 @@ func TestBuildRequestAllowlist(t *testing.T) {
 }
 
 func intPtr(v int) *int { return &v }
+
+func ptrInt(v int) *int { return &v }
+
+func TestScoreRoomsMatchHigher(t *testing.T) {
+	asOf := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	subject := Subject{Lat: ptrFloat(55.75), Lon: ptrFloat(37.62), AreaM2: mustDec("60"),
+		PropertyType: "apartment", RadiusM: 3000, Rooms: ptrInt(2)}
+	match := obs("match", 55.76, 37.63, "62", "200000", asOf.AddDate(0, -1, 0))
+	mismatch := obs("mismatch", 55.76, 37.63, "62", "200000", asOf.AddDate(0, -1, 0))
+	match.Rooms = ptrInt(2)
+	mismatch.Rooms = ptrInt(4)
+
+	hm := ScoreObservation(&match, subject, asOf)
+	hx := ScoreObservation(&mismatch, subject, asOf)
+	if hm.Score <= hx.Score {
+		t.Fatalf("same rooms must score higher: match=%v mismatch=%v", hm.Score, hx.Score)
+	}
+	if hm.Explanation.RoomsMode != "exact" {
+		t.Fatalf("rooms mode: %q", hm.Explanation.RoomsMode)
+	}
+	found := false
+	for _, c := range hm.Explanation.Components {
+		if c.Name == "rooms" {
+			found = true
+			if c.Weight != WeightRooms || c.Value != 1 {
+				t.Fatalf("rooms component: %+v", c)
+			}
+		}
+	}
+	if !found {
+		t.Fatal("rooms component is missing")
+	}
+	if AlgorithmVersion != "baseline-v2" {
+		t.Fatalf("algorithm version: %s", AlgorithmVersion)
+	}
+}
+
+func TestScoreWithoutRoomsKeepsLegacyComponents(t *testing.T) {
+	asOf := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)
+	subject := Subject{Lat: ptrFloat(55.75), Lon: ptrFloat(37.62), AreaM2: mustDec("60"),
+		PropertyType: "apartment", RadiusM: 3000}
+	o := obs("no-rooms", 55.76, 37.63, "62", "200000", asOf.AddDate(0, -1, 0))
+	h := ScoreObservation(&o, subject, asOf)
+	if len(h.Explanation.Components) != 4 || h.Explanation.RoomsMode != "" {
+		t.Fatalf("legacy components expected: %+v", h.Explanation)
+	}
+}

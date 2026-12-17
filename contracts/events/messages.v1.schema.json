@@ -96,7 +96,13 @@
             "city": { "type": "string" },
             "lat": { "type": "number" },
             "lon": { "type": "number" },
-            "valuation_date": { "type": "string", "format": "date" }
+            "valuation_date": { "type": "string", "format": "date" },
+            "rooms": { "type": "integer", "minimum": 0, "maximum": 100 },
+            "floor": { "type": "integer" },
+            "floors_total": { "type": "integer", "minimum": 1 },
+            "year_built": { "type": "integer", "minimum": 1000, "maximum": 2100 },
+            "wall_material": { "type": "string" },
+            "condition": { "type": "string" }
           }
         },
         "filters": {
@@ -142,6 +148,14 @@
               "price_per_m2": { "$ref": "#/$defs/Decimal" },
               "address": { "type": "string" },
               "distance_m": { "type": "number" },
+              "rooms": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "floor": { "type": "integer" },
+              "floors_total": { "type": "integer", "minimum": 1 },
+              "year_built": { "type": "integer", "minimum": 1000, "maximum": 2100 },
+              "wall_material": { "type": "string" },
+              "condition": { "type": "string" },
+              "quality_score": { "type": "integer", "minimum": 0, "maximum": 100 },
+              "quality_flags": { "type": "array", "items": { "type": "string" } },
               "score": { "type": "number", "minimum": 0, "maximum": 1 },
               "explanation": { "type": "object" }
             }

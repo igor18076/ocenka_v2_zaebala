@@ -23,6 +23,7 @@
   ];
 
   function DashboardScreen(props) {
+    if (window.Forms && window.Forms.useTitle) window.Forms.useTitle('Дашборд');
     var state = Forms.useAsync(
       function (signal) {
         return API.get('/projects/stats', { signal: signal });
