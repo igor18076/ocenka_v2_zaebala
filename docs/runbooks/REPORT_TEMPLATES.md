@@ -47,6 +47,8 @@ FINALIZED, ревизия 30) через UI/API:
   финальные отчёты не пересобирались и остаются на `system.neutral`/
   исторических версиях (перегенерация — только из `FINALIZING`, отдельным
   решением владельца).
+- Report unit-тесты: **119 passed** (pytest в контейнере report; монтирование
+  репозитория; предупреждения — httpx deprecation и read-only cache).
 - Доступные плейсхолдеры — `PLACEHOLDER_FIELDS` в
   `services/report/app/rendering/docx_renderer.py`; поддерживаются только
   `{{...}}` и маркер `{{REPORT_BODY}}`, произвольная Word-логика не
