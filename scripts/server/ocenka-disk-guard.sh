@@ -8,7 +8,8 @@
 #   * usage > OCENKA_DISK_EARLY_WARN (по умолчанию "70 80", %) — WARNING в
 #     alerts.log/syslog с cooldown OCENKA_DISK_EARLY_COOLDOWN (6 ч), не пауза;
 #   * forecast-файл state/capacity-forecast.env (пишет
-#     ocenka-capacity-forecast.sh): SAFE=0 или прогноз >90% на 210M — WARNING;
+#     ocenka-capacity-forecast.sh): SAFE=0, либо прогноз HDD/peak >85%, либо
+#     прогноз `/` >75% на 210M — WARNING (ранний сигнал по узкому месту `/`);
 #   * каждый запуск публикует в Netdata StatsD gauges ocenka.disk.root_used_pct,
 #     ocenka.disk.hdd_used_pct, ocenka.capacity.* (alarms — ocenka-capacity.health.conf).
 #
@@ -168,11 +169,13 @@ done
 
 fc_bad=0
 [ "$fc_safe" = "0" ] && fc_bad=1
-if is_num "$fc_hdd" && awk -v v="$fc_hdd" 'BEGIN { exit !(v > 90) }'; then fc_bad=1; fi
-if is_num "$fc_root" && awk -v v="$fc_root" 'BEGIN { exit !(v > 90) }'; then fc_bad=1; fi
+# Ранние пороги: HDD/peak >85% (guard 85%), `/` >75% — узкое место (см. CAPACITY_FORECAST_20261217.md).
+if is_num "$fc_hdd" && awk -v v="$fc_hdd" 'BEGIN { exit !(v > 85) }'; then fc_bad=1; fi
+if is_num "$fc_hdd_peak" && awk -v v="$fc_hdd_peak" 'BEGIN { exit !(v > 85) }'; then fc_bad=1; fi
+if is_num "$fc_root" && awk -v v="$fc_root" 'BEGIN { exit !(v > 75) }'; then fc_bad=1; fi
 if [ "$fc_bad" = "1" ]; then
   early_alert "forecast-210m" \
-    "${ts_now} host=$(hostname) status=WARNING name=ocenka_capacity_forecast_warning chart=disk.capacity value=\"HDD=${fc_hdd:-?}% peak=${fc_hdd_peak:-?}% root=${fc_root:-?}%\" old_value=\"\" info=\"Прогноз на 210M версий небезопасен: SAFE=${fc_safe:-?} limit=${fc_limit:-?}, HDD free=${fc_free:-?} GiB, full~${fc_full:-?} GiB; проверьте capacity-forecast.env и план места (внешний диск/очистка)\""
+    "${ts_now} host=$(hostname) status=WARNING name=ocenka_capacity_forecast_warning chart=disk.capacity value=\"HDD=${fc_hdd:-?}% peak=${fc_hdd_peak:-?}% root=${fc_root:-?}%\" old_value=\"\" info=\"Раннее предупреждение по прогнозу 210M: SAFE=${fc_safe:-?} limit=${fc_limit:-?}, HDD=${fc_hdd:-?}% peak=${fc_hdd_peak:-?}%, /=${fc_root:-?}%, free=${fc_free:-?} GiB, full~${fc_full:-?} GiB; узкое место — / (CH на SSD): очистить Docker reclaimable/расширить до ~220–240M; см. capacity-forecast.env\""
 fi
 log "early check: root=${root_pct:-?}% hdd=${hdd_pct:-?}% forecast210M hdd=${fc_hdd:-?}%(peak ${fc_hdd_peak:-?}%) root=${fc_root:-?}% safe=${fc_safe:-?}"
 
