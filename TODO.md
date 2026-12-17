@@ -33,6 +33,15 @@
 - [x] Автоматический daily core backup: таймер сработал 00:00:01–00:02:43 UTC
       (17.12); `daily/20261217T000001Z` 1,2 МБ, SHA OK, retention 5/7;
       `CORE_LAST_STATUS=success`; systemd-юнит вручную проверен 22:46–22:48 UTC
+- [x] Full через systemd 17.12 02:17–02:25 UTC: success, 8 мин 05 с;
+      `weekly/20261217T021728Z` — 2,3 ГБ, SHA OK, retention 2/2; HDD 18 ГБ;
+      off-host 02:26: архив `20261217T022625Z` 2 379 924 624 Б, sha256
+      a9fee94a…, weekly 59 + daily 54 файла SHA OK; в D:\ocenka-offhost
+      4 архива, свободно 158,5 ГБ (включает B9-шаблон/миграцию)
+- [x] Restore-test full 021728Z (17.12): **PASSED, 670 с**; 3 421 759 версий,
+      1 188 444 listings, 31 674 extras, 4 262 запроса, 16 сканов; core
+      2/8/12; control 18 / valuation 8 / intelligence 11 / report 7 таблиц;
+      roles 28, databases 10, spatial_ref_sys 8500; temp удалён
 - [x] Full 21:05–21:08 UTC (963M, PG dump 1 008 013 634 Б, CH schema 0015) +
       restore-test 21:13 UTC — PASSED, 286 с; 1 359 152 версии, 457 417
       listings, 24 040 extras, 2 171 запрос, 16 сканов; core 2/6/8; temp удалён;

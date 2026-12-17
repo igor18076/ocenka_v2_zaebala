@@ -892,7 +892,14 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   temp удалён; core 21:03–21:04 — 3/7 daily; systemd-юнит проверен
   22:46–22:48; автоматический daily core по таймеру 00:00:01–00:02:43 UTC
   17.12 — `daily/20261217T000001Z` 1,2 МБ, SHA OK, retention 5/7, success.
-  Детали — SERVER_BACKUP.md/SERVER_INFRA.md.
+  **Full через systemd 02:17–02:25 UTC:** success, 8 мин 05 с; weekly
+  `20261217T021728Z` 2,3 ГБ, SHA OK, retention 2/2; off-host 02:26 — архив
+  `20261217T022625Z` 2 379 924 624 Б, sha256 `a9fee94a…`, weekly 59 + daily 54
+  файла SHA OK; 4 архива, D: 158,5 ГБ свободно. Restore-тест full 021728Z —
+  PASSED, 670 с: 3 421 759 версий, 1 188 444 listings, 31 674 extras, 4 262
+  запроса, 16 сканов; core 2/8/12; control 18 / valuation 8 / intelligence 11 /
+  report 7 таблиц; roles 28, databases 10, spatial 8500; temp удалён. Детали —
+  SERVER_BACKUP.md/SERVER_INFRA.md.
 - **Оценка на реальных ADS:** создан проект «Демо ADS: 2-комн. квартира,
   Москва» (реальное объявление sob), 3 утверждённых аналога продажи, расчёт
   comparative.real_estate.v1 = **24 418 574 ₽** (ручная проверка совпала).
