@@ -712,7 +712,7 @@ docker compose exec -T postgres psql -U "$POSTGRES_SUPERUSER" -d ocenka_market -
 `findmnt` `/dev/sdb1 ext4 rw,noatime /mnt/ocenka-data`, `findmnt --verify` OK;
 PG data dir реально на HDD; старый `ocenka_pgdata` сохранён.
 
-| Юнит/свойство | Статус на 16:32 UTC |
+| Юнит/свойство | Статус на 17.12 02:15 UTC |
 |---|---|
 | `docker` | `enabled`; `docker.socket` enabled; `containerd` enabled |
 | `netdata` | `enabled`; активен, health перезапускался для применения алертов |
@@ -724,6 +724,7 @@ PG data dir реально на HDD; старый `ocenka_pgdata` сохранё
 | `ocenka-backup-status.timer` | enabled; каждую минуту |
 | `ocenka-disk-guard.timer` | enabled; каждые 5 минут; последний 16:30 UTC |
 | `ocenka-ads-backfill-watch.timer` | enabled; каждую минуту (:15); stall/heartbeat ADS |
+| `ocenka-backfill-finalize.timer` | enabled 17.12 02:10 UTC; каждые 5 минут (:00); автофинализация после 16/16 (до завершения — no-op; next 02:15 UTC); state/логи — `/mnt/ocenka-data/backups/ocenka/state/finalize/` |
 | `ocenka-docker-restarts.timer` | enabled; каждую минуту |
 | Docker restart policy | у всех 12 контейнеров `unless-stopped` |
 | `/etc/fstab` | запись `/mnt/ocenka-data` с UUID; смонтирован после ребута |

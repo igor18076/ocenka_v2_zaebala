@@ -96,6 +96,58 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 через ReplacingMergeTree(rebuilt_at). `market_dimensions` после CH-миграции
 0013 также пересобирается за все месяцы.
 
+## 3.1 Автоматическая финализация (таймер, 17.12 02:12 UTC)
+
+Установлен `ocenka-backfill-finalize.timer` (каждые 5 минут) →
+`ocenka-backfill-finalize.service` (`Type=oneshot`, root,
+`/bin/bash scripts/server/ocenka-backfill-finalize.sh`). Он выполняет
+пост-шаги §4–5 автоматически, даже если сессия/оператор отсутствует:
+
+- пока план не завершён (есть pending/running/failed) — тихо выходит 0
+  (~1 с; накладных расходов нет);
+- когда 16/16 `done`, но `ocenka-backfill-verify.sh` ещё не `COMPLETE`
+  (идёт полная пересборка витрин) — пишет `waiting` в
+  `state/finalize/finalize.log` и выходит 0 (повтор через 5 минут);
+- когда `verify` = `COMPLETE`:
+  1. сохраняет `.env` в `state/finalize/env.before-finalize` (0600) и
+     выставляет `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет `22` в
+     `ADS_CATEGORIES` (идемпотентно, с поддержкой кавычек);
+  2. пересоздаёт market (`docker compose up -d --no-deps market`), ждёт
+     `healthy`;
+  3. ждёт новый `incremental` job (`created_at >= ENV_APPLIED_AT_EPOCH`)
+     со статусом `done` (до 10 минут) — подтверждение возврата инкремента;
+  4. повторно запускает `verify` (`verify-after.log`), снимает
+     `ocenka-data-quality.sh` (`data-quality.log`), запускает core-бэкап
+     (`systemctl start ocenka-backup.service`);
+  5. пишет `FINALIZE_STATUS=success` в `state/finalize/finalize.env`.
+- При сбое шага — exit 1, таймер повторит; уже применённые env/market не
+  пересоздаются повторно; после `success` — мгновенный выход.
+- Ручной запуск: `sudo ./scripts/server/ocenka-backfill-finalize.sh`;
+  только проверка: `... --dry-run` (ничего не меняет).
+
+Состояние и логи (root, HDD):
+`/mnt/ocenka-data/backups/ocenka/state/finalize/` — `finalize.env`,
+`finalize.log`, `verify.log`, `verify-after.log`, `data-quality.log`,
+`env.before-finalize` (содержит секреты, 0600, не коммитить/не копировать в
+открытом виде), `market-up.log`.
+
+Проверено 17.12 02:10–02:12 UTC на сервере:
+- таймер включён, следующий запуск 02:15 UTC;
+- `--dry-run`: `plan total=16 done=8 active=8 failed=0`, exit 0; SHA-256
+  `.env` до/после совпал;
+- ручной запуск systemd-юнита: 1 с, `Result=success`, exit 0, `.env` не
+  изменён;
+- mock-прогон полной ветки (16/16 → env → market healthy → incremental done →
+  verify → data quality → core backup → success) и повторный запуск
+  (идемпотентность) — успешно (локальный harness).
+
+Ограничения: финализатор **не** запускает weekly full и off-host pull — они
+остаются на штатных таймерах (вс 01:00 UTC / вс 10:00 местного); после
+завершения убедиться, что свежий full/off-host есть. Он также не
+перегенерирует старые final-отчёты. При постоянной ошибке:
+`sudo journalctl -u ocenka-backfill-finalize.service -n 100 --no-pager`,
+затем ручной запуск и разбор логов.
+
 ## 4. Проверки после завершения
 
 1. `ocenka-backfill-verify.sh` → `COMPLETE` (все 16 задач, витрины за все
@@ -130,7 +182,9 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
   (инкремент раз в сутки; checkfeed включён), чтобы отдать слоты rate limiter
   полной выгрузке. После завершения backfill вернуть `ADS_INCREMENTAL_INTERVAL_MINUTES=5`
   (или 15), перезапустить market и проверить, что инкремент снова идёт
-  (`ads_api_requests` method=listings).
+  (`ads_api_requests` method=listings). Это делает автофинализатор (§3.1):
+  ставит 5, добавляет 22 в `ADS_CATEGORIES`, пересоздаёт market и ждёт
+  завершения нового incremental job.
 - Транспорт включён последней категорией (22, domain=vehicle); 21 — тот же
   набор строк (родитель), отдельно не сканируется. Транспорт не участвует в
   оценке недвижимости, но сохраняется в PG/ClickHouse для полноты данных;
@@ -142,15 +196,25 @@ docker compose logs --since 30m market | grep -E 'rebuild failed|rebuild.*failed
 - Земля: переработка v3/v4/v5 **завершена 20:17:48 UTC** (`pending=0`,
   verify OK): 198 377 из 198 840 converted (99,77%), 177 unverified (0,09%),
   294 без площади, 8 area_out_of_range; медианы: 1 030 м² / 1 000 000 ₽ /
-  820–833 ₽/м². Остался только ручной разбор 177/8 и мелких «м²»-ошибок
-  источника (например, «(1 м²)»).
+  820–833 ₽/м². По мере общего прохода (01:52 UTC 17.12): земли 540 726,
+  converted 539 977 (99,86%), unverified 184, area_null 579,
+  area_out_of_range 14; медианы 1 300 м² / 600 000 ₽ / 371 ₽/м². Остался
+  только ручной разбор unverified/out-of-range и мелких «м²»-ошибок
+  источника (например, «(1 м²)»); актуальные цифры — §4.1
+  ADS_DATA_QUALITY_20261216.md.
 - `year_built` в ADS 100% null, `condition` отсутствует; год — из описания/
-  документов; 3 002 осиротевших listings (без версий) не удалялись.
-- B9: `valuation_report_v1` зарегистрирован (встроенный нейтральный
-  рендерер, `requires_review`), warnings отдаются в core `GET /reports` и UI;
-  нужен собственный методический шаблон и перегенерация старых final-отчётов.
+  документов; 2 981 осиротевших listings (без версий) не удалялись.
+- B9: технически закрыт DOCX-шаблоном v2 (`0005_valuation_template_v2`,
+  `templates/valuation_report_v1/v2.docx`, `requires_review`); новые
+  черновики используют его, warnings — `template_requires_review`; старые
+  final-отчёты остаются на `system.neutral`. Остаётся методическая/
+  юридическая проверка и утверждение шаблона владельцем; ЭП нет. Детали —
+  `docs/runbooks/REPORT_TEMPLATES.md`.
 - TLS: web HTTP 8080 + HTTPS 8443, Netdata HTTP 19998 + HTTPS 19997 (внутренние
   CA, LAN-only, `SESSION_COOKIE_SECURE=false`); off-host/WAL/PITR нет, второй
   носитель нужен до подхода PG к ~1,2–1,4 ТБ.
-- После завершения выгрузки полный rebuild CH/агрегатов и сверка полноты ещё
-  не выполнялись — это следующие шаги.
+- После завершения выгрузки полный rebuild CH/агрегатов и сверка полноты
+  выполняются автоматически: воркер пересобирает витрины, затем
+  `ocenka-backfill-finalize.timer` (§3.1) ждёт `verify=COMPLETE`, возвращает
+  инкремент, проверяет incremental, снимает data quality и делает core-бэкап;
+  остаётся проконтролировать свежий weekly full/off-host и финальный отчёт.

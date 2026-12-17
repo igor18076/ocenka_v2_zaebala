@@ -361,6 +361,25 @@
   **119 passed** (pytest, контейнер report с монтированием репозитория;
   warnings — только httpx deprecation и read-only cache). Остаётся
   методическая/юридическая проверка и утверждение шаблона владельцем; ЭП нет.
+- **Автофинализация backfill (17.12 02:12 UTC):** установлен
+  `ocenka-backfill-finalize.timer` (каждые 5 мин) + service
+  (`scripts/server/ocenka-backfill-finalize.sh`, root, oneshot). Пока план не
+  завершён — тихий выход 0; при 16/16 done и `verify != COMPLETE` — ждёт
+  пересборку; при `COMPLETE` — сохраняет `.env`, ставит
+  `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет `22` в `ADS_CATEGORIES`,
+  пересоздаёт market и ждёт healthy, ждёт новый incremental job (`done`),
+  повторяет verify, снимает data quality, запускает core-бэкап и пишет
+  `FINALIZE_STATUS=success` в
+  `/mnt/ocenka-data/backups/ocenka/state/finalize/`. Проверено: таймер
+  включён (следующий запуск 02:15 UTC); `--dry-run` — `16/8/8/0`, exit 0,
+  `.env` не изменён; ручной запуск юнита — 1 с, success, `.env` не изменён;
+  mock-прогон полной ветки и повторный запуск (идемпотентность) — OK.
+  Детали — `docs/runbooks/ADS_BACKFILL_COMPLETION.md` §3.1.
+- **Общий проход: земля (02:12 UTC 17.12):** running, **512 стр.**,
+  id 451 071 295; земля всего **700 827** версий, версий всего **3 381 859**;
+  CH rows=obs=3 381 859, дублей 0; ошибок нет; земля идёт по плотным высоким
+  ID (осталось ~9 ч до ID ~691 млн), затем all-region cat2 (319 стр.
+  сохранённого прогресса).
 - **Проверка регионального фильтра (20:46 UTC):** пробные запросы
   `city=Иркутская область`, `limit=1`, `startid=1` для категорий 3, 4, 6, 7,
   8, 22 вернули по строке из Иркутской области с нужным `cat2_id`. Cat 8 —

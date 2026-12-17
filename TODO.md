@@ -156,9 +156,17 @@
       сервере (инкремент раз в сутки, checkfeed остаётся); замер 20:23–20:30:
       47 стр. за 6 мин 23 с = 7,36 стр./мин (было ~5,5–6,1), только scan,
       ошибок нет; `.env.example`/ADS_IMPORT/runbook обновлены
-- [ ] После завершения backfill вернуть `ADS_INCREMENTAL_INTERVAL_MINUTES=5`
-      на сервере, перезапустить market, проверить инкремент (listings) и
-      плановые обновления
+- [x] Автофинализация (17.12 02:12 UTC): `ocenka-backfill-finalize.timer`
+      (каждые 5 мин) + скрипт; при 16/16 и verify COMPLETE сам ставит
+      `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет 22 в `ADS_CATEGORIES`,
+      пересоздаёт market, ждёт incremental job, verify-after, data quality,
+      core-бэкап; state/логи — `state/finalize/`. Проверено: timer next 02:15,
+      dry-run `16/8/8/0` exit 0 (env не изменён), юнит 1 с success, mock-прогон
+      полной ветки + повторный запуск OK. Runbook §3.1
+- [ ] После завершения backfill (автофинализатор + контроль): убедиться, что
+      `finalize.env` = success, инкремент снова идёт (`ads_api_requests`
+      method=listings; категория 22), verify-after/data quality/core backup
+      есть; проверить свежий weekly full/off-host; сформировать финальный отчёт
 - [x] Иркутские квартиры завершены 22:24:59 UTC: `done`, **1 316 стр. /
       1 315 228 строк**, последний id 690 923 551; автоматически стартовала
       категория 4 (дома, Иркутск). Снимок 22:25: версий 1 889 709, listings

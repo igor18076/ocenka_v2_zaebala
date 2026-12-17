@@ -837,6 +837,17 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   Образ `ocenka/report:local` пересобран 17.12 01:45 UTC (включает миграцию
   0005; контейнер healthy, `/readyz` 200); core-бэкап после B9 01:29–01:32 UTC
   (`daily/20261217T012913Z`, 1,5 МБ, SHA OK, 6/7).
+- **Автофинализация backfill (17.12 02:12 UTC):** установлен
+  `ocenka-backfill-finalize.timer` (каждые 5 мин) + oneshot-скрипт; при 16/16
+  done и verify=COMPLETE автоматически возвращает
+  `ADS_INCREMENTAL_INTERVAL_MINUTES=5`, добавляет 22 в `ADS_CATEGORIES`,
+  пересоздаёт market, ждёт incremental job, повторяет verify, снимает data
+  quality, запускает core-бэкап и пишет `FINALIZE_STATUS=success` в
+  `state/finalize/`. Проверено: dry-run (`16/8/8/0`, exit 0, env не изменён),
+  systemd-юнит (1 с, success), mock-прогон полной ветки + повторный запуск.
+  Runbook: `docs/runbooks/ADS_BACKFILL_COMPLETION.md` §3.1. Общий проход на
+  02:12 UTC: земля 512 стр., id 451 071 295; версий всего 3 381 859; CH
+  rows=obs=3 381 859, дублей 0.
 - **TLS (18:00–18:05 UTC):** Netdata LAN HTTPS `19997` (Caddy `tls internal`,
   CA `/home/igor/ocenka-netdata-ca.crt`, HTTP 19998 сохранён); web —
   HTTP `8080` + HTTPS `8443` (Caddy `tls internal` + `default_sni`, CA
