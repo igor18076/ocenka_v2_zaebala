@@ -823,6 +823,18 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   sha 623a24ba…, 59 файлов OK. Core restore 032056Z (05:13): PASSED 6 с;
   databases 10, roles 28, spatial 8500; report alembic 0005, template_versions
   3, runs 5; core 2/8/12; market ads_versions 0, scans 16; temp удалён.
+- **Финальный снимок сессии 07:13–07:14 UTC:** `verify`: total=16, done=8,
+  running=1 (земля, 1 994 стр., ID 567 969 591), pending=7, failed=0;
+  pages=4 812, rows_received=4 807 139, прогресс **2,29%**; CH-дублей 0,
+  земля pending 0. DQ 07:13: версий 4 899 337, listings 1 470 646, extras
+  64 942, осиротевших 2 953, дублей 0; CH rows=obs=4 901 308, дублей 0;
+  земля 2 148 089 (converted 2 145 430, unverified 699, out 68, pending 0);
+  квартиры 1 725 685, дома 590 575, коммерческая 151 608, гаражи 102 130,
+  комнаты 92 702, транспорт 91 334. Health 07:14: 12/12 healthy; 4/4 ADS-
+  алерта CLEAR; таймеры active; бэкапы success; finalize Result=success;
+  штатные WARNING: disk backlog sdb 6 091,7 мс и PG cache hit ratio 50–52%
+  (нагрузка backfill; не ошибки сервисов). Off-host preflight/
+  AutoCoreFallback проверены; 5 full + 4 core архива, D: 152,3 ГБ.
 - **Дедупликация аналитики ClickHouse:** агрегаты/срезы пересобираются по
   последней строке на observation_id; исправлен ORDER BY `market_dimensions`
   (CH-миграция 0013: currency/property_type/deal_type), district добавлен в
