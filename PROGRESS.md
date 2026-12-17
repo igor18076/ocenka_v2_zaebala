@@ -485,6 +485,14 @@
   3, report_runs 5; `ocenka_core`: 2 проекта / 8 отчётов / 12 артефактов;
   `ocenka_market`: ads_versions 0 (core), scans 16; temp удалён. Т.е. core
   после 0016 восстановим и содержит B9-шаблон/миграцию.
+- **Health-check 06:40 UTC 17.12:** все 12 контейнеров healthy; 4/4
+  backfill-алерта CLEAR; таймеры active; core/full бэкапы success; finalize
+  Result=success. Штатный Netdata-WARNING по `ocenka_market` cache hit ratio
+  (58,2% при пороге 60%) — следствие интенсивной записи/большого working set
+  (PG shared_buffers 128MB, effective_cache_size 4GB, PG на HDD), не ошибка
+  сервиса; при желании — тюнинг shared_buffers/effective_cache_size отдельным
+  окном. Земля 1 818 стр., id 560 684 470; земля 1 984 372; версий 4 735 388;
+  CH 4 736 383 (в пределах страницы), дублей 0; PG 17 ГБ; HDD 22 ГБ, `/` 59 ГБ.
 - **Health-check 05:12 UTC 17.12:** все 12 контейнеров healthy; Netdata:
   WARNING/CRITICAL нет (только 3 штатных `UNDEFINED`: load_cpu_number,
   net_packets in/out); таймеры active (watch/finalize/disk-guard — каждые
