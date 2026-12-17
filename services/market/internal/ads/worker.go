@@ -942,20 +942,25 @@ func (w *Worker) rebuildAnalytics(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
-		rctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+		// На финальном объёме (210 млн строк, 51 месяц) пересборка одного
+		// месяца на HDD может занимать минуты: 2-минутного таймаута мало,
+		// иначе месяцы будут падать по таймауту на каждом 15-минутном цикле.
+		rctx, cancel := context.WithTimeout(ctx, 10*time.Minute)
+		started := time.Now()
 		n, err := w.ch.RebuildAggregates(rctx, "system", month)
 		if err != nil {
-			w.log.Warn("ads aggregates rebuild failed", "month", month.Format("2006-01"), "error", err)
+			w.log.Warn("ads aggregates rebuild failed", "month", month.Format("2006-01"), "error", err, "took", time.Since(started).Round(time.Millisecond))
 			cancel()
 			continue
 		}
 		aggRows += n
 		d, err := w.ch.RebuildDimensions(rctx, "system", month)
 		if err != nil {
-			w.log.Warn("ads dimensions rebuild failed", "month", month.Format("2006-01"), "error", err)
+			w.log.Warn("ads dimensions rebuild failed", "month", month.Format("2006-01"), "error", err, "took", time.Since(started).Round(time.Millisecond))
 		} else {
 			dimRows += d
 		}
+		w.log.Info("ads analytics month rebuilt", "month", month.Format("2006-01"), "aggregate_rows", n, "dimension_rows", d, "took", time.Since(started).Round(time.Millisecond))
 		cancel()
 	}
 	w.log.Info("ads analytics rebuilt", "months", len(months), "aggregate_rows", aggRows, "dimension_rows", dimRows)

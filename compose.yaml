@@ -18,6 +18,10 @@ services:
     image: postgis/postgis:16-3.4
     container_name: ocenka-postgres
     restart: unless-stopped
+    # ADS: shared_buffers 4GB, effective_cache_size 24GB (auto.conf).
+    # 64MB default /dev/shm мал для параллельных запросов/DSM (dynamic_shared_memory_type=posix).
+    shm_size: 1gb
+    stop_grace_period: 60s
     environment:
       POSTGRES_USER: ${POSTGRES_SUPERUSER:-ocenka_admin}
       POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?set POSTGRES_SUPERUSER_PASSWORD}

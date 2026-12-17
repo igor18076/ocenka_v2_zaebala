@@ -1,7 +1,8 @@
 // Command market — Market Data Service (порт 8083): импорт, нормализация,
 // хранение наблюдений в ClickHouse, поиск, аналитика, ML-экспорт.
 //
-// Подкоманды: serve (по умолчанию), migrate, healthcheck, geo-import, replay.
+// Подкоманды: serve (по умолчанию), migrate, healthcheck, geo-import, replay,
+// rebuild-analytics [YYYY-MM ...].
 package main
 
 import (
@@ -65,8 +66,13 @@ func main() {
 			log.Error("replay failed", "error", err)
 			os.Exit(1)
 		}
+	case "rebuild-analytics":
+		if err := runRebuildAnalytics(cfg, log, os.Args[2:]); err != nil {
+			log.Error("rebuild-analytics failed", "error", err)
+			os.Exit(1)
+		}
 	default:
-		fmt.Fprintf(os.Stderr, "usage: market [serve|migrate|healthcheck|geo-import|replay <batch_id> <tenant_id>]\n")
+		fmt.Fprintf(os.Stderr, "usage: market [serve|migrate|healthcheck|geo-import|replay <batch_id> <tenant_id>|rebuild-analytics [YYYY-MM ...]]\n")
 		os.Exit(2)
 	}
 }
@@ -320,6 +326,89 @@ func runReplay(cfg config.Config, log *slog.Logger, args []string) error {
 	svc := ingest.New(cfg, log, pg, ch, s3)
 	if err := svc.ReplayBatch(ctx, tenantID, batchID); err != nil {
 		return err
+	}
+	return nil
+}
+
+// runRebuildAnalytics — операторская пересборка месячных витрин
+// market_aggregates/market_dimensions для scope=system. Без аргументов
+// пересобирает все месяцы из ads_versions; с аргументами YYYY-MM — только
+// указанные (удобно для точечного ремонта/замера). Используется как ручной
+// fallback для финальной пересборки, если фоновый maintenance не успевает.
+func runRebuildAnalytics(cfg config.Config, log *slog.Logger, args []string) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pg, err := pgstore.Open(ctx, cfg.DBURL, 4, log)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pg.Close()
+	if err := pg.Ping(ctx); err != nil {
+		return fmt.Errorf("postgres ping: %w", err)
+	}
+
+	store := ads.NewStore(pg.Pool(), log)
+	var months []time.Time
+	if len(args) > 0 {
+		for _, a := range args {
+			m, err := time.Parse("2006-01", a)
+			if err != nil {
+				return fmt.Errorf("month %q: ожидается YYYY-MM", a)
+			}
+			months = append(months, m.UTC())
+		}
+	} else {
+		months, err = store.ADSMonths(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if len(months) == 0 {
+		return fmt.Errorf("нет месяцев для пересборки")
+	}
+
+	ch, err := chstore.Open(chstore.Options{
+		Addrs:        cfg.ClickHouseAddr,
+		Database:     cfg.ClickHouseDB,
+		User:         cfg.ClickHouseUser,
+		Password:     cfg.ClickHousePassword,
+		QueryTimeout: cfg.QueryTimeout,
+		MaxOpenConns: 4,
+	}, log)
+	if err != nil {
+		return fmt.Errorf("clickhouse: %w", err)
+	}
+	defer func() { _ = ch.Close() }()
+
+	startedAll := time.Now()
+	failed := 0
+	for _, month := range months {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		started := time.Now()
+		rctx, c := context.WithTimeout(ctx, 10*time.Minute)
+		n, err := ch.RebuildAggregates(rctx, "system", month)
+		if err != nil {
+			log.Error("analytics month rebuild failed", "month", month.Format("2006-01"), "error", err, "took", time.Since(started).Round(time.Millisecond))
+			c()
+			failed++
+			continue
+		}
+		d, err := ch.RebuildDimensions(rctx, "system", month)
+		if err != nil {
+			log.Error("analytics dimensions rebuild failed", "month", month.Format("2006-01"), "error", err, "took", time.Since(started).Round(time.Millisecond))
+			c()
+			failed++
+			continue
+		}
+		c()
+		log.Info("analytics month rebuilt", "month", month.Format("2006-01"), "aggregate_rows", n, "dimension_rows", d, "took", time.Since(started).Round(time.Millisecond))
+	}
+	log.Info("analytics rebuild finished", "months", len(months), "failed", failed, "took", time.Since(startedAll).Round(time.Millisecond))
+	if failed > 0 {
+		return fmt.Errorf("%d месяц(ев) не пересобрано", failed)
 	}
 	return nil
 }
