@@ -834,6 +834,9 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   **Остаётся:** методическая/юридическая проверка и утверждение шаблона
   владельцем (статус `requires_review`, ЭП нет); перегенерация старых final —
   только из FINALIZING по решению. Runbook: `docs/runbooks/REPORT_TEMPLATES.md`.
+  Образ `ocenka/report:local` пересобран 17.12 01:45 UTC (включает миграцию
+  0005; контейнер healthy, `/readyz` 200); core-бэкап после B9 01:29–01:32 UTC
+  (`daily/20261217T012913Z`, 1,5 МБ, SHA OK, 6/7).
 - **TLS (18:00–18:05 UTC):** Netdata LAN HTTPS `19997` (Caddy `tls internal`,
   CA `/home/igor/ocenka-netdata-ca.crt`, HTTP 19998 сохранён); web —
   HTTP `8080` + HTTPS `8443` (Caddy `tls internal` + `default_sni`, CA

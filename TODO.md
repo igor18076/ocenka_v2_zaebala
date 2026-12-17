@@ -27,6 +27,9 @@
       164 с; `ocenka_market` 31 таблица, 743 088 версий, 230 293 listings;
       `ocenka_core` 2 проекта/6 отчётов/8 артефактов; прочие БД 18/8/11/7
       таблиц; `spatial_ref_sys` 8500; temp-контейнер удалён
+- [x] Core после B9 (17.12 01:29–01:32 UTC): `daily/20261217T012913Z`, 1,5 МБ,
+      SHA OK, 6/7; включает report DB 0005 + шаблон v2; образ report
+      пересобран 01:45 UTC (0005 в образе, healthy, readyz 200)
 - [x] Автоматический daily core backup: таймер сработал 00:00:01–00:02:43 UTC
       (17.12); `daily/20261217T000001Z` 1,2 МБ, SHA OK, retention 5/7;
       `CORE_LAST_STATUS=success`; systemd-юнит вручную проверен 22:46–22:48 UTC
