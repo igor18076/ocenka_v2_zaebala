@@ -373,6 +373,22 @@
   / intelligence 11 / report 7 таблиц; roles 28, databases 10, spatial_ref_sys
   8500; temp удалён. На 02:26: земля 608 стр., id 456 736 758; версий
   3 476 138.
+- **Core-only off-host (17.12 02:43–02:44 UTC):** `pull-offhost.ps1 -CoreOnly`
+  (только с `-Encrypt`): тянет лишь daily core (~54 файла, ~1,2 МБ), weekly
+  пропускает, архивы — в `D:\ocenka-offhost\encrypted-core\` с префиксом
+  `ocenka-core-` и своей ротацией. Проверено: manual pull →
+  `ocenka-core-20261217T024351Z.tar.gz.enc` (1 179 984 Б, sha256 `79777c6f…`);
+  создана задача **`Ocenka Offhost Core`** (ежедневно 10:05 local,
+  `pull-offhost-core.cmd`, `-CoreOnly -Encrypt -KeepArchives 14`, лог
+  `pull-core.log`); тестовый запуск `LastTaskResult=0`, архив
+  `ocenka-core-20261217T024409Z.tar.gz.enc` (sha `ba2b9b93…`); next
+  2026-12-18 10:05. Weekly full task не менялся.
+  **Ёмкость (оценка, линейно от 3,42 млн версий):** PG 13 ГБ / full 2,3 ГБ
+  сейчас → к 210 млн: PG ~0,8 ТБ, full ~146 ГБ; сервер ~1,1 ТБ из 1,8 ТБ
+  (при 300 млн ~1,5 ТБ — tight); `D:` 158,5 ГБ не вместит финальный full +
+  временную копию проверки → нужен внешний диск >=500 ГБ либо стратегия
+  «server weekly full + daily core-only off-host»; core-only (~1,2 МБ×14)
+  помещается всегда. Детали — SERVER_BACKUP §6.6.1.
 - **Автофинализация backfill (17.12 02:12 UTC):** установлен
   `ocenka-backfill-finalize.timer` (каждые 5 мин) + service
   (`scripts/server/ocenka-backfill-finalize.sh`, root, oneshot). Пока план не

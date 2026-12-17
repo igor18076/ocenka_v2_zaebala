@@ -875,6 +875,15 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
   (995 087 472 Б, sha256 `ff3fa0d3…`, SHA 53+53 OK), 3 архива в D:\ocenka-offhost;
   ключ и архив на одной
   станции (ключ продублировать отдельно, архив — на внешний носитель).
+  **17.12:** off-host обновлён на full 021728Z (2 379 924 624 Б, sha
+  `a9fee94a…`, weekly 59 + daily 54 файла OK); добавлен режим `-CoreOnly`
+  (только с `-Encrypt`; daily core ~1,2 МБ в `encrypted-core/`) и задача
+  `Ocenka Offhost Core` (ежедневно 10:05 local, KeepArchives 14, тест
+  `LastTaskResult=0`, архив `ocenka-core-20261217T024409Z`, sha `ba2b9b93…`).
+  Ёмкость: к 210 млн версий оценка PG ~0,8 ТБ / full ~146 ГБ; `D:` 158,5 ГБ
+  не вместит финальный full + проверку → внешний диск >=500 ГБ либо
+  «server weekly full + daily core-only off-host»; core-only защищает
+  метаданные/шаблоны/секреты ежедневно.
 - **Хранилище:** пустой HDD 1,8 ТБ отформатирован ext4 и смонтирован
   `/mnt/ocenka-data`; PostgreSQL перенесён на HDD (`POSTGRES_DATA_DIR`),
   старый том сохранён; ClickHouse на SSD (таблицы ~240 МБ на 16:37 UTC).

@@ -15,10 +15,20 @@
   - без -Encrypt оставляет распакованные бэкапы (содержат secrets/env и
     Dex-конфиг!) — используйте только на зашифрованном томе (BitLocker/VeraCrypt);
   - ротация: -KeepArchives (для -Encrypt) или -KeepWeekly/-KeepDaily.
+  - -CoreOnly: не тянуть weekly full (который на финальном объёме ~140+ ГБ
+    не помещается на D:), а забирать только daily core (метаданные, report DB,
+    MinIO/шаблоны, секреты/конфиги, CH schema, ~2 МБ). Архивы складываются в
+    отдельный каталог encrypted-core/ с префиксом ocenka-core- и своей
+    ротацией; weekly full остаётся на сервере/внешнем носителе.
 
 .EXAMPLE
   $env:OCENKA_OFFHOST_PASSPHRASE = Read-Host -AsSecureString | ConvertFrom-SecureString -AsPlainText
   .\scripts\backup\pull-offhost.ps1 -Destination 'D:\ocenka-offhost' -Encrypt
+
+.EXAMPLE
+  # только core (лёгкая ежедневная off-host защита метаданных/секретов/шаблонов)
+  .\scripts\backup\pull-offhost.ps1 -Destination 'D:\ocenka-offhost' -CoreOnly -Encrypt `
+    -KeepArchives 14 -PassphraseFile 'C:\Users\igor1\.ocenka\offhost-passphrase.txt'
 
 .EXAMPLE
   .\scripts\backup\pull-offhost.ps1 -Destination 'E:\ocenka-offhost' -KeepWeekly 2 -KeepDaily 7
@@ -32,6 +42,7 @@ param(
     [string]$Destination = 'D:\ocenka-offhost',
     [string]$Remote = 'home',
     [switch]$Encrypt,
+    [switch]$CoreOnly,
     [int]$KeepArchives = 5,
     [int]$KeepWeekly = 2,
     [int]$KeepDaily = 7,
@@ -90,6 +101,10 @@ function Resolve-OpenSSL {
     throw 'OpenSSL не найден (нужен для -Encrypt). Укажите -OpenSSL или установите Git for Windows.'
 }
 
+if ($CoreOnly -and -not $Encrypt) {
+    throw '-CoreOnly поддерживается только с -Encrypt: core содержит secrets/env и Dex-конфиг.'
+}
+
 $clearPassphrase = $false
 if ($Encrypt -and -not $env:OCENKA_OFFHOST_PASSPHRASE) {
     if ($PassphraseFile) {
@@ -112,13 +127,16 @@ $keepLocalPlain = $false
 
 Write-Host "Off-host backup pull: $Remote -> $destRoot"
 try {
-    $weekly = Get-RemoteLatest 'weekly'
+    $weekly = if ($CoreOnly) { '' } else { Get-RemoteLatest 'weekly' }
     $daily = Get-RemoteLatest 'daily'
-    Write-Host "  latest weekly=$weekly daily=$daily"
+    Write-Host "  latest weekly=$(if ($weekly) { $weekly } else { '(CoreOnly: skipped)' }) daily=$daily"
 
     Write-Host '  packing on server (sudo tar)...'
+    $tarItems = @()
+    if ($weekly) { $tarItems += "weekly/$weekly" }
+    $tarItems += "daily/$daily"
     Invoke-Native -File 'ssh' -Arguments @('-o', 'BatchMode=yes', $Remote,
-        "sudo tar -czf $remoteTar -C $BackupRoot weekly/$weekly daily/$daily && sudo chmod 0644 $remoteTar") -What 'remote tar'
+        "sudo tar -czf $remoteTar -C $BackupRoot $($tarItems -join ' ') && sudo chmod 0644 $remoteTar") -What 'remote tar'
     try {
         Write-Host '  copying archive...'
         Invoke-Native -File 'scp' -Arguments @('-q', '-o', 'BatchMode=yes', "${Remote}:$remoteTar", $localTar) -What 'scp'
@@ -128,10 +146,12 @@ try {
 
     Write-Host '  extracting and verifying SHA256SUMS (plaintext temporary)...'
     Invoke-Native -File 'tar.exe' -Arguments @('-xzf', $localTar, '-C', $tmpRoot) -What 'tar extract'
-    $wDir = Join-Path (Join-Path $tmpRoot 'weekly') $weekly
     $dDir = Join-Path (Join-Path $tmpRoot 'daily') $daily
-    Test-Sha256Sums $wDir
     Test-Sha256Sums $dDir
+    if ($weekly) {
+        $wDir = Join-Path (Join-Path $tmpRoot 'weekly') $weekly
+        Test-Sha256Sums $wDir
+    }
 
     if ($Encrypt) {
         Write-Host '  encrypting (AES-256-CBC/PBKDF2)...'
@@ -146,21 +166,30 @@ try {
         if ($h1 -ne $h2) { throw 'Encrypted archive decryption verification failed' }
         Remove-Item -LiteralPath $decPath -Force
 
-        $encDir = Join-Path $destRoot 'encrypted'
+        $encDirName = if ($CoreOnly) { 'encrypted-core' } else { 'encrypted' }
+        $archivePrefix = if ($CoreOnly) { 'ocenka-core' } else { 'ocenka-backup' }
+        $modeText = if ($CoreOnly) { 'core-only (daily only; no weekly full)' } else { 'weekly full + daily core' }
+        $verifText = if ($weekly) {
+            'SHA256SUMS ok for weekly and daily before encryption; decrypt roundtrip hash ok'
+        } else {
+            'SHA256SUMS ok for daily (CoreOnly) before encryption; decrypt roundtrip hash ok'
+        }
+        $encDir = Join-Path $destRoot $encDirName
         New-Item -ItemType Directory -Path $encDir -Force | Out-Null
-        $finalEnc = Join-Path $encDir "ocenka-backup-$stamp.tar.gz.enc"
+        $finalEnc = Join-Path $encDir "$archivePrefix-$stamp.tar.gz.enc"
         Move-Item -LiteralPath $encPath -Destination $finalEnc -Force
         $encHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $finalEnc).Hash.ToLowerInvariant()
         Set-Content -LiteralPath "$finalEnc.sha256" -Value "$encHash  $(Split-Path $finalEnc -Leaf)" -Encoding ASCII
         $info = @(
             "timestamp_utc=$stamp",
             "remote=$Remote",
+            "mode=$modeText",
             "weekly=$weekly",
             "daily=$daily",
             "archive=$(Split-Path $finalEnc -Leaf)",
             "sha256=$encHash",
             "encryption=AES-256-CBC/PBKDF2-200000 (OpenSSL)",
-            "verification=SHA256SUMS ok for weekly and daily before encryption; decrypt roundtrip hash ok",
+            "verification=$verifText",
             "decrypt=openssl enc -d -aes-256-cbc -pbkdf2 -iter 200000 -in <file>.enc -out backup.tar.gz",
             "extract=tar -xzf backup.tar.gz",
             "warning=passphrase is not stored here; keep it separately from this archive"
@@ -169,7 +198,7 @@ try {
         Write-Host "  stored encrypted archive: $finalEnc"
         Write-Host "  sha256=$encHash"
 
-        $old = Get-ChildItem -LiteralPath $encDir -Filter 'ocenka-backup-*.tar.gz.enc' -File | Sort-Object Name -Descending
+        $old = Get-ChildItem -LiteralPath $encDir -Filter "$archivePrefix-*.tar.gz.enc" -File | Sort-Object Name -Descending
         if ($old.Count -gt $KeepArchives) {
             $old | Select-Object -Skip $KeepArchives | ForEach-Object {
                 Remove-Item -LiteralPath $_.FullName -Force

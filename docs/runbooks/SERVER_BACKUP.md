@@ -557,6 +557,35 @@ LogonType=Interactive (запуск при входе пользователя; 
   отдельно от архива. Скрипт не заменяет off-site (географически удалённую)
   копию; для этого нужен внешний носитель/облако.
 
+### 6.6.1. Core-only off-host (с 17.12) и ёмкость на финальном объёме
+
+Полный off-host архив растёт вместе с ADS; на финальном объёме он не поместится
+на `D:` (свободно 158,5 ГБ). Поэтому добавлен режим **`-CoreOnly`** (только с
+`-Encrypt`): тянет лишь последний **daily core** (метаданные, report DB,
+MinIO/шаблоны, секреты/конфиги, CH schema; ~54 файла, ~1,2 МБ), weekly full
+пропускается; архивы складываются в `encrypted-core/` с префиксом
+`ocenka-core-` и отдельной ротацией. Weekly full остаётся на сервере
+(2 копии) и для внешнего носителя.
+
+- Проверено 17.12: manual core-only pull → `encrypted-core/ocenka-core-20261217T024351Z.tar.gz.enc`
+  (1 179 984 Б, sha256 `79777c6f…`; daily `20261217T012913Z` — 54 файла OK);
+- Task Scheduler `Ocenka Offhost Core` создан 10:44 local: ежедневно 10:05
+  (после server core 00:00 UTC = 08:00 Irkutsk), `pull-offhost-core.cmd`
+  (`-CoreOnly -Encrypt -KeepArchives 14`), лог `D:\ocenka-offhost\pull-core.log`,
+  interactive/StartWhenAvailable; тестовый запуск `LastTaskResult=0`, архив
+  `ocenka-core-20261217T024409Z.tar.gz.enc` (1 179 984 Б, sha256 `ba2b9b93…`);
+  следующий запуск 2026-12-18 10:05. Full-task `Ocenka Offhost Backup`
+  (вс 10:00) не менялся.
+- **Оценка ёмкости (линейно от 3,42 млн версий, 17.12 — ориентир, не гарантия):**
+  - сейчас: PG 13 ГБ, full dump 2 411 907 252 Б, full-архив 2 379 924 624 Б;
+  - к 210 млн версий: PG ~0,8 ТБ; full dump/архив ~146 ГБ; сервер: PG ~0,8 ТБ +
+    2 weekly full ~0,3 ТБ ≈ 1,1 ТБ из 1,8 ТБ (при фактическом объёме 300 млн —
+    ~1,5 ТБ, tight; следить за preflight/disk-guard);
+  - `D:` 158,5 ГБ: финальный full-архив ~146 ГБ + временная копия при проверке
+    (~146 ГБ) не помещаются. Для финальных full-копий нужен внешний диск
+    (>=500 ГБ) либо стратегия «server weekly full + daily core-only off-host»;
+    core-only архивы (~1,2 МБ × 14) помещаются всегда.
+
 ## 7. ADS backfill, ETA и влияние на бэкапы
 
 - Прогресс: `ads_backfill_scans` (SQL) и админ-панель «Администрирование →

@@ -197,15 +197,25 @@
   16 сканов; core 2/8/12; control 18 / valuation 8 / intelligence 11 /
   report 7 таблиц; roles 28, databases 10, spatial 8500; temp удалён).
   Ранее core 21:03–21:04 — 3/7.
-- **Off-host:** `scripts/backup/pull-offhost.ps1` (weekly+daily, SHA256SUMS,
-  AES-256-CBC/PBKDF2, проверка расшифровки, ротация); Task Scheduler
-  `Ocenka Offhost Backup` (вс 10:00 местного, interactive, лог
-  `D:\ocenka-offhost\pull.log`). Копии: 18:31/18:40 (505 МБ) и **21:28
-  (995 087 472 Б, sha `ff3fa0d3…`, full 21:05 + core 21:03, SHA 53+53 OK)**;
-  ключ — `C:\Users\igor1\.ocenka\offhost-passphrase.txt` (ACL user/SYSTEM/
+- **Off-host:** `scripts/backup/pull-offhost.ps1` (SHA256SUMS,
+  AES-256-CBC/PBKDF2, проверка расшифровки, ротация). Task Scheduler:
+  `Ocenka Offhost Backup` (вс 10:00, weekly full+daily core, KeepArchives 5,
+  `pull.log`) и **`Ocenka Offhost Core`** (ежедневно 10:05, `-CoreOnly`,
+  только daily core ~1,2 МБ, `encrypted-core/`, KeepArchives 14, `pull-core.log`,
+  создана 17.12 10:44 local; тест `LastTaskResult=0`). Копии full: 18:31/18:40
+  (505 МБ), 21:28 (995 МБ), **02:26 — 2 379 924 624 Б, sha `a9fee94a…`**
+  (weekly 021728Z + daily 012913Z, SHA 59+54 OK; включает B9); core-only:
+  `ocenka-core-20261217T024351Z` (`79777c6f…`) и `…024409Z` (`ba2b9b93…`).
+  Ключ — `C:\Users\igor1\.ocenka\offhost-passphrase.txt` (ACL user/SYSTEM/
   Admins, вне git); восстановление из архива по README проверено 18:46 UTC.
+  **Ёмкость (оценка):** при 3,42 млн версий PG 13 ГБ / full dump 2,41 ГБ /
+  архив 2,38 ГБ; линейно к 210 млн — PG ~0,8 ТБ, full ~146 ГБ; сервер
+  ~1,1 ТБ из 1,8 ТБ (при 300 млн ~1,5 ТБ — tight); `D:` 158,5 ГБ не вместит
+  финальный full + временную копию проверки (~2×146 ГБ) → нужен внешний диск
+  >=500 ГБ либо стратегия «server weekly full + daily core-only off-host».
 - Ограничения: RPO ADS ≤7 дней; CH — проекция (не бэкапится); off-host копии и
-  ключ на одной станции; внешний/off-site носитель пока не заведён.
+  ключ на одной станции; внешний/off-site носитель для финальных full пока не
+  заведён (core-only ежедневно защищает метаданные/шаблоны/секреты).
 - Детали: `docs/runbooks/SERVER_BACKUP.md`.
 
 ## 7. Мониторинг и алерты
@@ -269,9 +279,12 @@
    владельцем, решение о перегенерации старых final-отчётов.
 5. **Аренда:** при необходимости — отдельная нормализация сутки/месяц и
    пересмотр порога rent PPM (потребует переработки ~540 тыс. версий).
-6. **Off-host:** продублировать ключ отдельно от архива, вынести архив на
-   внешний носитель/off-site; при необходимости — задача с паролем Windows
-   для режима «вне зависимости от входа».
+6. **Off-host:** ежедневный core-only уже настроен (`Ocenka Offhost Core`);
+   для финальных full-копий нужен внешний диск >=500 ГБ (D: 158,5 ГБ не
+   вместит ~146 ГБ архив + проверку) либо стратегия «server weekly full +
+   daily core-only off-host»; продублировать ключ отдельно от архива; при
+   необходимости — задача с паролем Windows для режима «вне зависимости от
+   входа».
 7. **Мелкое:** `year_built` из описаний (низкий потенциал), аномальные мелкие
    «м²»-участки, `condition` отсутствует; внешний TLS/ACME/VPN — при
    необходимости внешнего доступа.
