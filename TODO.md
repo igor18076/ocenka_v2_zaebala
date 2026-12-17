@@ -90,6 +90,9 @@
       `Ocenka Offhost Core` (ежедневно 10:05 local, KeepArchives 14,
       pull-core.log); тестовый запуск LastTaskResult=0, архив 024409Z
       (sha ba2b9b93…); next 2026-12-18 10:05; weekly full task не менялся
+- [x] Full-mode regression после CoreOnly (17.12 02:49 UTC): pull weekly+daily —
+      SHA 59+54 OK; архив 024914Z (2 379 924 624 Б, sha 99a7482d…); 5 full +
+      2 core архива, D: 156,2 ГБ свободно
 - [x] Core-only restore test (17.12): архив 024409Z расшифрован, SHA 54/54,
       PG restore 7 с; report alembic 0005 + template v2; core 2/8/12; market
       31 таблица / 16 сканов / ADS bulk 0; minio-data.tar.gz содержит
