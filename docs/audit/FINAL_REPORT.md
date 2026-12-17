@@ -521,6 +521,16 @@
 - **PG-миграция 0010 + FK-индекс:** `ads_versions(listing_id)` создан
   concurrently (12 с, 96 МБ); миграция `0010_ads_versions_listing_idx`
   применена; каскадное удаление перестало сканировать всю таблицу.
+- **Устранены тяжёлые сканы, блокировавшие backfill:** после PG-тюнинга/
+  restore `renormalizeBatch` (OR с `normalization_version < 5`) и
+  `updateBackfillUpper` (`MAX(provider_id::bigint)` + regex) ушли в
+  параллельный seq scan 6,8 млн строк (10+ мин; backfill встал 13:43–13:54).
+  Запросы завершены; `updateBackfillUpper` → `MAX(provider_id::numeric)` +
+  частичный индекс **миграция 0011** (`ads_versions_provider_num_idx`,
+  CONCURRENTLY; план 0,128 мс); `renormalizeBatch` разбит на 3 селективные
+  `UNION ALL`-ветки + 60 с timeout (0 строк при завершённом repair). Образ
+  пересобран/развёрнут 13:56 UTC (`7b0cd523`); backfill продолжился,
+  stall=0. Без этого на 210 млн строк сканы были бы неприемлемы.
 - **CH migrate:** checksum 0016 приведён к repo LF-версии (8472a113…);
   `market migrate` — PG 0 pending, CH 0 pending, complete.
 - **Осиротевшие listings:** 2 939 строк экспортированы в
@@ -532,18 +542,22 @@
   `ocenka-backup-20261217T132219Z` 3 683 807 840 Б, SHA256 `b8dacabe…`,
   59+59 OK (preflight 3,5 ГБ → 16,6 ГБ, free 152,3 ГБ; 5 full + 4 core;
   `D:` 149,8 ГБ). Core restore 130634Z — **PASSED 7 с** (alembic 0005,
-  templates 3, runs 5; core 2/8/12; scans 16; ADS bulk 0). Full restore
-  125256Z (6,7 млн версий) — запущен 13:28 UTC, результат дополняется.
+  templates 3, runs 5; core 2/8/12; scans 16; ADS bulk 0). **Full restore
+  125256Z — PASSED, 1 173 с** (13:28:53–13:48:39 UTC): 6 527 466 версий,
+  1 806 881 listings, 2 939 orphans (снимок бэкапа до очистки), 16 сканов,
+  8 категорий; report alembic 0005; core 2/8/12; temp-контейнер удалён.
 
-### 12.2. Состояние (13:31 UTC)
-- Версий **6 763 885**; земля **3 964 468**; listings 1 852 757; CH
-  rows=obs=6 763 885, дублей 0; земля **3 836 стр.**, id 588 521 099.
-- `verify` 13:24: done=8/16, running=1, pending=7, failed=0; progress 3,15%;
-  земля pending 0 (v5 3 854 590, old converted 72 186, converted 3 914 660,
-  unverified 5 512); CH-дублей 0; агрегаты/срезы 51/51.
-- 12/12 контейнеров healthy; 5/5 ADS-алертов CLEAR; WARNING только
-  `disk_backlog.sdb` (~6,5 с под I/O бэкапа/backfill); core/full success;
-  finalize `Result=success`.
+### 12.2. Состояние (13:59 UTC)
+- Версий **6 876 291**; земля **4 076 874**; listings 1 884 325; CH
+  rows=obs=6 876 489, дублей 0; земля **3 950 стр.**, id 589 296 425.
+- `verify` 13:24: done=8/16, running=1, pending=7, failed=0; watcher 13:59:
+  progress **3,23%**, done=8/16, failed=0, **stall=0**; земля pending 0 (v5
+  3 854 590, old converted 72 186, converted 3 914 660, unverified 5 512);
+  CH-дублей 0; агрегаты/срезы 51/51.
+- 12/12 контейнеров healthy; 5/5 ADS-алертов CLEAR; WARNING — `disk_backlog`
+  sdb (~6,3 с под I/O бэкапа/restore/backfill; PG cache-warning нет);
+  core/full success; finalize `Result=success`; `market migrate` чистый
+  (PG 0/CH 0).
 - ETA: земля ~1–1,5 суток; общая оценка ~4–8 недель (плотность ~8–12 тыс.
   ID/стр., уточняется).
 

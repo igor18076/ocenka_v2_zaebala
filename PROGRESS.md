@@ -1103,3 +1103,49 @@
   методическая/юридическая проверка B9 и перегенерация старых final; аренда
   (сутки/месяц) — отдельная методология; `year_built`; наблюдение disk_backlog
   под нагрузкой.
+
+## 17.12 13:48–13:55 UTC — full restore PASSED и финальное состояние
+
+- **Full restore `weekly/20261217T125256Z` — PASSED, 1 173 с**
+  (13:28:53–13:48:39 UTC; dump 3 735 673 981 Б): 6 527 466 версий,
+  1 806 881 listings, **2 939 orphans** (снимок бэкапа до очистки), 16 сканов,
+  8 категорий; `ocenka_report`: alembic 0005; `ocenka_core`: 2/8/12;
+  temp-контейнер удалён. Core restore `130634Z` — PASSED 7 с (см. выше).
+- **Состояние 13:51 UTC:** версий **6 858 876**; земля **4 059 459**;
+  listings 1 879 613; CH rows=obs=**6 858 876**, дублей 0; земля **3 933 стр.**,
+  id 589 190 696; watcher: active=1, progress 3,22%, done=8/16, failed=0,
+  stall кратковременно 510 с (I/O full restore; порог 1800 с не достигнут);
+  12/12 healthy; 5/5 ADS-алертов CLEAR; WARNING — временный disk_backlog dm-0
+  ~10 с под restore; sdb-бэклог после бэкапа снижался; PG cache-warning нет;
+  core/full success; finalize `Result=success`; HDD 33 ГБ / 1,8 ТБ (2%),
+  `/` 85 ГБ / 466 ГБ (20%, Docker-слои/restore). Off-host: 5 full + 4 core,
+  `D:` 149,8 ГБ.
+- **Остаётся только владельцу/вне кода:** внешний диск >=500–600 ГБ и
+  дублирование ключа; B9 — методическая/юридическая проверка и утверждение,
+  перегенерация старых final; аренда — отдельная методология сутки/месяц;
+  `year_built`; финальная версия отчёта после 16/16 + автофинализации.
+
+## 17.12 13:55–14:00 UTC — устранены тяжёлые сканы, блокировавшие backfill
+
+- После PG-тюнинга/бэкапа/restore обнаружено: `renormalizeBatch` (OR с
+  `normalization_version < 5`) и `updateBackfillUpper` (`MAX(provider_id::bigint)`
+  с regex) делали параллельный seq scan 6,8 млн строк на HDD (10+ мин);
+  backfill встал на 13:43–13:54 (страница 3 933, stall 510–555 с, порог 30 мин
+  не достигнут). Зависшие запросы завершены; backfill продолжился.
+- **Оптимизация:** `updateBackfillUpper` → `MAX(provider_id::numeric)` +
+  частичный функциональный индекс `ads_versions_provider_num_idx`
+  (миграция **0011**, CONCURRENTLY); план — Index Scan Backward, **0,128 мс**
+  (было полное сканирование). `renormalizeBatch` разбит на 3 селективные
+  ветки `UNION ALL` (land v<3; land v3/v4 с unverified; non-land v<2) +
+  `60s` timeout; при завершённом land-repair возвращает 0 строк без полного
+  скана. Go-тесты market — OK; образ пересобран/развёрнут 13:56 UTC
+  (`7b0cd523`); `market migrate` применил 0011.
+- **Состояние 13:59 UTC:** земля **3 950 стр.**, id 589 296 425; версий
+  **6 876 291**; земля **4 076 874**; listings 1 884 325; CH rows=obs=
+  6 876 489, дублей 0; watcher: active=1, progress **3,23%**, done=8/16,
+  failed=0, **stall=0**; 5/5 ADS-алертов CLEAR; 12/12 healthy; WARNING только
+  disk_backlog sdb (~6,3 с под I/O бэкапа/restore/backfill); PG cache-warning
+  нет; full/core restore — PASSED (см. выше); orphans 0; агрегаты/срезы 51/51.
+- **ETA:** земля ~1,5–2 суток; общая — ~4–8 недель. Остаётся владельцу:
+  внешний диск >=500–600 ГБ + дублирование ключа; B9-утверждение/старые final;
+  аренда; `year_built`; финальный отчёт после 16/16 и автофинализации.

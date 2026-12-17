@@ -496,7 +496,7 @@ ocenka_admin` требует инициализировать временный
 | manual core backup (13:06–13:12 UTC 17.12) | success, **5 мин 41 с**; `daily/20261217T130634Z` — 59 файлов, pg dump 332 922 Б; daily 7/7; SHA OK |
 | off-host full+core 13:22 UTC 17.12 | preflight weekly 3,5 ГБ → required 16,6 ГБ, free 152,3 ГБ; SHA 59+59 OK; архив `ocenka-backup-20261217T132219Z` — **3 683 807 840 Б**, sha256 `b8dacabe…`; pruned 212824Z; 5 full + 4 core; `D:` 149,8 ГБ |
 | core restore temp PG (daily 130634Z, 13:28 UTC) | **PASSED, 7 с**; report alembic 0005, templates 3, runs 5; core 2/8/12; market listings/versions 0, scans 16; temp удалён |
-| full restore temp PG (full 125256Z, 13:28 UTC) | **в процессе на 13:35 UTC** (6,7 млн версий, 3,74 ГБ dump); результат — в FINAL_REPORT §12/README-RESTORE |
+| **full restore temp PG (full 125256Z, 13:28–13:48 UTC)** | **PASSED, 1 173 с**; dump 3 735 673 981 Б; 6 527 466 версий, 1 806 881 listings, 2 939 orphans (снимок до очистки), 16 сканов, 8 категорий; report alembic 0005; core 2/8/12; temp-контейнер удалён |
 | `sha256sum -c` / `gzip -t` | OK для core и full |
 | CH data backup | не выполняется по дизайну; только schema; restore данных не тестировался |
 | MinIO | архив целостен; полный restore не тестировался |

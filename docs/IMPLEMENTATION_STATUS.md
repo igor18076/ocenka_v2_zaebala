@@ -1037,3 +1037,23 @@ LA по факту: LA10/LA11/LA12/LA13/LA14/LA19/LA20 — подтвержде�
 - **Остаётся владельцу:** внешний диск >=500–600 ГБ + дублирование ключа;
   B9-утверждение/перегенерация старых final; аренда; `year_built`; финальный
   отчёт после 16/16 и автофинализации.
+
+- **Full restore 125256Z — PASSED 1 173 с** (13:28:53–13:48:39 UTC): 6 527 466
+  версий, 1 806 881 listings, 2 939 orphans (снимок до очистки), 16 сканов,
+  8 категорий; report alembic 0005; core 2/8/12; temp-контейнер удалён.
+  Состояние 13:51–13:55: 6 858 876 версий; земля 4 059 459; listings 1 879 613;
+  CH rows=obs=6 858 876, дублей 0; земля 3 933 стр., ID 589 190 696; 12/12
+  healthy; 5/5 ADS-алертов CLEAR; WARNING — временный disk_backlog под restore;
+  PG cache-warning нет; off-host 5 full + 4 core, D: 149,8 ГБ; full/core restore
+  подтверждены.
+
+- **Query hardening (13:56 UTC):** после PG-тюнинга/restore `renormalizeBatch`
+  и `updateBackfillUpper` ушли в параллельный seq scan 6,8 млн строк (10+ мин;
+  backfill встал 13:43–13:54). Исправлено: `updateBackfillUpper` —
+  `MAX(provider_id::numeric)` + частичный индекс `ads_versions_provider_num_idx`
+  (миграция 0011; план 0,128 мс); `renormalizeBatch` — 3 селективные
+  `UNION ALL`-ветки + 60 с timeout; образ `7b0cd523`; backfill продолжился
+  (3 950 стр. на 13:59, stall=0). Full restore 125256Z — PASSED 1 173 с;
+  core restore 130634Z — PASSED 7 с. Состояние 14:00: 6 876 291 версия;
+  земля 4 076 874; listings 1 884 325; CH rows=obs=6 876 489, дублей 0;
+  5/5 ADS-алертов CLEAR; 12/12 healthy; WARNING только disk_backlog sdb.

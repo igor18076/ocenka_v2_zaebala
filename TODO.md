@@ -1,17 +1,19 @@
 # TODO — сервер, полная выгрузка ADS и развитие оценки
 
-> **Статус 17.12 13:35 UTC:** иркутский проход завершён 8/8; идёт общий проход
-> по регионам — земля running (3 836 стр., ID 588,5 млн); версий 6 763 885;
-> земля 3 964 468; listings 1 852 757; CH rows=obs=6 763 885, дублей 0;
+> **Статус 17.12 14:00 UTC:** иркутский проход завершён 8/8; идёт общий проход
+> по регионам — земля running (3 950 стр., ID 589,3 млн); версий 6 876 291;
+> земля 4 076 874; listings 1 884 325; CH rows=obs=6 876 489, дублей 0;
 > `verify` 13:24: done=8/16, running=1, pending=7, failed=0, прогресс 3,15%;
-> земля pending 0, unverified 5 512; **агрегаты/срезы 51/51**; **orphans 0**
-> (2 939 архивированы и удалены); **PG-тюнинг** (4GB/24GB/16MB/1GB) и
-> **FK-индекс** применены; market image с `rebuild-analytics` CLI и таймаутом
-> 10 мин; свежие full `125256Z` / core `130634Z` / off-host `132219Z`;
-> core restore 130634Z — PASSED 7 с; 5/5 ADS-алертов CLEAR; ETA земли
-> ~1–1,5 суток, общая — ~4–8 недель. Остаётся владельцу: внешний диск
-> >=500–600 ГБ + ключ, B9-утверждение/старые final, аренда, `year_built`;
-> full restore 125256Z — в процессе/результат в FINAL_REPORT §12. Сводка:
+> watcher 13:59: progress 3,23%, stall=0; **агрегаты/срезы 51/51**;
+> **orphans 0** (2 939 архивированы и удалены); **PG-тюнинг**, **FK-индекс
+> 0010**, **provider-индекс 0011** и оптимизация тяжёлых запросов worker'а
+> применены; market image с `rebuild-analytics` CLI и таймаутом 10 мин;
+> fresh full `125256Z` / core `130634Z` / off-host `132219Z`;
+> **full restore 125256Z — PASSED 1 173 с**; core restore 130634Z — PASSED 7 с;
+> 5/5 ADS-алертов CLEAR; 12/12 healthy; WARNING только disk_backlog sdb;
+> ETA земли ~1,5–2 суток, общая — ~4–8 недель. Остаётся владельцу: внешний
+> диск >=500–600 ГБ + ключ, B9-утверждение/старые final, аренда, `year_built`;
+> финальный отчёт после 16/16 и автофинализации. Сводка:
 > [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md) (§12), runbook —
 > `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
 
@@ -237,6 +239,11 @@
       12 с, 96 МБ); CH 0016 checksum приведён к repo LF; `market migrate` чистый
 - [x] Orphan listings: 2 939 экспортированы (`state/orphans/…130436Z.csv`,
       SHA256 `d6ce557c…`) и удалены после fresh full+core; orphans=0
+- [x] Query hardening (13:56 UTC): `updateBackfillUpper` →
+      `MAX(provider_id::numeric)` + частичный индекс `ads_versions_provider_num_idx`
+      (миграция 0011; 0,128 мс вместо seq scan); `renormalizeBatch` → 3
+      селективные `UNION ALL`-ветки + 60 с timeout; backfill после
+      восстановления — stall=0 (3 950 стр. на 13:59); образ `7b0cd523`
 - [x] RPO: full `20261217T125256Z` (dump 3 735 673 981 Б, 12 мин 33 с),
       core `20261217T130634Z`, off-host `132219Z` (3 683 807 840 Б, sha
       `b8dacabe…`, 59+59 OK); core restore 130634Z — PASSED 7 с; full restore

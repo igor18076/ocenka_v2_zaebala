@@ -261,3 +261,12 @@ CH checksum 0016 приведён к repo LF; `market migrate` чистый.
   `ocenka-backfill-finalize.timer` (§3.1) ждёт `verify=COMPLETE`, возвращает
   инкремент, проверяет incremental, снимает data quality и делает core-бэкап;
   остаётся проконтролировать свежий weekly full/off-host и финальный отчёт.
+
+**Query hardening (13:56 UTC):** тяжёлые сканы worker'а (`renormalizeBatch`,
+`updateBackfillUpper`) блокировали backfill на 6,8 млн строк; теперь
+`updateBackfillUpper` использует `MAX(provider_id::numeric)` + частичный
+индекс `ads_versions_provider_num_idx` (миграция 0011; 0,128 мс),
+`renormalizeBatch` — селективные `UNION ALL` + 60 с timeout. При 210 млн строк
+это критично; при зависании смотреть `pg_stat_activity` и алерт stall.
+**PG-тюнинг:** `shared_buffers=4GB`, `effective_cache_size=24GB`, `work_mem=16MB`,
+`maintenance_work_mem=1GB`, `max_wal_size=4GB`, `checkpoint_timeout=15min`.

@@ -991,3 +991,13 @@ cd /opt/ocenka && docker compose logs -f --tail=100 core
 - **Бэкапы:** full `125256Z` (dump 3 735 673 981 Б, 12 мин 33 с), core
   `130634Z`, off-host `132219Z` (3 683 807 840 Б, sha `b8dacabe…`);
   core restore 130634Z — PASSED 7 с; full restore 125256Z — см. FINAL_REPORT §12.
+
+- **Query hardening (13:55–13:59 UTC):** после PG-тюнинга/restore
+  `renormalizeBatch` и `updateBackfillUpper` ушли в параллельный seq scan
+  ads_versions (10+ мин; backfill встал 13:43–13:54). Исправлено:
+  `updateBackfillUpper` — `MAX(provider_id::numeric)` + частичный индекс
+  `ads_versions_provider_num_idx` (миграция **0011**, CONCURRENTLY; план
+  0,128 мс); `renormalizeBatch` — 3 селективные `UNION ALL`-ветки + 60 с
+  timeout; образ 13:56 UTC (`7b0cd523`); backfill продолжился (3 950 стр. на
+  13:59, stall=0). Полный restore 125256Z — PASSED 1 173 с; core restore
+  130634Z — PASSED 7 с.
