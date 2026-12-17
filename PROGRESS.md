@@ -1149,3 +1149,139 @@
 - **ETA:** земля ~1,5–2 суток; общая — ~4–8 недель. Остаётся владельцу:
   внешний диск >=500–600 ГБ + дублирование ключа; B9-утверждение/старые final;
   аренда; `year_built`; финальный отчёт после 16/16 и автофинализации.
+
+## 17.12 14:00–18:30 UTC — orphan fix, rooms-аналоги, PG↔CH, ёмкость/алерты, perf, UX/Playwright
+
+### 1. Осиротевшие listings: первопричина устранена
+- Причина: checkfeed `UpsertChecks` вставлял `ads_listings` для каждого неизвестного
+  объявления (`INSERT ... ON CONFLICT`), а версия не приходила → orphan. Всплеск 14:18 UTC:
+  +2 442 orphan (source 6 — 1 657, 3 — 775, 5 — 10).
+- Исправлено: `services/market/internal/ads/persist.go` — для неизвестного avitoid
+  сохраняется только `ads_actual_checks` с `listing_id=NULL`, listing не создаётся;
+  для существующего — связывается и обновляется `last_check_at`.
+- Интеграционный тест `services/market/internal/ads/persist_checks_test.go`
+  (`TestUpsertChecksNoOrphanListing`, gated `OCENKA_TEST_DB_URL`) на серверной БД — PASS 0.60 с;
+  тестовые строки удалены.
+- Очистка: `scripts/server/ocenka-cleanup-orphans.sh` — экспорт CSV+SHA и удаление только
+  listings без versions/extras (checks ON DELETE SET NULL). 17:44 UTC удалено 2 442;
+  CSV `orphans-20261217T174426Z.csv`, SHA256 `4dd72a41f38bf529d9111a18d93090749d388cd8ca4ef25b493f83cfb745cb8a`;
+  до этого 13:04 — 2 939 (CSV SHA `d6ce557c…`).
+- `ocenka-backfill-verify.sh` дополнен FAIL при orphans/extras без версий; 18:29 UTC:
+  `orphans=0; extras без версий=0` OK. Следующий плановый checkfeed ~20:18 UTC —
+  наблюдение после него (код исправлен, интеграционный тест зелёный; до 20:18 повтор не проверен).
+
+### 2. Подбор аналогов и автоматическая оценка (rooms и др.)
+- `baseline-v2`: компонент `rooms` (вес 0.12, `1/(1+|diff|)`, `rooms_mode=exact`) при наличии
+  rooms у subject и кандидата; без rooms — прежние 4 компонента; unit-тесты.
+- Candidate payload/contract: `rooms, floor, floors_total, year_built, wall_material, condition,
+  quality_score, quality_flags`; core передаёт attributes `rooms/floor/floors_total` и поля
+  `year_built/wall_material/condition`; Go-тесты search/queue/core — зелёные.
+- UI `ProjectComparables`: rooms/floor/year/walls/condition с русскими подписями.
+- Реальный E2E (core→market→reviewer→valuation): проект `4d223b95-775c-4e47-af29-5b2c459f7665`
+  (архив): 20 кандидатов, 19 без subject, rooms известны 19, 2-комн. 17, топ-10 — 8×2-комн.;
+  deal_type=sale 100% (0 rent); baseline-v2 19/19, rooms_mode=exact 19/19, floor 19/19;
+  reviewer 3 approve / 17 reject → CALCULATING; расчёт `comparative.real_estate.v1`:
+  **25 090 526 ₽**, rows_used=3, rows_excluded=0, status=computed. 3 тестовых проекта
+  CHECK-ROOMS переведены в ARCHIVED.
+
+### 3. Согласованность PostgreSQL ↔ ClickHouse — PASS
+Отчёт `docs/audit/PG_CH_CONSISTENCY_20261217.md`, скрипт `scripts/server/ocenka-pg-ch-consistency.sh`
+(`RESULT: PASS`, exit 0, 18:22:25 UTC, только чтение):
+- PG versions **8 623 982** = CH FINAL rows **8 623 982** = uniq observation_id, diff 0;
+  listings PG 2 392 256 vs CH uniq 2 391 896, diff −360 при допуске 2 267 (in-flight страница +
+  дрейф 106,76 верс/с × 2,5 с).
+- дубли PG 0; CH FINAL observation_id 0; orphans listings 0; extras без версии/листинга 0;
+  версий без листинга 0; домены/типы — все diff 0 (real_estate 8 535 637; vehicle 91 332;
+  land 5 827 554; apartment 1 756 390; …).
+- выборки PG→CH 200/200 (obs+listing_id), CH→PG 200/200 (версия/листинг/хеш); 50 новейших
+  PG-строк ещё не в CH (page lag); CH физ. дублей до merge 78 342 (0,9%) — FINAL схлопывает.
+- удалённые орфаны (5 381 ключ из 2 CSV): 29 физ. строк / 3 listing_id в CH — все 3 законно
+  пересозданы (есть версии PG), остатков без версий 0.
+- **Дефект (не исправлялся):** `POST /internal/v1/analytics` для vehicle 3 раза HTTP 500 (~2,6 с;
+  18:10–18:12 UTC), CH `Broken pipe while writing to socket`; похоже на транзиентную проблему
+  соединения/нагрузки, не данные; аналитика vehicle в этом прогоне не проверена. Также в окне
+  были 500 `/analytics/districts` и `/ads/overview`.
+
+### 4. Ёмкость дисков до 210 млн — SAFE=1; узкое место `/`
+`docs/audit/CAPACITY_FORECAST_20261217.md`, скрипт `scripts/server/ocenka-capacity-forecast.sh`,
+state `/mnt/ocenka-data/backups/ocenka/state/capacity-forecast.env` (0600, 18:20:39 UTC):
+- 210M: PG 728.5 GiB; full 111.93 GiB (2 weekly 223.9); CH volume 270.4 GiB; HDD **52.08%**
+  (peak 58.18%), free **878.3 GiB**, preflight 189.9; `/` **75.79%** (после очистки
+  Docker reclaimable 65.34 GiB → **61.76%**).
+- `/` — ограничитель: 85% на `/` без очистки ~**244.5M**, после очистки ~**297M**;
+  250M → `/` 86.47% SAFE=0; 300M → `/` 99.83%. HDD 85%: steady ~343.8M, peak full ~307.4M,
+  preflight ~343.0M. Off-host D: 150.3 GiB free не вместит full (5×~112 ≈ 560 GiB) →
+  `-AutoCoreFallback`/CoreOnly или внешний диск ≥500–600 ГБ (владелец).
+- **Очистка Docker не выполнялась**; данные не удалялись. Запас до 85% по `/` ~43 GiB,
+  очистку/расширение нужно сделать до ~220–240M.
+
+### 5. Ранние предупреждения о нехватке места — реализованы и проверены
+- `ocenka-disk-guard.sh`: ранние WARNING 70/80% (cooldown 6 ч), forecast WARNING при SAFE=0,
+  HDD/peak >85% или `/` >75%; StatsD gauges `ocenka.disk.*` / `ocenka.capacity.*`.
+  Синтетический тест (dry-run, temp state): 5 предупреждений (4 порога + forecast), повтор
+  в пределах cooldown не добавил строк (5→5).
+- `ocenka-capacity.health.conf` — 6 Netdata alarms: disk early root/hdd 70/85; HDD forecast
+  210M 85/95; peak 85/95; root forecast 210M **75/85**; unsafe 210M. Установлены и
+  загружены 6/6 (ASCII-текст; кириллица в info не загружалась — заменили на English).
+- Установлены `ocenka-capacity-forecast.service/.timer` (hourly; первый запуск 10,7 с, exit 0),
+  `ocenka-disk-guard.timer` (5 мин). 18:29 UTC: `ocenka_capacity_forecast_root_210m` =
+  **WARNING 75.79** (ожидаемое раннее предупреждение по `/`), остальные 5 capacity —
+  CLEAR; ADS-алерты 7/7 (включая import_paused, queue_failed) CLEAR; disk usage 80/90 CLEAR.
+  `alerts.log` 18:25:56 UTC: `ocenka_capacity_forecast_warning` (HDD 52.08/peak 58.18/root 75.79).
+- Runbook: `docs/runbooks/DISK_CAPACITY_WARNINGS.md`. Netdata перезапускался технически
+  (мониторинг, не импорт); backfill не останавливался.
+
+### 6. Производительность аналитики на 8,6 млн версий
+`docs/performance/ANALYTICS_PERF_20261217.md`, скрипт `scripts/server/ocenka-analytics-benchmark.sh`
+(18:14:50–18:18:55 UTC, n=3, только чтение; фон backfill/verify учтён):
+- Поиск Москва квартиры sale: **4 950 / 5 121 мс** (медиана/p95; SLO p95 ≤2 с не выполняется ×2,6);
+  с фильтрами 3 943/3 985; земля МО 3 836/3 845; страница 2 4 903/4 948;
+  аналитика Москва 2 829/2 993; все регионы 3 117/3 180; витрина 0,10–0,39 с.
+- Админ-обзор ADS: 20 224/20 287 мс warm; холодный 500 ровно на 30,0 с (таймаут по умолчанию).
+- Главное: `FINAL` в listings_history отключает bloom-индексы → 375/375 parts, 2 871 granules;
+  detail-запрос поиска (2000 id) — 11,81 млн строк / 5,61 GiB read / 7,42 GiB RAM за 3,57 с;
+  12 мес не отсекает detail (нет observed_at); `upper(region_code)` не использует индекс.
+- Масштабирование 210M (экстраполяция ×24,3–24,5): поиск ~90–125 с, аналитика ~70 с,
+  overview ~8 мин; лимиты памяти раньше: detail ~15M строк, аналитика ~58–68M, series ~83–86M;
+  30-с таймаут отрежет поиск на ~52–68M. Рекомендации P0/P1: dedup без FINAL/проекции,
+  region-сегментация/витрина, `region_code=`, detail только страницы; переработать overview;
+  CH-volume на HDD; исправить observed_from `YYYY-MM-DD` (UI→400), rooms-фильтр HTTP,
+  districts currency/пустой срез, aggregated регион 422. **В этом ходе не исправлялись**
+  (кроме prior analytics timeout 10 мин / rebuild-analytics); отчёт фиксирует факт и план.
+
+### 7. Web Interface Guidelines / UX + Playwright
+`docs/audit/UX_AUDIT_20261217.md`, `apps/web/tools/playwright-ux-audit.mjs`,
+`npm run ui:playwright` (`playwright-core` 1.66 + Chrome headless); отчёт
+`.cache/ux/playwright-report.json`, скриншоты `.cache/ux/shots/`.
+- **run1: 53/63 PASS, 10 FAIL → run2: 63/63 PASS** (appraiser + orgadmin; desktop 1440×900,
+  mobile 390×844, reduced-motion, keyboard).
+- Исправлено: skip-link больше не ломает hash-маршрут (фокус в `main-content`, hash не меняется);
+  `q/status` фильтров проектов в URL (ссылка, reload, Back/Forward); dashboard/board `<title>`;
+  `aria-label` у analytics-dimension; мобильные hit-targets ≥44px, input font-size 16px;
+  reduced-motion (scroll auto, animation 0.01ms); overscroll fine-pointer; tabular-nums;
+  theme-color; touch-action/tap-highlight; scroll-margin-top; desktop link-button hit-targets
+  ≥24px; комнатность/этаж/год/стены/состояние в UI аналогов.
+- Подтверждено Playwright: focus-visible (8 элементов), modal focus trap + Escape + возврат
+  фокуса, skip-link первым в tab-порядке, URL-фильтры, mobile overflow=0, админ-импорт ADS,
+  0 console errors / 5xx. Ограничения: только Chromium; скринридер/APCA/Safari/Firefox не проверялись.
+
+### 8. Состояние 18:29 UTC и коммиты
+- Версий **8 674 755**; земля **5 875 340**; listings **2 405 554**; extras 101 524.
+  Backfill: running земля priority 100, pages **5 783**, rows_received **5 783 000**,
+  next_start_id **603 003 894**, heartbeat 18:29:15Z; done=8/16, running=1, pending=7,
+  failed=0; `paused=false`; прогресс ~4,1% (8,67 млн из 210 млн).
+- CH FINAL rows=obs=**8 674 955**, дублей 0; агрегаты 231 292 строк / 51 месяц;
+  срезы 24 155 / 51 месяц (51/51). Verify 18:29: `orphans 0; extras без версий 0`,
+  земля repair OK, агрегаты/срезы OK; итог IN_PROGRESS (ожидаемо: план не завершён).
+- 12/12 healthy; диски `/` 90G/466G (21%), `/mnt/ocenka-data` 39G/1.8T (3%);
+  ADS alerts 7/7 CLEAR; capacity 6/6 загружены: root forecast WARNING 75.79, остальные CLEAR;
+  WARNING в журнале — ранний capacity forecast; импорт не останавливался.
+- Коммиты: `b8fb28b` (orphan fix, rooms comparables, UX/Playwright, disk warning),
+  `ac58c6d` (analytics benchmark + ASCII alarms), `847ca08` (capacity/consistency reports,
+  runbook); запушены в `origin/main` (igor18076/ocenka_v2_zaebala), сервер синхронизирован.
+  GitHub CLI установлен/авторизован (`gh 2.108.0`, аккаунт `igor18076`) — использован для
+  проверки репозитория/ветки; push выполнен git по HTTPS.
+- Остаётся: следующий checkfeed ~20:18 UTC (подтвердить orphans 0); очистка Docker/расширение
+  `/` до 220–240M; внешний диск ≥500–600 ГБ для off-host full; P0/P1 производительность
+  (dedup без FINAL, витрина/регион, overview, observed_from/rooms и др.); разбор transient
+  500 vehicle analytics; B9/аренда/year_built как ранее; финальный отчёт после 16/16.

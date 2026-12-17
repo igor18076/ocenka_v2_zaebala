@@ -415,3 +415,39 @@
       оценка, бэкапы/restore/off-host, мониторинг, QA, открытые вопросы
 - [ ] Финальная версия отчёта после завершения backfill: пересборка витрин,
       verify → COMPLETE, итоговый data quality, реальные ETA/итоги
+
+## Обновление 17.12 18:30 UTC — orphan fix, rooms-аналоги, capacity, perf, UX
+
+- [x] Oсиротевшие listings: первопричина в `UpsertChecks` (checkfeed создавал listings без
+      версий) исправлена; интеграционный тест PASS; очистка 2 442 (17:44, CSV/SHA в отчёте);
+      verify 18:29: orphans 0, extras без версий 0. Осталось: подтвердить после checkfeed
+      ~20:18 UTC (ожидается 0 новых).
+- [x] Подбор аналогов: baseline-v2 rooms-компонент, candidate metadata (rooms/floor/
+      floors_total/year_built/wall_material/condition/quality_score/quality_flags),
+      передача core→market, UI-подписи; E2E: 20 кандидатов (17×2-комн., топ-10 8×2-комн.,
+      0 rent), 3 approved, расчёт 25 090 526 ₽ (computed); тестовые проекты ARCHIVED.
+- [x] PG↔CH consistency — PASS (versions 8 623 982 = CH FINAL, diff 0; listings −360 в
+      допуске 2 267; дубли/сироты 0; выборки 200/200); отчёт и скрипт в репо.
+- [x] Ёмкость 210M: SAFE=1 (HDD 52.08%/peak 58.18%, free 878 GiB; `/` 75.79%; после
+      очистки 65.34 GiB → 61.76%); `/` — узкое место (85% на ~244.5M без очистки/~297M
+      после; 250M SAFE=0); off-host D 150.3 GiB не вместит full. Очистка НЕ выполнялась.
+- [x] Ранние предупреждения: disk-guard 70/80%, forecast warning, 6 Netdata capacity
+      alarms (root forecast 75/85 → сейчас WARNING 75.79), hourly capacity timer, gauges;
+      синтетический тест и cooldown; runbook DISK_CAPACITY_WARNINGS.md.
+- [x] Performance benchmark 8.6M: search 4 950/5 121 мс > SLO ×2.6; analytics 2.8–3.2 с;
+      мart 0.10–0.39 с; ads/overview 20.2 с warm/500@30s cold; FINAL отключает индексы;
+      отчёт ANALYTICS_PERF_20261217.md; recommendations P0/P1 — НЕ реализованы.
+- [x] Web Interface Guidelines/UX: Playwright audit 53/63→63/63; skip-link, URL-фильтры,
+      titles, aria-label, mobile targets/font, reduced-motion, touch, rooms UI;
+      `npm run ui:playwright`; UX_AUDIT_20261217.md.
+- [ ] P0/P1 performance: dedup без FINAL/проекции, витрина region/city/price/area/rooms,
+      detail только страницы, `region_code=`, observed_at в detail, переработка ads/overview,
+      CH-volume на HDD, observed_from `YYYY-MM-DD`, rooms-фильтр HTTP, districts currency,
+      пустой aggregated/region 422; повторный benchmark на 20/50/100/210M.
+- [ ] Разобрать транзиентные 500 `POST /internal/v1/analytics` vehicle (Broken pipe, 3×
+      18:10–18:12 UTC; данные consistency PASS).
+- [ ] Владелец: очистка Docker reclaimable (65.34 GiB, не выполнялась) / расширение `/` до
+      220–240M; внешний диск ≥500–600 ГБ для off-host full; B9-утверждение/аренда/year_built;
+      финальный отчёт после 16/16.
+- [ ] После 20:18 UTC: проверить orphans=0 после планового checkfeed; verify → COMPLETE
+      после завершения плана; финальный отчёт.
