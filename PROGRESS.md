@@ -456,6 +456,12 @@
   CH rows=obs=4 297 875 (в пределах страницы), дублей 0; ошибок нет; плотность
   растёт, ID до ~691 млн, ETA земли — ~4–10 ч (уточняется); затем all-region
   cat2 (319 стр. сохранённого прогресса).
+- **Health-check 05:12 UTC 17.12:** все 12 контейнеров healthy; Netdata:
+  WARNING/CRITICAL нет (только 3 штатных `UNDEFINED`: load_cpu_number,
+  net_packets in/out); таймеры active (watch/finalize/disk-guard — каждые
+  1–5 мин; daily core — 18.12 00:00 UTC; weekly full — 20.12 01:00 UTC);
+  земля 1 391 стр., id 546 012 615, земля 1 564 996, версий 4 303 711;
+  CH 4 304 557 (в пределах страницы), дублей 0.
 - **Мониторинг: исправлен watcher + добавлен алерт финализатора
   (04:50–05:00 UTC 17.12):** `market_ads_backfill_rows_received` при rows≥1e6
   отдаётся в экспоненциальной записи (`4.121139e+06`); `is_num` в
