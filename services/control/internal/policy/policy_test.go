@@ -18,10 +18,14 @@ func TestPermissionsCatalog(t *testing.T) {
 }
 
 func TestMatrixDenyByDefault(t *testing.T) {
-	// Роль reviewer не даёт права записи проекта.
-	require.False(t, HasPermission(EffectivePermissions([]string{model.RoleReviewer}), "project.write"))
-	// Роль appraiser не даёт права утверждения.
-	require.False(t, HasPermission(EffectivePermissions([]string{model.RoleAppraiser}), "evidence.approve"))
+	// Роль reviewer удалена: она не входит в матрицу и не даёт разрешений.
+	require.False(t, KnownRole("reviewer"))
+	require.Empty(t, EffectivePermissions([]string{"reviewer"}))
+	// appraiser не получает административных прав.
+	for _, p := range []string{"org.manage", "license.manage", "market.import", "market.ads", "platform.admin"} {
+		require.False(t, HasPermission(EffectivePermissions([]string{model.RoleAppraiser}), p),
+			"appraiser must not receive %s", p)
+	}
 	// Неизвестная роль не даёт ничего.
 	require.Empty(t, EffectivePermissions([]string{"unknown_role"}))
 	// Пустой набор ролей — пустой набор разрешений.
@@ -30,6 +34,9 @@ func TestMatrixDenyByDefault(t *testing.T) {
 
 func TestMatrixRoleSets(t *testing.T) {
 	perms := func(roles ...string) []string { return EffectivePermissions(roles) }
+
+	// В матрице ровно три роли.
+	require.Equal(t, []string{model.RoleAppraiser, model.RoleOrgAdmin, model.RolePlatformAdmin}, Roles())
 
 	// platform_admin не получает доступ к содержимому клиентских проектов.
 	for _, p := range []string{"project.read", "project.write", "report.read", "calculation.run", "evidence.approve"} {
@@ -40,23 +47,31 @@ func TestMatrixRoleSets(t *testing.T) {
 	require.True(t, HasPermission(perms(model.RolePlatformAdmin), "org.manage"))
 	require.True(t, HasPermission(perms(model.RolePlatformAdmin), "audit.read"))
 
-	// org_admin управляет организацией и лицензиями.
+	// org_admin управляет организацией и лицензиями, сохраняет права на проект.
 	require.True(t, HasPermission(perms(model.RoleOrgAdmin), "license.manage"))
 	require.True(t, HasPermission(perms(model.RoleOrgAdmin), "org.manage"))
 	require.True(t, HasPermission(perms(model.RoleOrgAdmin), "report.finalize"))
+	require.True(t, HasPermission(perms(model.RoleOrgAdmin), "evidence.approve"))
 
-	// appraiser работает с проектом, но не утверждает.
-	require.True(t, HasPermission(perms(model.RoleAppraiser), "calculation.run"))
-	require.False(t, HasPermission(perms(model.RoleAppraiser), "calculation.approve"))
-
-	// reviewer утверждает, но не создаёт расчёты.
-	require.True(t, HasPermission(perms(model.RoleReviewer), "calculation.approve"))
-	require.False(t, HasPermission(perms(model.RoleReviewer), "calculation.run"))
-
-	// reviewer совмещается с appraiser: объединение ролей даёт оба набора.
-	combined := perms(model.RoleReviewer, model.RoleAppraiser)
-	require.True(t, HasPermission(combined, "calculation.run"))
-	require.True(t, HasPermission(combined, "calculation.approve"))
+	// appraiser один проходит весь цикл: создаёт, запускает, утверждает, финализирует.
+	for _, p := range []string{
+		"project.write", "document.write", "evidence.write", "evidence.approve",
+		"comparable.write", "comparable.approve", "calculation.run",
+		"calculation.approve", "draft.write", "validation.run",
+		"report.finalize", "report.read", "market.read", "client.read",
+		"client.write", "profile.read", "profile.write", "project.read",
+	} {
+		require.True(t, HasPermission(perms(model.RoleAppraiser), p),
+			"appraiser must receive %s", p)
+	}
+	// ... но не получает администрирование, импорт рынка и платформенные права.
+	for _, p := range []string{
+		"org.manage", "license.manage", "market.import", "market.ads",
+		"audit.read", "platform.admin", "knowledge.manage",
+	} {
+		require.False(t, HasPermission(perms(model.RoleAppraiser), p),
+			"appraiser must not receive %s", p)
+	}
 }
 
 func TestRequiresLicense(t *testing.T) {
@@ -85,13 +100,19 @@ func TestPlatformScoped(t *testing.T) {
 }
 
 func TestNormalizeRoles(t *testing.T) {
-	roles, err := NormalizeRoles([]string{" Reviewer ", "appraiser", "reviewer"})
+	roles, err := NormalizeRoles([]string{" Appraiser ", "appraiser", "org_admin"})
 	require.NoError(t, err)
-	require.Equal(t, []string{"appraiser", "reviewer"}, roles)
+	require.Equal(t, []string{"appraiser", "org_admin"}, roles)
+
+	// Роль reviewer удалена — назначить её нельзя.
+	_, err = NormalizeRoles([]string{"reviewer"})
+	require.Error(t, err)
+	var unknown *UnknownRoleError
+	require.ErrorAs(t, err, &unknown)
+	require.Equal(t, "reviewer", unknown.Role)
 
 	_, err = NormalizeRoles([]string{"root"})
 	require.Error(t, err)
-	var unknown *UnknownRoleError
 	require.ErrorAs(t, err, &unknown)
 	require.Equal(t, "root", unknown.Role)
 
@@ -107,9 +128,11 @@ func TestCanAssignRoles(t *testing.T) {
 	platform := []string{model.RolePlatformAdmin}
 
 	require.True(t, CanAssignRoles(orgAdmin, []string{model.RoleAppraiser}))
-	require.True(t, CanAssignRoles(orgAdmin, []string{model.RoleReviewer, model.RoleAppraiser}))
+	require.True(t, CanAssignRoles(orgAdmin, []string{model.RoleOrgAdmin, model.RoleAppraiser}))
 	require.False(t, CanAssignRoles(orgAdmin, []string{model.RolePlatformAdmin}),
 		"org_admin must not grant platform_admin")
+	require.False(t, CanAssignRoles(orgAdmin, []string{"reviewer"}),
+		"удалённую роль reviewer нельзя назначить")
 	require.True(t, CanAssignRoles(platform, []string{model.RolePlatformAdmin}))
 	require.False(t, CanAssignRoles([]string{model.RoleAppraiser}, []string{model.RoleOrgAdmin}),
 		"appraiser must not grant org_admin")
@@ -121,10 +144,14 @@ func TestProjectOwnerAllowed(t *testing.T) {
 
 	require.True(t, ProjectOwnerAllowed(actor, "", []string{model.RoleAppraiser}), "no owner passed")
 	require.True(t, ProjectOwnerAllowed(actor, actor, []string{model.RoleAppraiser}), "own project")
-	require.False(t, ProjectOwnerAllowed(actor, owner, []string{model.RoleAppraiser}),
-		"appraiser must not modify another appraiser's project")
+	// reviewer удалён, его возможность работать с проектами коллег перешла
+	// appraiser: оценщик может утверждать/финализировать чужие проекты в своей
+	// организации (изоляция tenant'ов обеспечивается членством и RLS).
+	require.True(t, ProjectOwnerAllowed(actor, owner, []string{model.RoleAppraiser}),
+		"appraiser наследует обход project_owner от reviewer")
 	require.True(t, ProjectOwnerAllowed(actor, owner, []string{model.RoleOrgAdmin}))
-	require.True(t, ProjectOwnerAllowed(actor, owner, []string{model.RoleReviewer}))
+	require.False(t, ProjectOwnerAllowed(actor, owner, []string{"custom_role"}),
+		"неизвестная роль не получает обход правила владельца")
 }
 
 func TestDecide(t *testing.T) {
@@ -194,9 +221,17 @@ func TestDecide(t *testing.T) {
 		require.Equal(t, ReasonTenantSuspended, Decide(in).Reason)
 	})
 
+	t.Run("appraiser approves own project", func(t *testing.T) {
+		in := base()
+		in.Permission = "evidence.approve" // право reviewer перешло оценщику
+		d := Decide(in)
+		require.True(t, d.Allow, "appraiser должен утверждать факты")
+		require.Equal(t, ReasonOK, d.Reason)
+	})
+
 	t.Run("permission not granted", func(t *testing.T) {
 		in := base()
-		in.Permission = "evidence.approve" // appraiser не утверждает
+		in.Permission = "org.manage" // административное право оценщику не выдано
 		require.Equal(t, ReasonPermissionDenied, Decide(in).Reason)
 	})
 
@@ -223,8 +258,19 @@ func TestDecide(t *testing.T) {
 		require.True(t, d.Allow, "org.manage must not require a license/subscription")
 	})
 
-	t.Run("project owner enforced", func(t *testing.T) {
+	t.Run("appraiser inherits project owner override", func(t *testing.T) {
 		in := base()
+		in.Permission = "calculation.approve"
+		in.ProjectOwnerID = "33333333-3333-4333-8333-333333333333"
+		d := Decide(in)
+		require.True(t, d.Allow, "appraiser может утверждать проект коллеги в своей организации")
+		require.Equal(t, ReasonOK, d.Reason)
+	})
+
+	t.Run("project owner enforced for role without override", func(t *testing.T) {
+		in := base()
+		in.Permission = "calculation.approve"
+		in.MembershipRoles = []string{"custom_role"}
 		in.ProjectOwnerID = "33333333-3333-4333-8333-333333333333"
 		require.Equal(t, ReasonNotProjectOwner, Decide(in).Reason)
 	})

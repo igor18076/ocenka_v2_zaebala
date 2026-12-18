@@ -31,7 +31,7 @@ const JOB_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const me = {
   user: { id: USER_ID, email: 'appraiser@example.test', display_name: 'Иванов Иван' },
   active_organization: { id: ORG_ID, name: 'ООО «Оценка»', slug: 'ocenka', status: 'active', plan_code: 'team', seats: 5 },
-  memberships: [{ organization: { id: ORG_ID, name: 'ООО «Оценка»', status: 'active' }, roles: ['appraiser', 'reviewer', 'org_admin'] }],
+  memberships: [{ organization: { id: ORG_ID, name: 'ООО «Оценка»', status: 'active' }, roles: ['appraiser', 'org_admin'] }],
   permissions: ['evidence.approve', 'comparable.approve', 'calculation.approve', 'audit.read', 'project.write', 'document.upload'],
   license: { status: 'assigned' }
 };
@@ -54,8 +54,8 @@ const routes = {
   '/organizations': { items: [me.active_organization] },
   ['/organizations/' + ORG_ID + '/members']: {
     items: [
-      { id: USER_ID, email: 'appraiser@example.test', display_name: 'Иванов Иван', roles: ['appraiser', 'reviewer'], status: 'active', license_status: 'assigned', created_at: '2026-11-01T09:00:00Z' },
-      { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd', email: 'reviewer@example.test', display_name: 'Петрова Мария', roles: ['reviewer'], status: 'invited', license_status: 'none', created_at: '2026-11-02T09:00:00Z' }
+      { id: USER_ID, email: 'appraiser@example.test', display_name: 'Иванов Иван', roles: ['appraiser'], status: 'active', license_status: 'assigned', created_at: '2026-11-01T09:00:00Z' },
+      { id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccd', email: 'reviewer@example.test', display_name: 'Петрова Мария', roles: ['appraiser'], status: 'invited', license_status: 'none', created_at: '2026-11-02T09:00:00Z' }
     ]
   },
   ['/organizations/' + ORG_ID + '/licenses']: { items: [{ id: 'cccccccc-cccc-4ccc-8ccc-cccccccccccc', user_id: USER_ID, status: 'assigned', assigned_at: '2026-11-01T09:00:00Z', revoked_at: null }] },

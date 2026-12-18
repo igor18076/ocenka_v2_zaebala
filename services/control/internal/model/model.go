@@ -12,12 +12,12 @@ import (
 // данных: в нём живут только администраторы платформы.
 const SystemTenantID = "00000000-0000-0000-0000-000000000000"
 
-// Роли.
+// Роли. Ровно три роли платформы; роль reviewer удалена миграцией 0006,
+// её права перешли оценщику (appraiser).
 const (
 	RolePlatformAdmin = "platform_admin"
 	RoleOrgAdmin      = "org_admin"
 	RoleAppraiser     = "appraiser"
-	RoleReviewer      = "reviewer"
 )
 
 // Статусы.

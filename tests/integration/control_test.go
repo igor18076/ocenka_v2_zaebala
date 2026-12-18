@@ -17,6 +17,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"ocenka/libs/go/obs"
+	"ocenka/services/control/migrations"
 	"ocenka/services/control/testkit"
 )
 
@@ -391,6 +393,104 @@ func TestControlRolesMatrixMatchesDatabase(t *testing.T) {
 	require.Len(t, fromDB, len(testkit.RoleMatrix()))
 }
 
+// TestControlRoleReductionMigrationUpgrade проверяет 0006 на состоянии «до»:
+// в БД есть роль reviewer и членства reviewer (только reviewer и appraiser+reviewer,
+// как было на сервере). Миграция должна перенести членства на appraiser, выдать
+// ему права reviewer, удалить reviewer из ролей/прав/членств и сохранить
+// пользователей, членства и лицензии. Повторный запуск SQL должен быть безопасен.
+func TestControlRoleReductionMigrationUpgrade(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	// Восстанавливаем состояние до 0006.
+	h.exec(t, `INSERT INTO roles (key, name) VALUES ('reviewer', 'Эксперт-рецензент')
+		ON CONFLICT (key) DO UPDATE SET name = EXCLUDED.name`)
+	h.exec(t, `INSERT INTO role_permissions (role_key, permission_key)
+		VALUES ('reviewer', 'project.read'), ('reviewer', 'evidence.approve'),
+		       ('reviewer', 'comparable.approve'), ('reviewer', 'calculation.approve'),
+		       ('reviewer', 'report.finalize'), ('reviewer', 'report.read'),
+		       ('reviewer', 'market.read'), ('reviewer', 'client.read'),
+		       ('reviewer', 'profile.read'), ('reviewer', 'profile.write')
+		ON CONFLICT (role_key, permission_key) DO NOTHING`)
+	h.exec(t, `DELETE FROM role_permissions WHERE role_key = 'appraiser'
+		AND permission_key IN ('evidence.approve', 'comparable.approve', 'calculation.approve', 'report.finalize')`)
+
+	stolicaMembership := h.scalar(t, testkit.TenantStolica, `
+		SELECT m.id::text FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE lower(u.email) = 'reviewer@ocenka.local'`)
+	baltMembership := h.scalar(t, testkit.TenantBalt, `
+		SELECT m.id::text FROM memberships m JOIN users u ON u.id = m.user_id
+		WHERE lower(u.email) = 'reviewer@ocenka.local'`)
+	require.NotEmpty(t, stolicaMembership)
+	require.NotEmpty(t, baltMembership)
+	// До миграции: в Оценке-Столице — только reviewer, в БалтЭксперте — appraiser+reviewer.
+	h.exec(t, `DELETE FROM membership_roles WHERE membership_id = $1::uuid AND role_key = 'appraiser'`, stolicaMembership)
+	h.exec(t, `INSERT INTO membership_roles (membership_id, role_key)
+		VALUES ($1::uuid, 'reviewer'), ($2::uuid, 'reviewer')
+		ON CONFLICT (membership_id, role_key) DO NOTHING`, stolicaMembership, baltMembership)
+
+	count := func(query string) string { return h.scalar(t, testkit.TenantStolica, query) }
+	usersBefore := count(`SELECT count(*)::text FROM users`)
+	membershipsBefore := count(`SELECT count(*)::text FROM memberships`)
+	licensesBefore := count(`SELECT count(*)::text FROM licenses`)
+
+	require.Equal(t, "4", count(`SELECT count(*)::text FROM roles`), "до миграции ролей 4")
+	require.Equal(t, "reviewer", h.scalar(t, testkit.TenantStolica, `
+		SELECT string_agg(mr.role_key, ',' ORDER BY mr.role_key)
+		FROM membership_roles mr WHERE mr.membership_id = $1::uuid`, stolicaMembership))
+	require.Equal(t, "appraiser,reviewer", h.scalar(t, testkit.TenantStolica, `
+		SELECT string_agg(mr.role_key, ',' ORDER BY mr.role_key)
+		FROM membership_roles mr WHERE mr.membership_id = $1::uuid`, baltMembership))
+
+	body, err := fs.ReadFile(migrations.FS, "0006_three_roles.sql")
+	require.NoError(t, err)
+	// Применяем ровно SQL миграции (как это делает pgdb.Migrate).
+	_, err = h.pool.Exec(ctx, string(body))
+	require.NoError(t, err, "0006 на существующих данных")
+	// Повторный запуск должен быть безопасным (идемпотентность).
+	_, err = h.pool.Exec(ctx, string(body))
+	require.NoError(t, err, "повторный запуск 0006 идемпотентен")
+
+	// Роль reviewer исчезла из каталога, прав и членств.
+	require.Equal(t, "3", count(`SELECT count(*)::text FROM roles`))
+	require.Equal(t, "0", count(`SELECT count(*)::text FROM roles WHERE key = 'reviewer'`))
+	require.Equal(t, "0", count(`SELECT count(*)::text FROM role_permissions WHERE role_key = 'reviewer'`))
+	require.Equal(t, "0", count(`SELECT count(*)::text FROM membership_roles WHERE role_key = 'reviewer'`))
+
+	// appraiser получил права reviewer; наборы ролей совпадают с матрицей кода.
+	fromDB := map[string][]string{}
+	rows, err := h.pool.Query(ctx, `SELECT role_key, permission_key FROM role_permissions ORDER BY role_key, permission_key`)
+	require.NoError(t, err)
+	for rows.Next() {
+		var role, perm string
+		require.NoError(t, rows.Scan(&role, &perm))
+		fromDB[role] = append(fromDB[role], perm)
+	}
+	rows.Close()
+	require.NoError(t, rows.Err())
+	require.Len(t, fromDB, len(testkit.RoleMatrix()), "в БД ровно три роли")
+	for role, perms := range testkit.RoleMatrix() {
+		expected := append([]string{}, perms...)
+		sortStrings(expected)
+		require.Equal(t, expected, fromDB[role], "role %s после 0006", role)
+	}
+	for _, perm := range []string{"evidence.approve", "comparable.approve", "calculation.approve", "report.finalize"} {
+		require.Contains(t, fromDB[testkit.RoleAppraiser], perm)
+	}
+
+	// Членства перенесены: обе организации — appraiser; пользователи, членства
+	// и лицензии сохранены (не удалены).
+	require.Equal(t, testkit.RoleAppraiser, h.scalar(t, testkit.TenantStolica, `
+		SELECT string_agg(mr.role_key, ',' ORDER BY mr.role_key)
+		FROM membership_roles mr WHERE mr.membership_id = $1::uuid`, stolicaMembership))
+	require.Equal(t, testkit.RoleAppraiser, h.scalar(t, testkit.TenantStolica, `
+		SELECT string_agg(mr.role_key, ',' ORDER BY mr.role_key)
+		FROM membership_roles mr WHERE mr.membership_id = $1::uuid`, baltMembership))
+	require.Equal(t, usersBefore, count(`SELECT count(*)::text FROM users`), "пользователи не удалены")
+	require.Equal(t, membershipsBefore, count(`SELECT count(*)::text FROM memberships`), "членства не удалены")
+	require.Equal(t, licensesBefore, count(`SELECT count(*)::text FROM licenses`), "лицензии не удалены")
+}
+
 func TestControlSeedIsIdempotent(t *testing.T) {
 	h := newHarness(t)
 	count := func(table, tenant string) int {
@@ -422,6 +522,23 @@ func TestControlSeedIsIdempotent(t *testing.T) {
 	require.Equal(t, before, after, "повторный seed не должен создавать дубли")
 	require.Equal(t, 3, after["tenants"], "системная организация + две клиентские")
 	require.Equal(t, 5, after["users"])
+
+	// Новые установки получают только три роли; reviewer удалён и из каталога,
+	// и из членств, а reviewer@ остаётся оценщиком в обеих организациях.
+	require.Equal(t, "3", h.scalar(t, testkit.TenantStolica, `SELECT count(*)::text FROM roles`))
+	require.Equal(t, "0", h.scalar(t, testkit.TenantStolica,
+		`SELECT count(*)::text FROM roles WHERE key = 'reviewer'`))
+	require.Equal(t, "0", h.scalar(t, testkit.TenantStolica,
+		`SELECT count(*)::text FROM membership_roles WHERE role_key = 'reviewer'`))
+	for _, tenant := range []string{testkit.TenantStolica, testkit.TenantBalt} {
+		roles := h.scalar(t, tenant, `
+			SELECT coalesce(string_agg(mr.role_key, ',' ORDER BY mr.role_key), '')
+			FROM memberships m
+			JOIN users u ON u.id = m.user_id
+			JOIN membership_roles mr ON mr.membership_id = m.id
+			WHERE lower(u.email) = 'reviewer@ocenka.local'`)
+		require.Equal(t, testkit.RoleAppraiser, roles, "reviewer@ должен быть appraiser в %s", tenant)
+	}
 }
 
 func TestControlSessionLifecycle(t *testing.T) {
@@ -434,7 +551,13 @@ func TestControlSessionLifecycle(t *testing.T) {
 	require.Equal(t, "standard", view.Tenant.PlanCode)
 	require.Contains(t, view.Roles, testkit.RoleAppraiser)
 	require.Contains(t, view.Permissions, "project.read")
-	require.NotContains(t, view.Permissions, "evidence.approve", "appraiser не утверждает")
+	// После 0006 appraiser один проходит цикл: approve/finalize перешли ему.
+	for _, perm := range []string{"evidence.approve", "comparable.approve", "calculation.approve", "report.finalize"} {
+		require.Contains(t, view.Permissions, perm, "appraiser должен иметь %s", perm)
+	}
+	for _, perm := range []string{"org.manage", "license.manage", "market.import", "market.ads", "platform.admin"} {
+		require.NotContains(t, view.Permissions, perm, "appraiser не должен иметь %s", perm)
+	}
 	require.Equal(t, testkit.LicenseAssigned, view.License)
 	require.NotEmpty(t, view.Memberships)
 
@@ -495,9 +618,14 @@ func TestControlSessionLifecycle(t *testing.T) {
 func TestControlSwitchTenantRotatesSession(t *testing.T) {
 	h := newHarness(t)
 
-	// reviewer@ состоит в обеих организациях; в БалтЭксперт роли appraiser+reviewer.
+	// reviewer@ состоит в обеих организациях; после 0006 в обеих роль appraiser.
 	view := h.createSession(t, testkit.SubjectReviewer, "reviewer@ocenka.local", testkit.TenantStolica)
 	require.Len(t, view.Memberships, 2, "пользователь в двух организациях")
+	for _, m := range view.Memberships {
+		require.Equal(t, []string{testkit.RoleAppraiser}, m.Roles, "reviewer@ — appraiser в обеих организациях")
+	}
+	require.Contains(t, view.Roles, testkit.RoleAppraiser)
+	require.NotContains(t, view.Roles, "reviewer", "роль reviewer удалена")
 
 	status, raw := h.do(t, http.MethodPost, "/internal/v1/sessions/active-tenant",
 		map[string]any{"token": view.Token, "tenant_id": testkit.TenantBalt}, nil)
@@ -506,13 +634,14 @@ func TestControlSwitchTenantRotatesSession(t *testing.T) {
 	require.NotEqual(t, view.Token, switched.Token, "сессия ротируется: новый токен")
 	require.Equal(t, testkit.TenantBalt, switched.Tenant.ID)
 	require.Contains(t, switched.Roles, testkit.RoleAppraiser)
-	require.Contains(t, switched.Roles, testkit.RoleReviewer)
+	require.NotContains(t, switched.Roles, "reviewer")
 
 	require.False(t, h.validate(t, view.Token).Valid, "старый токен после смены организации недействителен")
 	fresh := h.validate(t, switched.Token)
 	require.True(t, fresh.Valid)
 	require.Equal(t, testkit.TenantBalt, fresh.TenantID)
-	require.Contains(t, fresh.Roles, testkit.RoleReviewer)
+	require.Contains(t, fresh.Roles, testkit.RoleAppraiser)
+	require.NotContains(t, fresh.Roles, "reviewer")
 
 	// appraiser2@ состоит только в БалтЭксперт: смена на чужую организацию запрещена.
 	other := h.createSession(t, testkit.SubjectAppraiser2, "appraiser2@ocenka.local", testkit.TenantBalt)
@@ -606,12 +735,19 @@ func TestControlForeignTenantDenied(t *testing.T) {
 		"/internal/v1/tenants/"+testkit.TenantStolica+"/members", nil, appr.headers(testkit.TenantStolica))
 	require.Equal(t, http.StatusForbidden, status)
 
-	// project_owner: appraiser не может менять чужой проект, reviewer — может.
-	own := h.authorize(t, testkit.UserAppraiser, testkit.TenantStolica, "project.write", testkit.UserOrgAdmin)
-	require.False(t, own.Allow)
-	require.Equal(t, testkit.ReasonNotProjectOwner, own.Reason)
+	// project_owner: после объединения reviewer в appraiser обход правила есть
+	// у org_admin и appraiser — оценщик может утверждать/финализировать проекты
+	// коллег в своей организации. Чужая организация по-прежнему закрыта
+	// членством/RLS (выше — membership_required).
+	colleague := h.authorize(t, testkit.UserAppraiser, testkit.TenantStolica, "project.write", testkit.UserOrgAdmin)
+	require.True(t, colleague.Allow, "appraiser наследует возможность reviewer работать с проектом коллеги")
+	require.Equal(t, testkit.ReasonOK, colleague.Reason)
 	review := h.authorize(t, testkit.UserReviewer, testkit.TenantStolica, "calculation.approve", testkit.UserOrgAdmin)
-	require.True(t, review.Allow)
+	require.True(t, review.Allow, "reviewer@ (appraiser) утверждает проект коллеги в своей организации")
+	require.Equal(t, testkit.ReasonOK, review.Reason)
+	foreign := h.authorize(t, testkit.UserAppraiser, testkit.TenantBalt, "project.write", testkit.UserOrgAdmin)
+	require.False(t, foreign.Allow, "чужой tenant остаётся запрещён")
+	require.Equal(t, testkit.ReasonMembershipRequired, foreign.Reason)
 }
 
 func TestControlPlatformAdminHasNoProjectContentAccess(t *testing.T) {

@@ -313,7 +313,7 @@ const JOB_ID = 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
 const me = {
   user: { id: USER_ID, email: 'appraiser@example.test', display_name: 'Иванов Иван' },
   active_organization: { id: ORG_ID, name: 'ООО «Оценка»', slug: 'ocenka', status: 'active', plan_code: 'team', seats: 5 },
-  memberships: [{ organization: { id: ORG_ID, name: 'ООО «Оценка»', status: 'active' }, roles: ['appraiser', 'reviewer', 'org_admin'] }],
+  memberships: [{ organization: { id: ORG_ID, name: 'ООО «Оценка»', status: 'active' }, roles: ['appraiser', 'org_admin'] }],
   permissions: ['evidence.approve', 'comparable.approve', 'calculation.approve', 'audit.read', 'project.write'],
   license: { status: 'assigned' }
 };

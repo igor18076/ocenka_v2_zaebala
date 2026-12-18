@@ -72,7 +72,9 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log *slog.L
 			ID: TenantStolica, Slug: "ocenka-stolica", Name: "Оценка-Столица", Plan: "standard",
 			Users: []userSeed{
 				{UserAppraiser, SubjectAppraiser, "appraiser@ocenka.local", "Оценщик (демо)", []string{model.RoleAppraiser}, true},
-				{UserReviewer, SubjectReviewer, "reviewer@ocenka.local", "Рецензент (демо)", []string{model.RoleReviewer}, true},
+				// reviewer@ — бывший рецензент: роль reviewer удалена (0006),
+				// учётная запись и лицензия сохранены, в обеих организациях — appraiser.
+				{UserReviewer, SubjectReviewer, "reviewer@ocenka.local", "Рецензент (демо)", []string{model.RoleAppraiser}, true},
 				{UserOrgAdmin, SubjectOrgAdmin, "orgadmin@ocenka.local", "Администратор организации (демо)", []string{model.RoleOrgAdmin}, false},
 			},
 		},
@@ -80,8 +82,8 @@ func Run(ctx context.Context, pool *pgxpool.Pool, cfg config.Config, log *slog.L
 			ID: TenantBalt, Slug: "baltexpert", Name: "БалтЭксперт", Plan: "enterprise",
 			Users: []userSeed{
 				{UserAppraiser2, SubjectAppraiser2, "appraiser2@ocenka.local", "Оценщик 2 (демо)", []string{model.RoleAppraiser}, true},
-				// Один пользователь в двух организациях; reviewer совмещён с appraiser.
-				{UserReviewer, SubjectReviewer, "reviewer@ocenka.local", "Рецензент (демо)", []string{model.RoleReviewer, model.RoleAppraiser}, true},
+				// Один пользователь в двух организациях; в обеих роль appraiser.
+				{UserReviewer, SubjectReviewer, "reviewer@ocenka.local", "Рецензент (демо)", []string{model.RoleAppraiser}, true},
 			},
 		},
 	}

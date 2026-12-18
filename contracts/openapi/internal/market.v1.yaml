@@ -684,6 +684,110 @@ paths:
                   env: { type: string }
                   algorithm_version: { type: string }
 
+  /internal/v1/analytics/v2/meta:
+    post:
+      tags: [analytics]
+      summary: Справочники фильтров и покрытие аналитики v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Справочники и покрытие }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/overview:
+    post:
+      tags: [analytics]
+      summary: Обзор рынка v2 (KPI, сегменты, территории, распределение)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Обзор рынка }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/trends:
+    post:
+      tags: [analytics]
+      summary: Динамика цен v2 по месяцам/кварталам/годам
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Динамика }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/compare:
+    post:
+      tags: [analytics]
+      summary: Сравнение территорий v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Сравнение территорий }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/geo:
+    post:
+      tags: [analytics]
+      summary: Геоаналитика v2 (серверные H3-агрегаты для карты)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: H3-агрегаты и территории }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/liquidity:
+    post:
+      tags: [analytics]
+      summary: Ликвидность v2 (длительность наблюдения, снижения цены)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Ликвидность }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/quality:
+    post:
+      tags: [analytics]
+      summary: Качество данных v2 (полнота, аномалии, дубли, покрытие)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Качество данных }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
+  /internal/v1/analytics/v2/export:
+    post:
+      tags: [analytics]
+      summary: Экспорт выбранного подраздела аналитики v2 в CSV
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: CSV }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
 components:
   securitySchemes:
     InternalServiceToken:

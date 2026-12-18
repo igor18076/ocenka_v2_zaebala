@@ -217,8 +217,10 @@ paths:
         5. эффективные разрешения ролей членства (из БД) содержат требуемое;
         6. для защищённых операций нужна назначенная лицензия и действующая
            подписка (`license_required` / `subscription_inactive`);
-        7. опциональная проверка `project_owner_id`: чужой проект могут
-           изменять только `org_admin` и `reviewer`.
+        7. опциональная проверка `project_owner_id`: чужой проект в своей
+           организации могут изменять `org_admin` и `appraiser` (оценщик
+           наследует возможность reviewer); чужая организация отсекается
+           членством и RLS.
 
         Отказ пишется в append-only аудит (`authorize.deny`).
       requestBody:
@@ -545,7 +547,7 @@ paths:
             example:
               email: appraiser3@ocenka.local
               display_name: Новый оценщик (демо)
-              roles: [appraiser, reviewer]
+              roles: [appraiser]
       responses:
         '201':
           description: Приглашение создано
@@ -591,7 +593,7 @@ paths:
             schema: { $ref: '#/components/schemas/MemberUpdateRequest' }
             examples:
               roles:
-                value: { roles: [appraiser, reviewer] }
+                value: { roles: [appraiser] }
               disable:
                 value: { status: disabled }
       responses:
@@ -995,7 +997,7 @@ components:
 
     Role:
       type: string
-      enum: [platform_admin, org_admin, appraiser, reviewer]
+      enum: [platform_admin, org_admin, appraiser]
 
     SessionCreateRequest:
       type: object

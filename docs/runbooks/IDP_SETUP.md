@@ -8,6 +8,9 @@
    - static client `ocenka-web` с секретом из `.env`;
    - dev-пользователи с bcrypt-хешем пароля `OIDC_DEV_USER_PASSWORD`:
      `appraiser@`, `reviewer@`, `orgadmin@`, `platform@`, `appraiser2@ocenka.local`.
+     `reviewer@ocenka.local` — бывший рецензент; после миграции control
+     `0006_three_roles.sql` его роль — `appraiser` в обеих организациях
+     (учётная запись сохранена).
 2. Запуск: `docker compose up -d dex` (или `make up`).
 3. Проверка discovery:
    ```bash

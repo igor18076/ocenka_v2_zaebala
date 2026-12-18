@@ -4,7 +4,10 @@
 //   - deny by default: разрешение выдаётся только явной записью матрицы;
 //   - platform_admin получает только платформенные действия и НЕ получает
 //     доступ к содержимому клиентских проектов;
-//   - роль reviewer совместима с appraiser (разрешения объединяются);
+//   - ролей ровно три: platform_admin, org_admin, appraiser. Роль reviewer
+//     удалена (миграция 0006): права approve/finalize перешли appraiser, и
+//     оценщик один проходит цикл проекта — факты → аналоги → расчёт →
+//     черновик → проверка → финализация → отчёты;
 //   - защищённые (операционные) действия требуют назначенной лицензии.
 //
 // Матрица здесь — эталон для тестов и документации; runtime вычисляет
@@ -101,6 +104,10 @@ var Matrix = map[string][]string{
 		"market.ads",
 		"audit.read",
 	},
+	// appraiser проходит весь цикл проекта один: создаёт и утверждает факты и
+	// аналоги, запускает и утверждает расчёт, готовит черновик, проверяет и
+	// финализирует ревизию, читает отчёты. Административные права
+	// (org.manage, license.manage, market.import, platform.admin) ему не выданы.
 	model.RoleAppraiser: {
 		"profile.read",
 		"profile.write",
@@ -110,21 +117,13 @@ var Matrix = map[string][]string{
 		"project.write",
 		"document.write",
 		"evidence.write",
+		"evidence.approve",
 		"comparable.write",
+		"comparable.approve",
 		"calculation.run",
+		"calculation.approve",
 		"draft.write",
 		"validation.run",
-		"report.read",
-		"market.read",
-	},
-	model.RoleReviewer: {
-		"profile.read",
-		"profile.write",
-		"client.read",
-		"project.read",
-		"evidence.approve",
-		"comparable.approve",
-		"calculation.approve",
 		"report.finalize",
 		"report.read",
 		"market.read",
@@ -261,6 +260,9 @@ func CanAssignRoles(actorRoles, targetRoles []string) bool {
 	actorIsPlatform := ContainsRole(actorRoles, model.RolePlatformAdmin)
 	actorIsOrgAdmin := ContainsRole(actorRoles, model.RoleOrgAdmin)
 	for _, role := range targetRoles {
+		if !KnownRole(role) {
+			return false
+		}
 		switch role {
 		case model.RolePlatformAdmin:
 			if !actorIsPlatform {
@@ -277,15 +279,17 @@ func CanAssignRoles(actorRoles, targetRoles []string) bool {
 
 // ProjectOwnerAllowed проверяет правило доступа к чужому проекту.
 // Если core передал project_owner_id и он не совпадает с исполнителем, действие
-// разрешено только администратору организации и рецензенту (проверка чужих
-// результатов — часть их роли). Для остальных — deny not_project_owner.
+// разрешено администратору организации и оценщику: после объединения роли
+// reviewer в appraiser оценщик наследует возможность утверждать/финализировать
+// проекты коллег в своей организации. Изоляция организаций (tenant_id, RLS и
+// членство) сохраняется. Для остальных ролей — deny not_project_owner.
 func ProjectOwnerAllowed(actorID, projectOwnerID string, roles []string) bool {
 	if projectOwnerID == "" || actorID == projectOwnerID {
 		return true
 	}
 	for _, role := range roles {
 		switch role {
-		case model.RoleOrgAdmin, model.RoleReviewer:
+		case model.RoleOrgAdmin, model.RoleAppraiser:
 			return true
 		}
 	}

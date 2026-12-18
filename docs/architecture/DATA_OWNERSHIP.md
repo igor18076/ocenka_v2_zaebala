@@ -18,7 +18,7 @@ ClickHouse принадлежит только `market`. S3-бакеты раз�
 | `user_idp_subjects` | `user_id`, `idp_subject_id` |
 | `tenants` | `id uuid pk`, `slug unique`, `name`, `status` (`active|suspended`), `created_at` |
 | `memberships` | `id uuid pk`, `tenant_id`, `user_id`, `status` (`invited|active|disabled`), `created_at`; unique(`tenant_id`,`user_id`) |
-| `roles` | `key text pk` (`platform_admin`,`org_admin`,`appraiser`,`reviewer`), `name` |
+| `roles` | `key text pk` (`platform_admin`,`org_admin`,`appraiser`; роль `reviewer` удалена миграцией 0006), `name` |
 | `permissions` | `key text pk` |
 | `role_permissions` | `role_key`, `permission_key`, pk(оба) |
 | `membership_roles` | `membership_id`, `role_key`, pk(оба) |
@@ -30,6 +30,13 @@ ClickHouse принадлежит только `market`. S3-бакеты раз�
 | `sessions` | `id uuid pk`, `user_id`, `tenant_id`, `token_hash bytea unique`, `oidc_subject`, `expires_at`, `revoked_at`, `created_at`, `last_seen_at`, `ip inet`, `user_agent text` |
 | `login_failures` | `id bigserial`, `email`, `ip`, `occurred_at` |
 | `audit_events` | см. core (журнал контрольных действий дублируется сюда только для платформенных операций) |
+
+Правило `project_owner` (не RLS, проверяется в `authorize` при переданном
+`project_owner_id`): действие над проектом коллеги в **своей** организации
+разрешено `org_admin` и `appraiser` — после удаления `reviewer` оценщик
+унаследовал его возможность утверждать/финализировать проекты коллег.
+Изоляция tenant'ов сохраняется: чужой `tenant_id` закрыт членством и RLS.
+Core сейчас передаёт `project_owner_id=nil`.
 
 ## `ocenka_core` (владелец: core)
 

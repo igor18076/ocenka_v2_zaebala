@@ -71,8 +71,13 @@ func main() {
 			log.Error("rebuild-analytics failed", "error", err)
 			os.Exit(1)
 		}
+	case "rebuild-analytics-v2":
+		if err := runRebuildAnalyticsV2(cfg, log, os.Args[2:]); err != nil {
+			log.Error("rebuild-analytics-v2 failed", "error", err)
+			os.Exit(1)
+		}
 	default:
-		fmt.Fprintf(os.Stderr, "usage: market [serve|migrate|healthcheck|geo-import|replay <batch_id> <tenant_id>|rebuild-analytics [YYYY-MM ...]]\n")
+		fmt.Fprintf(os.Stderr, "usage: market [serve|migrate|healthcheck|geo-import|replay <batch_id> <tenant_id>|rebuild-analytics [YYYY-MM ...]|rebuild-analytics-v2 [YYYY-MM ...]]\n")
 		os.Exit(2)
 	}
 }
@@ -410,5 +415,100 @@ func runRebuildAnalytics(cfg config.Config, log *slog.Logger, args []string) err
 	if failed > 0 {
 		return fmt.Errorf("%d месяц(ев) не пересобрано", failed)
 	}
+	return nil
+}
+
+// runRebuildAnalyticsV2 пересобирает витрины аналитики v2:
+// analytics_monthly_v2 за месяцы (все или указанные YYYY-MM), затем
+// listings_latest и listing_lifecycle по всей истории scope=system.
+// INSERT-only, исходные данные не меняются, backfill не останавливается.
+func runRebuildAnalyticsV2(cfg config.Config, log *slog.Logger, args []string) error {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	pg, err := pgstore.Open(ctx, cfg.DBURL, 4, log)
+	if err != nil {
+		return fmt.Errorf("postgres: %w", err)
+	}
+	defer pg.Close()
+	if err := pg.Ping(ctx); err != nil {
+		return fmt.Errorf("postgres ping: %w", err)
+	}
+
+	store := ads.NewStore(pg.Pool(), log)
+	var months []time.Time
+	if len(args) > 0 {
+		for _, a := range args {
+			m, err := time.Parse("2006-01", a)
+			if err != nil {
+				return fmt.Errorf("month %q: ожидается YYYY-MM", a)
+			}
+			months = append(months, m.UTC())
+		}
+	} else {
+		months, err = store.ADSMonths(ctx)
+		if err != nil {
+			return err
+		}
+	}
+	if len(months) == 0 {
+		return fmt.Errorf("нет месяцев для пересборки")
+	}
+
+	ch, err := chstore.Open(chstore.Options{
+		Addrs:        cfg.ClickHouseAddr,
+		Database:     cfg.ClickHouseDB,
+		User:         cfg.ClickHouseUser,
+		Password:     cfg.ClickHousePassword,
+		QueryTimeout: cfg.QueryTimeout,
+		MaxOpenConns: 4,
+	}, log)
+	if err != nil {
+		return fmt.Errorf("clickhouse: %w", err)
+	}
+	defer func() { _ = ch.Close() }()
+
+	// Месячный срез и текущие/lifecycle витрины независимы; при падении
+	// месячного месяца всё равно пытаемся собрать текущий срез.
+	var firstErr error
+	for _, month := range months {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		started := time.Now()
+		rctx, c := context.WithTimeout(ctx, 10*time.Minute)
+		n, err := ch.RebuildMonthlyV2(rctx, "system", month)
+		c()
+		if err != nil {
+			log.Error("analytics v2 month rebuild failed", "month", month.Format("2006-01"), "error", err, "took", time.Since(started).Round(time.Millisecond))
+			if firstErr == nil {
+				firstErr = err
+			}
+			continue
+		}
+		log.Info("analytics v2 month rebuilt", "month", month.Format("2006-01"), "rows", n, "took", time.Since(started).Round(time.Millisecond))
+	}
+	started := time.Now()
+	if n, err := ch.RebuildLatestV2(ctx, "system"); err != nil {
+		log.Error("analytics v2 latest rebuild failed", "error", err, "took", time.Since(started).Round(time.Millisecond))
+		if firstErr == nil {
+			firstErr = err
+		}
+	} else {
+		log.Info("analytics v2 latest rebuilt", "rows", n, "took", time.Since(started).Round(time.Millisecond))
+	}
+	started = time.Now()
+	if n, err := ch.RebuildLifecycleV2(ctx, "system"); err != nil {
+		log.Error("analytics v2 lifecycle rebuild failed", "error", err, "took", time.Since(started).Round(time.Millisecond))
+		if firstErr == nil {
+			firstErr = err
+		}
+	} else {
+		log.Info("analytics v2 lifecycle rebuilt", "rows", n, "took", time.Since(started).Round(time.Millisecond))
+	}
+	if firstErr != nil {
+		return firstErr
+	}
+	log.Info("analytics v2 rebuild finished", "months", len(months))
 	return nil
 }

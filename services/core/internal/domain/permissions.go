@@ -33,28 +33,28 @@ const (
 // RolePermissions — роли по умолчанию. Источник истины на проде — control
 // (membership_roles/role_permissions); этот набор используется для
 // документирования, сидов и unit-тестов согласованности.
+//
+// Ролей ровно три: platform_admin, org_admin, appraiser. Роль reviewer
+// удалена миграцией control 0006; её права утверждения и финализации перешли
+// оценщику — appraiser один проходит цикл проекта.
 var RolePermissions = map[string][]string{
 	"platform_admin": {PermPlatformAdmin, PermOrgManage, PermLicenseManage, PermAuditRead, PermMarketAds},
 	"org_admin": {
-		PermOrgManage, PermLicenseManage, PermProfileRead, PermProfileWrite, PermClientRead, PermClientWrite,
+		PermProfileRead, PermProfileWrite, PermClientRead, PermClientWrite,
 		PermProjectRead, PermProjectWrite,
 		PermDocumentWrite, PermEvidenceWrite, PermEvidenceApprove,
 		PermComparableWrite, PermComparableApprove, PermCalculationRun,
 		PermCalculationApprove, PermDraftWrite, PermValidationRun,
-		PermReportFinalize, PermReportRead, PermMarketRead, PermMarketImport, PermMarketAds,
-		PermKnowledgeManage, PermAuditRead,
+		PermReportFinalize, PermReportRead, PermOrgManage, PermLicenseManage,
+		PermMarketImport, PermMarketRead, PermMarketAds, PermAuditRead,
 	},
 	"appraiser": {
-		PermClientRead, PermClientWrite,
-		PermProjectRead, PermProjectWrite, PermDocumentWrite, PermEvidenceWrite,
-		PermComparableWrite, PermCalculationRun, PermDraftWrite,
-		PermValidationRun, PermReportRead, PermMarketRead,
-	},
-	"reviewer": {
-		PermClientRead,
-		PermProjectRead, PermEvidenceApprove, PermComparableApprove,
-		PermCalculationApprove, PermValidationRun, PermReportFinalize,
-		PermReportRead, PermAuditRead, PermMarketRead,
+		PermProfileRead, PermProfileWrite, PermClientRead, PermClientWrite,
+		PermProjectRead, PermProjectWrite, PermDocumentWrite,
+		PermEvidenceWrite, PermEvidenceApprove,
+		PermComparableWrite, PermComparableApprove,
+		PermCalculationRun, PermCalculationApprove, PermDraftWrite,
+		PermValidationRun, PermReportFinalize, PermReportRead, PermMarketRead,
 	},
 }
 

@@ -58,8 +58,10 @@ func (s *Server) wrap(route Route) http.Handler {
 				return
 			}
 			// Дополнительный серверный контроль для изменяющих операций:
-			// лицензия, подписка, членство и владение проектом проверяются
-			// в control на каждой операции, а не только при входе.
+			// лицензия, подписка и членство проверяются в control на каждой
+			// операции, а не только при входе. project_owner_id здесь не
+			// передаётся (nil): правило владельца проекта в control не
+			// применяется, изоляция tenant'ов обеспечивается членством и RLS.
 			if route.Perm != "" && isMutating(r.Method) && s.authorizer != nil {
 				if err := s.authorizer.Authorize(r.Context(), principal, route.Perm, nil); err != nil {
 					s.auditDenied(r.Context(), principal, meta, "authorize_denied", route.Perm)

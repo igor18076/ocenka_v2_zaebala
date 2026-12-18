@@ -296,7 +296,7 @@ paths:
                 display_name: { type: string }
                 roles:
                   type: array
-                  items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+                  items: { enum: [platform_admin, org_admin, appraiser] }
       responses:
         '201':
           description: Приглашение создано
@@ -1943,7 +1943,7 @@ components:
               organization: { $ref: '#/components/schemas/Organization' }
               roles:
                 type: array
-                items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+                items: { enum: [platform_admin, org_admin, appraiser] }
         permissions:
           type: array
           items: { type: string }
@@ -1974,7 +1974,7 @@ components:
         display_name: { type: string }
         roles:
           type: array
-          items: { enum: [platform_admin, org_admin, appraiser, reviewer] }
+          items: { enum: [platform_admin, org_admin, appraiser] }
         status: { enum: [invited, active, disabled] }
         license_status: { enum: [assigned, revoked, none] }
         created_at: { type: string, format: date-time }

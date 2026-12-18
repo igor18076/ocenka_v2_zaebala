@@ -76,6 +76,15 @@ func main() {
 	s.check("AC02 /me возвращает пользователя", str(me, "user.email") == "appraiser@ocenka.local", str(me, "user.email"))
 	orgID := str(me, "active_organization.id")
 	s.check("AC02 активная организация выбрана", orgID != "", orgID)
+	appraiserPerms := stringList(me, "permissions")
+	s.check("AC02 appraiser один проходит цикл: approve/finalize есть",
+		hasAll(appraiserPerms, []string{"evidence.approve", "comparable.approve", "calculation.approve", "report.finalize"}),
+		fmt.Sprintf("perms=%d", len(appraiserPerms)))
+	s.check("AC02 appraiser без административных прав",
+		!hasAny(appraiserPerms, []string{"org.manage", "license.manage", "market.import", "market.ads", "platform.admin"}),
+		fmt.Sprintf("perms=%d", len(appraiserPerms)))
+	admStatus, _, _ := appraiser.getRaw("/api/v1/organizations")
+	s.check("AC02 appraiser не имеет org.manage (403)", admStatus == 403, fmt.Sprintf("status=%d", admStatus))
 
 	// platform_admin входит в собственную организацию «Платформа Ocenka»."
 	platform, err := login("platform@ocenka.local", *password, "")
@@ -94,12 +103,37 @@ func main() {
 	me2 := decode(me2Raw)
 	org2 := str(me2, "active_organization.id")
 	s.check("AC02 две разные организации", org2 != "" && org2 != orgID, org2)
-	_, _, _ = platform.getJSON("/api/v1/me")
+	_, platformMeRaw, _ := platform.getJSON("/api/v1/me")
+	platformPerms := stringList(decode(platformMeRaw), "permissions")
+	s.check("AC02 platform_admin не получает project.write",
+		!hasAny(platformPerms, []string{"project.read", "project.write"}) &&
+			hasAll(platformPerms, []string{"platform.admin", "org.manage"}),
+		fmt.Sprintf("perms=%d", len(platformPerms)))
 
 	reviewer, err := login("reviewer@ocenka.local", *password, tenantStolica)
 	if err != nil {
 		fail("вход reviewer: %v", err)
 	}
+	_, reviewerMeRaw, err := reviewer.getJSON("/api/v1/me")
+	require(err)
+	reviewerMe := decode(reviewerMeRaw)
+	reviewerRoles := membershipRoles(reviewerMe)
+	reviewerIsAppraiser := len(reviewerRoles) == 2
+	for _, roles := range reviewerRoles {
+		if len(roles) != 1 || roles[0] != "appraiser" {
+			reviewerIsAppraiser = false
+		}
+	}
+	reviewerPerms := stringList(reviewerMe, "permissions")
+	s.check("AC02 reviewer@ стал appraiser в обеих организациях", reviewerIsAppraiser,
+		fmt.Sprintf("memberships=%d roles=%v", len(reviewerRoles), reviewerRoles))
+	s.check("AC02 роль reviewer отсутствует",
+		!hasAny(allMembershipRoles(reviewerMe), []string{"reviewer"}) &&
+			!hasAny(allMembershipRoles(me), []string{"reviewer"}),
+		fmt.Sprintf("reviewer@=%v", reviewerRoles))
+	s.check("AC02 у reviewer@ права оценщика (approve/finalize)",
+		hasAll(reviewerPerms, []string{"evidence.approve", "comparable.approve", "calculation.approve", "report.finalize"}),
+		fmt.Sprintf("perms=%d", len(reviewerPerms)))
 	orgadmin, err := login("orgadmin@ocenka.local", *password, tenantStolica)
 	if err != nil {
 		fail("вход orgadmin: %v", err)
@@ -107,7 +141,12 @@ func main() {
 
 	// AC04: администратор организации назначает именованное рабочее место.
 	_, meAdminRaw, _ := orgadmin.getJSON("/api/v1/me")
-	adminUserID := str(decode(meAdminRaw), "user.id")
+	adminMe := decode(meAdminRaw)
+	adminUserID := str(adminMe, "user.id")
+	adminPerms := stringList(adminMe, "permissions")
+	s.check("AC02 org_admin сохраняет администрирование и утверждение",
+		hasAll(adminPerms, []string{"org.manage", "license.manage", "evidence.approve", "calculation.approve", "report.finalize"}),
+		fmt.Sprintf("perms=%d", len(adminPerms)))
 	code, body, err := orgadmin.postJSON("/api/v1/organizations/"+orgID+"/licenses",
 		map[string]any{"user_id": adminUserID}, idemKey("license-assign"))
 	require(err)
@@ -354,11 +393,12 @@ func main() {
 	ev1 := decode(body)
 	evidenceID := str(ev1, "id")
 
-	code, body, _ = reviewer.patchJSON("/api/v1/projects/"+projectID+"/evidence/"+evidenceID, map[string]any{
+	// AC06: факт утверждает тот же оценщик — отдельный reviewer не нужен.
+	code, body, _ = appraiser.patchJSON("/api/v1/projects/"+projectID+"/evidence/"+evidenceID, map[string]any{
 		"review_status":     "approved",
 		"expected_revision": appraiser.projectRevision(projectID),
 	}, "")
-	s.check("AC06 утверждение факта reviewer", code == 200, fmt.Sprintf("status=%d body=%s", code, trim(body)))
+	s.check("AC06 утверждение факта оценщиком", code == 200, fmt.Sprintf("status=%d body=%s", code, trim(body)))
 
 	// --- 4. Рынок: импорт и поиск -----------------------------------------
 	csv := syntheticMarketCSV()
@@ -494,7 +534,7 @@ func main() {
 	for _, c := range comps {
 		if m, ok := c.(map[string]any); ok {
 			id := str(m, "id")
-			code, _, _ = reviewer.patchJSON("/api/v1/projects/"+projectID+"/comparables/"+id, map[string]any{
+			code, _, _ = appraiser.patchJSON("/api/v1/projects/"+projectID+"/comparables/"+id, map[string]any{
 				"status":            "approved",
 				"selection_reason":  "Синтетический аналог E2E: сопоставим по площади и локации",
 				"expected_revision": appraiser.projectRevision(projectID),
@@ -565,7 +605,7 @@ func main() {
 	s.check("AC09 результат расчёта — decimal-строка", regexp.MustCompile(`^\d+(\.\d+)?$`).MatchString(calcValue), calcValue)
 	s.check("AC09 итог больше нуля", num2(calcValue) > 0, calcValue)
 
-	code, body, _ = reviewer.postJSON("/api/v1/projects/"+projectID+"/calculations/"+calcID+"/approve",
+	code, body, _ = appraiser.postJSON("/api/v1/projects/"+projectID+"/calculations/"+calcID+"/approve",
 		map[string]any{"expected_revision": appraiser.projectRevision(projectID), "comment": "E2E: расчёт проверен"}, "")
 	s.check("AC09 утверждение расчёта", code == 200, fmt.Sprintf("status=%d body=%s", code, trim(body)))
 
@@ -618,7 +658,7 @@ func main() {
 	}
 	s.check("AC11 неверное число блокирует финализацию", blocked, fmt.Sprintf("validations=%d", len(vals)))
 
-	code, body, _ = reviewer.postJSON("/api/v1/projects/"+projectID+"/reviews/finalize",
+	code, body, _ = appraiser.postJSON("/api/v1/projects/"+projectID+"/reviews/finalize",
 		map[string]any{"expected_revision": appraiser.projectRevision(projectID), "comment": "E2E: попытка финализации при ошибке"}, idemKey("finalize-bad"))
 	s.check("AC11 финализация при ошибке отклонена", code == 409 || code == 422,
 		fmt.Sprintf("status=%d body=%s", code, trim(body)))
@@ -642,10 +682,10 @@ func main() {
 	s.waitJob("AC11 повторная проверка", jobID(decode(body)), appraiser)
 
 	// --- 8. Финализация и отчёты -----------------------------------------
-	code, body, _ = reviewer.postJSON("/api/v1/projects/"+projectID+"/reviews/finalize",
+	code, body, _ = appraiser.postJSON("/api/v1/projects/"+projectID+"/reviews/finalize",
 		map[string]any{"expected_revision": appraiser.projectRevision(projectID), "comment": "E2E: ревизия утверждена"}, idemKey("finalize-ok"))
 	s.check("AC12 финализация ревизии", code == 202, fmt.Sprintf("status=%d body=%s", code, trim(body)))
-	s.waitJob("AC12 формирование отчёта", jobID(decode(body)), reviewer)
+	s.waitJob("AC12 формирование отчёта", jobID(decode(body)), appraiser)
 
 	code, body, _ = appraiser.getJSON("/api/v1/projects/" + projectID + "/reports")
 	reports := list(decode(body), "items")
@@ -683,7 +723,7 @@ func main() {
 	}
 	s.check("AC15 уведомления о проверке доставлены автору", hasValidation, "validation=false")
 
-	code, body, _ = reviewer.getJSON("/api/v1/notifications")
+	code, body, _ = appraiser.getJSON("/api/v1/notifications")
 	hasReport := false
 	for _, item := range list(decode(body), "items") {
 		m, ok := item.(map[string]any)
@@ -1174,6 +1214,62 @@ func list(m map[string]any, path string) []any {
 		return nil
 	}
 	return items
+}
+
+func stringList(m map[string]any, path string) []string {
+	var out []string
+	for _, v := range list(m, path) {
+		out = append(out, fmt.Sprint(v))
+	}
+	return out
+}
+
+func hasAll(items, want []string) bool {
+	for _, w := range want {
+		found := false
+		for _, it := range items {
+			if it == w {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return false
+		}
+	}
+	return true
+}
+
+func hasAny(items, want []string) bool {
+	for _, it := range items {
+		for _, w := range want {
+			if it == w {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// membershipRoles — карта организация → роли из ответа /api/v1/me.
+func membershipRoles(m map[string]any) map[string][]string {
+	out := map[string][]string{}
+	for _, item := range list(m, "memberships") {
+		mm, ok := item.(map[string]any)
+		if !ok {
+			continue
+		}
+		out[str(mm, "organization.id")] = stringList(mm, "roles")
+	}
+	return out
+}
+
+func allMembershipRoles(m map[string]any) []string {
+	var out []string
+	for _, roles := range membershipRoles(m) {
+		out = append(out, roles...)
+	}
+	return out
 }
 
 func jobID(m map[string]any) string { return str(m, "job_id") }

@@ -114,42 +114,69 @@ WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
 ## 4. Роли и разрешения
 
 Каталог разрешений (`SERVICE_CONVENTIONS §4`):
+`profile.read`, `profile.write`, `client.read`, `client.write`,
 `project.read`, `project.write`, `document.write`, `evidence.write`,
 `evidence.approve`, `comparable.write`, `comparable.approve`,
 `calculation.run`, `calculation.approve`, `draft.write`, `validation.run`,
 `report.finalize`, `report.read`, `org.manage`, `license.manage`,
-`market.import`, `market.read`, `knowledge.manage`, `audit.read`,
-`platform.admin`.
+`market.import`, `market.read`, `market.ads`, `knowledge.manage`,
+`audit.read`, `platform.admin`.
 
-| Разрешение | platform_admin | org_admin | appraiser | reviewer |
-|---|:--:|:--:|:--:|:--:|
-| project.read | — | ✓ | ✓ | ✓ |
-| project.write | — | ✓ | ✓ | — |
-| document.write | — | ✓ | ✓ | — |
-| evidence.write | — | ✓ | ✓ | — |
-| evidence.approve | — | ✓ | — | ✓ |
-| comparable.write | — | ✓ | ✓ | — |
-| comparable.approve | — | ✓ | — | ✓ |
-| calculation.run | — | ✓ | ✓ | — |
-| calculation.approve | — | ✓ | — | ✓ |
-| draft.write | — | ✓ | ✓ | — |
-| validation.run | — | ✓ | ✓ | — |
-| report.finalize | — | ✓ | — | ✓ |
-| report.read | — | ✓ | ✓ | ✓ |
-| org.manage | ✓ | ✓ | — | — |
-| license.manage | ✓ | ✓ | — | — |
-| market.import | — | ✓ | — | — |
-| market.read | — | ✓ | ✓ | ✓ |
-| knowledge.manage | — | — | — | — |
-| audit.read | ✓ | ✓ | — | — |
-| platform.admin | ✓ | — | — | — |
+Ролей ровно три: `platform_admin`, `org_admin`, `appraiser`. Роль `reviewer`
+удалена миграцией `0006_three_roles.sql`.
+
+| Разрешение | platform_admin | org_admin | appraiser |
+|---|:--:|:--:|:--:|
+| profile.read | — | ✓ | ✓ |
+| profile.write | — | ✓ | ✓ |
+| client.read | — | ✓ | ✓ |
+| client.write | — | ✓ | ✓ |
+| project.read | — | ✓ | ✓ |
+| project.write | — | ✓ | ✓ |
+| document.write | — | ✓ | ✓ |
+| evidence.write | — | ✓ | ✓ |
+| evidence.approve | — | ✓ | ✓ |
+| comparable.write | — | ✓ | ✓ |
+| comparable.approve | — | ✓ | ✓ |
+| calculation.run | — | ✓ | ✓ |
+| calculation.approve | — | ✓ | ✓ |
+| draft.write | — | ✓ | ✓ |
+| validation.run | — | ✓ | ✓ |
+| report.finalize | — | ✓ | ✓ |
+| report.read | — | ✓ | ✓ |
+| org.manage | ✓ | ✓ | — |
+| license.manage | ✓ | ✓ | — |
+| market.import | — | ✓ | — |
+| market.read | — | ✓ | ✓ |
+| market.ads | ✓ | ✓ | — |
+| knowledge.manage | — | — | — |
+| audit.read | ✓ | ✓ | — |
+| platform.admin | ✓ | — | — |
 
 Правила:
 
 - **deny by default**: разрешение выдаётся только явной записью матрицы;
 - **platform_admin не имеет доступа к содержимому клиентских проектов** (нет
-  `project.*`, `evidence.*`, `calculation.*`, `report.*`, `market.*`);
-- reviewer совмещается с appraiser — разрешения ролей объединяются;
+  `project.*`, `evidence.*`, `calculation.*`, `report.*`, `market.*`) и не
+  получает `project.write`;
+- **appraiser один проходит цикл проекта**: создаёт проект, утверждает факты
+  (`evidence.approve`) и аналоги (`comparable.approve`), запускает и утверждает
+  расчёт (`calculation.run`/`calculation.approve`), готовит черновик, проходит
+  проверку и финализирует ревизию (`report.finalize`), читает отчёты;
+- appraiser **не** получает `org.manage`, `license.manage`, `market.import`,
+  `market.ads`, `audit.read`, `platform.admin`; org_admin сохраняет свои
+  административные права и права оценщика;
+- правило `project_owner`: если передан `project_owner_id`, отличный от
+  исполнителя, действие над проектом в **своей** организации разрешено
+  `org_admin` и `appraiser` (оценщик наследует возможность reviewer утверждать
+  и финализировать проекты коллег); изоляция организаций сохраняется —
+  чужой tenant отсекается членством и RLS. Сейчас core передаёт
+  `project_owner_id=nil`, поэтому на уровне API это правило фактически не
+  применяется;
+- роль `reviewer` удалена: миграция `0006_three_roles.sql` переносит
+  `membership_roles(reviewer)` на `appraiser` (с `ON CONFLICT DO NOTHING`),
+  выдаёт appraiser права reviewer и удаляет reviewer из `role_permissions` и
+  `roles`; пользователи, членства и лицензии не удаляются;
 - `knowledge.manage` не выдан ни одной роли (нет потребителя в P0) —
   включается миграцией при появлении сценария;
 - матрица в коде (`internal/policy.Matrix`) — эталон для тестов и документации;
@@ -197,6 +224,11 @@ WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
    срок/отзыв/пользователя/членство/организацию, обновляет `last_seen_at`,
    возвращает роли, разрешения, `license_status` и список членств. Невалидные
    сессии отзываются; истёкшие отзывает и janitor (каждые 5 минут).
+   Роли и разрешения пересчитываются из `membership_roles`/`role_permissions`
+   на каждом `validate`; в токене/сессии они не кешируются. Поэтому после
+   миграции прав или ролей перелогин не требуется — изменения действуют со
+   следующего запроса (SPA достаточно обновить страницу, чтобы заново
+   загрузить `/api/v1/me`).
 7. `POST /internal/v1/sessions/revoke` — отзыв по токену, `session_id` или
    пользователю; идемпотентно.
 8. `POST /internal/v1/sessions/active-tenant` — смена активной организации.
@@ -224,7 +256,11 @@ WITH CHECK (tenant_id = nullif(current_setting('app.tenant_id', true), '')::uuid
 5. эффективные разрешения членства (из `role_permissions`) содержат требуемое;
 6. для защищённых операций — активная лицензия и действующая подписка;
 7. `project_owner_id`: если задан и не равен `actor_id`, действие разрешено
-   только `org_admin` и `reviewer`; иначе `not_project_owner`.
+   `org_admin` и `appraiser` (оценщик наследует возможность reviewer работать
+   с проектами коллег в своей организации); иначе `not_project_owner`.
+   Изоляция организаций по-прежнему обеспечивается членством и RLS. Core
+   сейчас передаёт `project_owner_id=nil`, поэтому в API правило не
+   срабатывает.
 
 Ответ всегда `200` с `allow: true|false` и `reason`; отказ пишется в
 `audit_events` (`action=authorize.deny`, `result=deny`, `reason=<код>`).
@@ -425,11 +461,12 @@ Docker: `docker compose run --rm -e MIGRATE_DB_URL=... control migrate`,
   `platform_admin` — только для платформенных действий;
 - «Оценка-Столица» (`11111111-...`, slug `ocenka-stolica`, тариф `standard`,
   подписка active на 365 дней): `appraiser@` (appraiser + лицензия),
-  `reviewer@` (reviewer + лицензия), `orgadmin@` (org_admin, без лицензии);
+  `reviewer@` (appraiser + лицензия; учётка бывшего рецензента сохранена),
+  `orgadmin@` (org_admin, без лицензии);
 - «БалтЭксперт» (`22222222-...`, slug `baltexpert`, тариф `enterprise`,
   подписка active): `appraiser2@` (appraiser + лицензия), `reviewer@`
-  (appraiser + reviewer + лицензия) — демонстрация пользователя в двух
-  организациях и совмещения ролей;
+  (appraiser + лицензия) — демонстрация пользователя в двух организациях;
+  после `0006_three_roles.sql` роль reviewer не создаётся;
 - `idp_subjects` с `subject` = userID из `infrastructure/identity/dex/config.yaml.tmpl`
   и issuer из `OIDC_ISSUER`; при другом subject вход сопоставит пользователя по email.
 
@@ -441,8 +478,8 @@ Docker: `docker compose run --rm -e MIGRATE_DB_URL=... control migrate`,
 
 Unit (`go test ./services/control/...`):
 
-- `internal/policy`: матрица ролей, deny by default, совмещение
-  reviewer+appraiser, отсутствие доступа platform_admin к содержимому,
+- `internal/policy`: три роли и матрица разрешений, deny by default, полный
+  цикл appraiser без reviewer, отсутствие доступа platform_admin к содержимому,
   лицензионные исключения, `project_owner`, полный разбор решений `Decide`
   (все причины отказа);
 - `internal/service`: разбор `units`, арифметика квот (`used+reserved+units >

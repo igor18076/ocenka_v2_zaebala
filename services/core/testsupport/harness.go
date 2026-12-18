@@ -168,7 +168,7 @@ func NewHarness(ctx context.Context, dsn string) (*Harness, error) {
 			User:        &clients.User{ID: UserA, Email: "appraiser@ocenka.local", DisplayName: "Оценщик A"},
 			TenantID:    &TenantA,
 			Tenant:      &clients.Tenant{ID: TenantA, Slug: "org-a", Name: "Org A", Status: "active"},
-			Roles:       []string{"appraiser", "reviewer", "org_admin"},
+			Roles:       []string{"appraiser", "org_admin"},
 			Permissions: []string{"*"},
 			Memberships: []clients.Membership{{
 				MembershipID: uuid.New(), TenantID: TenantA, TenantSlug: "org-a",
@@ -185,7 +185,7 @@ func NewHarness(ctx context.Context, dsn string) (*Harness, error) {
 			User:        &clients.User{ID: UserB, Email: "appraiser@other.local", DisplayName: "Оценщик B"},
 			TenantID:    &TenantB,
 			Tenant:      &clients.Tenant{ID: TenantB, Slug: "org-b", Name: "Org B", Status: "active"},
-			Roles:       []string{"appraiser", "reviewer", "org_admin"},
+			Roles:       []string{"appraiser", "org_admin"},
 			Permissions: []string{"*"},
 			Memberships: []clients.Membership{{
 				MembershipID: uuid.New(), TenantID: TenantB, TenantSlug: "org-b",

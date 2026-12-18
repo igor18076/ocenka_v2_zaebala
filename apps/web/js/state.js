@@ -258,19 +258,23 @@
     return activeRoles().indexOf(role) !== -1;
   }
 
+  /* Ролей три: platform_admin, org_admin, appraiser. Роль reviewer удалена;
+     appraiser один проходит цикл проекта и утверждает факты/аналоги/расчёт и
+     финализирует ревизию. platform_admin не получает project.write. */
   var PERMISSION_ROLE_FALLBACK = {
-    'evidence.approve': ['reviewer', 'org_admin', 'platform_admin'],
-    'comparable.approve': ['reviewer', 'org_admin', 'platform_admin'],
-    'calculation.approve': ['reviewer', 'org_admin', 'platform_admin'],
-    'report.approve': ['reviewer', 'org_admin', 'platform_admin'],
-    'draft.edit': ['appraiser', 'reviewer', 'org_admin', 'platform_admin'],
+    'evidence.approve': ['appraiser', 'org_admin'],
+    'comparable.approve': ['appraiser', 'org_admin'],
+    'calculation.approve': ['appraiser', 'org_admin'],
+    'report.finalize': ['appraiser', 'org_admin'],
+    'report.approve': ['appraiser', 'org_admin'],
+    'draft.edit': ['appraiser', 'org_admin'],
     'audit.read': ['org_admin', 'platform_admin'],
     'organization.manage': ['org_admin', 'platform_admin'],
     'license.manage': ['org_admin', 'platform_admin'],
     'subscription.manage': ['platform_admin'],
-    'project.create': ['appraiser', 'org_admin', 'platform_admin'],
-    'project.write': ['appraiser', 'org_admin', 'platform_admin'],
-    'document.upload': ['appraiser', 'reviewer', 'org_admin', 'platform_admin']
+    'project.create': ['appraiser', 'org_admin'],
+    'project.write': ['appraiser', 'org_admin'],
+    'document.upload': ['appraiser', 'org_admin']
   };
 
   /* Permissions come from GET /me. When the server returns no permission
@@ -305,16 +309,13 @@
     return hasRole('org_admin') || isPlatformAdmin();
   }
 
-  function isReviewer() {
-    return hasRole('reviewer') || isOrgAdmin();
-  }
-
   function writeAccess() {
     /* Roles are the stable contract for editing; the permission list may not
        enumerate every write operation, so it is used as a fallback, not as a
-       veto. The server still rejects forbidden writes with 403. */
+       veto. The server still rejects forbidden writes with 403.
+       platform_admin не получает project.write и доступ к содержимому проектов. */
     var roles = activeRoles();
-    if (roles.indexOf('appraiser') !== -1 || roles.indexOf('org_admin') !== -1 || roles.indexOf('platform_admin') !== -1) {
+    if (roles.indexOf('appraiser') !== -1 || roles.indexOf('org_admin') !== -1) {
       return true;
     }
     return can('project.write') || can('project.create');
@@ -436,7 +437,6 @@
     canAny: canAny,
     isPlatformAdmin: isPlatformAdmin,
     isOrgAdmin: isOrgAdmin,
-    isReviewer: isReviewer,
     writeAccess: writeAccess,
     savePreference: savePreference,
     useAppStore: useAppStore,

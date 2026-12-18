@@ -418,9 +418,9 @@
   function InviteMemberModal(props) {
     var form = Forms.useForm({
       key: 'invite-member',
-      initial: { email: '', display_name: '', platform_admin: false, org_admin: false, appraiser: true, reviewer: false },
+      initial: { email: '', display_name: '', platform_admin: false, org_admin: false, appraiser: true },
       validate: function (values) {
-        var roles = ['platform_admin', 'org_admin', 'appraiser', 'reviewer'].filter(function (role) { return values[role]; });
+        var roles = ['platform_admin', 'org_admin', 'appraiser'].filter(function (role) { return values[role]; });
         return Forms.collect(
           ['email', Forms.required(values.email, 'Укажите e-mail.') || (U.EMAIL_RE.test(values.email) ? '' : 'Некорректный e-mail.')],
           ['display_name', Forms.maxLen(values.display_name, 200)],
@@ -428,7 +428,7 @@
         );
       },
       onSubmit: async function (values) {
-        var roles = ['platform_admin', 'org_admin', 'appraiser', 'reviewer'].filter(function (role) { return values[role]; });
+        var roles = ['platform_admin', 'org_admin', 'appraiser'].filter(function (role) { return values[role]; });
         var member = await API.post('/organizations/' + props.orgId + '/members', {
           email: values.email.trim(),
           display_name: values.display_name.trim() || undefined,
@@ -486,7 +486,7 @@
         h(
           'div',
           { className: 'row', style: { gap: 16 } },
-          ['appraiser', 'reviewer', 'org_admin'].concat(props.allowPlatformAdmin ? ['platform_admin'] : []).map(function (role) {
+          ['appraiser', 'org_admin'].concat(props.allowPlatformAdmin ? ['platform_admin'] : []).map(function (role) {
             return h(P.Checkbox, {
               key: role,
               label: U.ROLE[role],

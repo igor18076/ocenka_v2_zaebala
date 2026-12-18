@@ -90,12 +90,22 @@ CREATE POLICY tenant_isolation ON documents
   сессии (`control.sessions.tenant_id`) и меняется
   `POST /api/v1/me/active-organization` (проверка членства).
 
-Роли: `platform_admin`, `org_admin`, `appraiser`, `reviewer`.
+Роли: `platform_admin`, `org_admin`, `appraiser` (роль `reviewer` удалена;
+её права утверждения и финализации перешли оценщику, один оценщик проходит
+цикл проекта).
 Разрешения (deny by default): `project.read`, `project.write`, `document.write`,
 `evidence.write`, `evidence.approve`, `comparable.write`, `comparable.approve`,
 `calculation.run`, `calculation.approve`, `draft.write`, `validation.run`,
 `report.finalize`, `report.read`, `org.manage`, `license.manage`,
 `market.import`, `market.read`, `knowledge.manage`, `audit.read`, `platform.admin`.
+
+Правило `project_owner` (authorize): при переданном `project_owner_id`, не
+равном `actor_id`, действие над проектом в своей организации разрешено
+`org_admin` и `appraiser`. После объединения роли `reviewer` в `appraiser`
+оценщик наследует возможность утверждать/финализировать проекты коллег;
+изоляция организаций по-прежнему обеспечивается членством и RLS. Core сейчас
+передаёт `project_owner_id=nil`, поэтому на уровне API ограничение фактически
+не применяется.
 
 ## 5. Внешний API (через core)
 

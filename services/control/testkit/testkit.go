@@ -55,7 +55,6 @@ const (
 	RolePlatformAdmin = model.RolePlatformAdmin
 	RoleOrgAdmin      = model.RoleOrgAdmin
 	RoleAppraiser     = model.RoleAppraiser
-	RoleReviewer      = model.RoleReviewer
 
 	MembershipInvited  = model.MembershipInvited
 	MembershipActive   = model.MembershipActive

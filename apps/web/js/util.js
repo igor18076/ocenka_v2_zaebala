@@ -125,15 +125,13 @@
   var ROLE = {
     platform_admin: 'Администратор платформы',
     org_admin: 'Администратор организации',
-    appraiser: 'Оценщик',
-    reviewer: 'Проверяющий'
+    appraiser: 'Оценщик'
   };
 
   var ROLE_SHORT = {
     platform_admin: 'Платформа',
     org_admin: 'Админ',
-    appraiser: 'Оценщик',
-    reviewer: 'Проверяющий'
+    appraiser: 'Оценщик'
   };
 
   var MEMBER_STATUS = { invited: 'Приглашён', active: 'Активен', disabled: 'Отключён' };
