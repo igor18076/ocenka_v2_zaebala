@@ -1508,6 +1508,12 @@
       var z = SU.clampZoom((prev.mapView && prev.mapView.zoom ? prev.mapView.zoom : 10) + delta);
       if (z === (prev.mapView && prev.mapView.zoom)) return;
       var viewBox = (prev.mapView && prev.mapView.bbox) || SU.filterBBox(prev.values) || (mapData && SU.normalizeBBox(mapData.bounds)) || null;
+      /* Pad the viewport bbox by 2% for the zoom request: the server returns
+         cells whose centres fall inside the bbox, and without padding the
+         edge cells (and their listings) would drop out on the first zoom
+         (211 → 209 in the Irkutsk sample). The response bounds snap the view
+         back to the real cell-centre extent. */
+      if (viewBox) viewBox = SU.padBBox(viewBox, 0.02);
       var next = Object.assign({}, prev, { mapView: { zoom: z, bbox: viewBox } });
       commitQuery(next);
       loadMap(next);
@@ -2804,7 +2810,9 @@
           ),
           h('div', { className: 'ws-map__legend-item small muted' }, 'Размер круга — число объявлений в ячейке'),
           h('div', { className: 'ws-map__legend-item ws-map__legend-markers' },
-            h('span', { className: 'ws-legendmark ws-legendmark--subject' }, 'Объект оценки'),
+            assetHasCoords
+              ? h('span', { className: 'ws-legendmark ws-legendmark--subject' }, 'Объект оценки')
+              : h('span', { className: 'small muted' }, 'Объект оценки: координаты не заданы — маркер не строится'),
             h('span', { className: 'ws-legendmark ws-legendmark--approved' }, 'Утверждённые аналоги: ' + approvedMarkers.length + (approvedWithoutCoords ? ' (без координат: ' + approvedWithoutCoords + ')' : '')),
             h('span', { className: 'ws-legendmark ws-legendmark--selected' }, 'Выбранные: ' + selectedMarkers.length)
           )

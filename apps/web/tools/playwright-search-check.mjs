@@ -905,6 +905,7 @@ async function main() {
   const mapAfterZoom = await page.evaluate(() => ({ stats: document.querySelector('[data-ws-map-stats]').innerText, cells: document.querySelectorAll('[data-ws-cell]').length }));
   check('zoom +: запросы zoom=11 и zoom=12', z1b.zoom === 11 && z2b.zoom === 12, JSON.stringify({ z1: z1b.zoom, z2: z2b.zoom }));
   check('zoom 12 → H3 resolution r9 в статистике', /Разрешение H3: r9/.test(mapAfterZoom.stats), mapAfterZoom.stats);
+  check('zoom сохраняет полный набор объявлений (bbox вьюпорта с запасом, без потери краевых ячеек)', mapAfterZoom.stats.indexOf('объявлений: ' + initialTotal) !== -1, mapAfterZoom.stats);
   check('zoom/pan не вызывают search-запросов', state.searchRequests.length === mapBeforeSearch, JSON.stringify({ searchBefore: mapBeforeSearch, searchAfter: state.searchRequests.length }));
   await waitMapAfter(page, () => page.click('[data-ws-map-action="zoom-out"]'));
   await waitMapAfter(page, () => page.click('[data-ws-map-action="zoom-out"]'));
