@@ -374,6 +374,7 @@
         open: runOpen,
         projectId: projectId,
         projectRevision: project.revision,
+        projectStatus: project.status,
         onProjectChange: props.onProjectChange,
         methods: (methodsState.data && methodsState.data.items) || [],
         onClose: function () { setRunOpen(false); },
@@ -404,11 +405,26 @@
   /* Run calculation                                                    */
   /* ------------------------------------------------------------------ */
 
+  // Каталог /knowledge/methods отдаёт active_version + versions[], а не
+  // плоское поле version (см. valuation/internal/api/dto.go). Берём активную
+  // версию, иначе максимальную из versions, иначе 1.
+  function methodActiveVersion(method) {
+    if (!method) return 1;
+    var active = Number(method.active_version);
+    if (isFinite(active) && active > 0) return active;
+    if (Array.isArray(method.versions) && method.versions.length) {
+      var max = 0;
+      method.versions.forEach(function (v) { var n = Number(v && v.version); if (isFinite(n) && n > max) max = n; });
+      if (max > 0) return max;
+    }
+    return 1;
+  }
+
   function RunCalculationModal(props) {
     var methods = props.methods || [];
     var form = Forms.useForm({
       key: 'run-calculation',
-      initial: { method_code: methods[0] ? methods[0].code : '', method_version: methods[0] ? String(methods[0].version) : '' },
+      initial: { method_code: methods[0] ? methods[0].code : '', method_version: methods[0] ? String(methodActiveVersion(methods[0])) : '1' },
       validate: function (values) {
         return Forms.collect(
           ['method_code', Forms.required(values.method_code, 'Укажите код методики.')],
@@ -428,13 +444,27 @@
     });
 
     React.useEffect(function () {
-      if (props.open) form.reset({ method_code: methods[0] ? methods[0].code : '', method_version: methods[0] ? String(methods[0].version) : '' });
+      if (props.open) form.reset({ method_code: methods[0] ? methods[0].code : '', method_version: methods[0] ? String(methodActiveVersion(methods[0])) : '1' });
       /* eslint-disable-next-line react-hooks/exhaustive-deps */
     }, [props.open]);
 
     var methodOptions = methods.map(function (method) {
-      return { value: method.code, label: method.name + ' (' + method.code + ', v' + method.version + ')' };
+      return { value: method.code, label: method.name + ' (' + method.code + ', v' + methodActiveVersion(method) + ')' };
     });
+    var selectedMethod = methods.filter(function (m) { return m.code === form.values.method_code; })[0] || methods[0] || null;
+    var availableVersions = selectedMethod && Array.isArray(selectedMethod.versions)
+      ? selectedMethod.versions.map(function (v) { return v && v.version; }).filter(function (v) { return v != null; }).sort(function (a, b) { return Number(a) - Number(b); })
+      : [];
+    var methodVersionHint = selectedMethod
+      ? ('Активная версия: v' + methodActiveVersion(selectedMethod) + (availableVersions.length ? '. Доступны: ' + availableVersions.map(function (v) { return 'v' + v; }).join(', ') : '') + '.')
+      : 'Версия из каталога методик.';
+    var projectStatus = String(props.projectStatus || '');
+    var statusHint = '';
+    if (projectStatus === 'DRAFT' || projectStatus === 'EVIDENCE_REVIEW') {
+      statusHint = 'Проект в статусе «' + (projectStatus === 'DRAFT' ? 'Черновик' : 'Проверка фактов') + '». Расчёт станет доступен после того, как вы добавите и утвердите факты, а затем рассмотрите всех аналогов-кандидатов (утвердить или отклонить).';
+    } else if (projectStatus === 'COMPARABLE_REVIEW') {
+      statusHint = 'Проект на этапе проверки аналогов. Чтобы запустить расчёт, утвердите хотя бы один аналог и рассмотрите всех оставшихся кандидатов (утвердить или отклонить).';
+    }
 
     return h(
       P.Modal,
@@ -449,6 +479,9 @@
           h(P.Button, { key: 'run', variant: 'primary', onClick: form.submit, loading: form.submitting, iconLeft: h(P.Icon, { name: 'play', size: 16 }) }, 'Запустить расчёт')
         ]
       },
+      statusHint
+        ? h(P.Banner, { tone: 'info', title: 'Расчёт пока недоступен' }, statusHint)
+        : null,
       form.banner
         ? h(React.Fragment, null,
             h(Forms.ConflictPanel, {
@@ -472,7 +505,12 @@
             label: 'Методика',
             required: true,
             value: form.values.method_code,
-            onChange: function (event) { form.setField('method_code', event.target.value); },
+            onChange: function (event) {
+              var nextCode = event.target.value;
+              form.setField('method_code', nextCode);
+              var nextMethod = methods.filter(function (m) { return m.code === nextCode; })[0];
+              if (nextMethod) form.setField('method_version', String(methodActiveVersion(nextMethod)));
+            },
             error: form.errors.method_code,
             options: methodOptions
           })
@@ -491,7 +529,8 @@
         value: form.values.method_version,
         onChange: function (event) { form.setField('method_version', event.target.value); },
         error: form.errors.method_version,
-        inputMode: 'numeric'
+        inputMode: 'numeric',
+        hint: methodVersionHint
       }),
       h(P.Input, {
         id: 'calc-expected-revision',

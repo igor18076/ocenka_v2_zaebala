@@ -84,8 +84,19 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 				return err
 			}
 		default:
+			// 409 здесь — нарушение workflow, а не конфликт ревизий. Даём
+			// действие, которое пользователь может выполнить следующим шагом.
+			var hint string
+			switch project.Status {
+			case domain.StatusDraft, domain.StatusEvidenceReview:
+				hint = "сначала добавьте и утвердите факты, затем рассмотрите всех аналогов-кандидатов (утвердить или отклонить)"
+			case domain.StatusComparableReview:
+				hint = "утвердите хотя бы один аналог и рассмотрите всех оставшихся кандидатов (утвердить или отклонить)"
+			default:
+				hint = "завершите текущий этап проверки и повторите"
+			}
 			return httpx.Conflict("invalid_project_status",
-				fmt.Sprintf("Расчёт возможен после утверждения аналогов (текущий статус %s)", project.Status))
+				fmt.Sprintf("Расчёт пока недоступен (статус %s): %s", project.Status, hint))
 		}
 		if err := requireApprovedEvidence(ctx, tx, p.TenantID, project.ID); err != nil {
 			return err

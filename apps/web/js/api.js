@@ -507,6 +507,24 @@
     if (error.aborted) return CODE_MESSAGES.aborted;
     var byCode = error.code && CODE_MESSAGES[error.code];
     if (byCode) return byCode;
+    // ProblemBanner пересобирает облегчённый объект ошибки из form.banner
+    // (message уже прошёл errorText, detail/fieldErrors могут отсутствовать).
+    // Если message — уже готовый русский текст ошибки, не подменяем его общим
+    // сообщением по HTTP-статусу (иначе любой 409 снова стал бы «Конфликтом
+    // версий»). Для «сырых» ApiError message обычно английский title и сюда
+    // не попадает.
+    if (error.message && /[А-Яа-яЁё]/.test(error.message) && error.message !== error.title) {
+      return error.message;
+    }
+    // 409/412 — не всегда конфликт ревизий: workflow-отказы (статус проекта,
+    // неутверждённые факты/аналоги, архив и т.п.) приходят с тем же статусом,
+    // но с конкретным русским detail. Показываем его, а не общий «Конфликт
+    // версий»; панель ConflictPanel остаётся только для revision_conflict.
+    var conflictCodes = { conflict: true, revision_conflict: true, precondition_failed: true };
+    if ((error.status === 409 || error.status === 412) && !conflictCodes[error.code] &&
+        error.detail && /[А-Яа-яЁё]/.test(error.detail)) {
+      return error.detail;
+    }
     if (error.status && STATUS_MESSAGES[error.status]) return STATUS_MESSAGES[error.status];
     if (error.title && /[А-Яа-яЁё]/.test(error.title)) return error.title;
     return error.title || 'Не удалось выполнить запрос.';
@@ -563,4 +581,3 @@
     logout: function () { return request('/auth/logout', { method: 'POST', idempotency: false }); }
   };
 })();
-

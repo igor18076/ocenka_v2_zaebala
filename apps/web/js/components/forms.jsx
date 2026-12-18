@@ -159,14 +159,20 @@
         setErrors(function (previous) { return Object.assign({}, previous, fieldErrors); });
         focusFirstInvalid();
       }
+      // 409 — это не только конфликт ревизий: сервер использует его и для
+      // нарушений workflow (например, расчёт при статусе DRAFT или
+      // нерассмотренные аналоги). Панель «Конфликт версий» показываем только
+      // для настоящего revision_conflict, иначе — обычный текст ошибки.
+      var conflict = error.code === 'revision_conflict' || error.code === 'conflict' ||
+        (Array.isArray(error.fieldErrors) && error.fieldErrors.some(function (f) { return f && f.code === 'revision_conflict'; }));
       setBanner({
         message: API.errorText(error),
-        title: error.status === 409 ? 'Конфликт версий' : 'Не удалось сохранить',
+        title: conflict ? 'Конфликт версий' : 'Не удалось выполнить',
         traceId: error.traceId || '',
         status: error.status || 0,
         code: error.code || '',
         fieldErrors: error.fieldErrors || [],
-        conflict: error.status === 409 || error.status === 412 || error.code === 'revision_conflict' || error.code === 'conflict'
+        conflict: !!conflict
       });
       return fieldErrors;
     }
