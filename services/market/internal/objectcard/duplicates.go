@@ -153,13 +153,17 @@ func jaccard(a, b map[string]struct{}) float64 {
 	return float64(inter) / float64(union)
 }
 
-// addressSimilarity — max(Jaccard, containment). Containment нужен, когда один
-// адрес записан с префиксом региона: «Иркутская обл., Усть-Илимск, ул. Карла
-// Маркса, 59» ⊃ «ул. Карла Маркса, 59». Требуем минимум 2 значимых токена в
-// каждом адресе, иначе короткое «Витязево» считалось бы подстрокой любого
-// адреса в этом селе.
-func addressSimilarity(a, b map[string]struct{}) float64 {
-	if len(a) == 0 || len(b) == 0 {
+// containmentAdresses — доля токенов меньшего адреса, найденных в большем.
+// Используется ТОЛЬКО когда в обоих адресах есть одинаковый номер дома:
+// «Иркутская обл., Усть-Илимск, ул. Карла Маркса, 59» ⊃ «ул. Карла Маркса,
+// 59» — один объект; а «Краснодарский край, Анапа, Витязево» ⊂ любого адреса
+// села — ещё не совпадение (там нет номера дома).
+func containmentAddress(a, b map[string]struct{}) float64 {
+	minLen := len(a)
+	if len(b) < minLen {
+		minLen = len(b)
+	}
+	if minLen == 0 {
 		return 0
 	}
 	inter := 0
@@ -168,21 +172,7 @@ func addressSimilarity(a, b map[string]struct{}) float64 {
 			inter++
 		}
 	}
-	union := len(a) + len(b) - inter
-	sim := 0.0
-	if union > 0 {
-		sim = float64(inter) / float64(union)
-	}
-	minLen := len(a)
-	if len(b) < minLen {
-		minLen = len(b)
-	}
-	if minLen >= 2 && inter > 0 {
-		if c := float64(inter) / float64(minLen); c > sim {
-			sim = c
-		}
-	}
-	return sim
+	return float64(inter) / float64(minLen)
 }
 
 func haversineM(lat1, lon1, lat2, lon2 float64) float64 {
@@ -246,7 +236,7 @@ func RankDuplicates(self dupSelf, candidates []DuplicateCandidate, limit int) []
 		cAddr := normalizeAddress(c.Address)
 		cTokens := addressTokens(cAddr)
 		addrExact := selfAddr != "" && selfAddr == cAddr
-		sim := addressSimilarity(selfTokens, cTokens)
+		sim := jaccard(selfTokens, cTokens)
 		// Номер дома — самый различающий признак: «Комаровa, 7» и «Комарова, 46»
 		// не «похожий адрес», даже если остальные токены совпали (Jaccard 0.8).
 		numSelf, numCand := numericAddressTokens(selfTokens), numericAddressTokens(cTokens)
@@ -254,6 +244,11 @@ func RankDuplicates(self dupSelf, candidates []DuplicateCandidate, limit int) []
 		if numbersConflict {
 			addrExact = false
 			sim = 0
+		} else if len(numSelf) > 0 && len(numCand) > 0 {
+			// Одинаковый номер дома + один адрес с префиксом региона.
+			if c := containmentAddress(selfTokens, cTokens); c > sim {
+				sim = c
+			}
 		}
 		tokensEnough := len(selfTokens) >= 2 && len(cTokens) >= 2
 		addrStrong := (addrExact && selfAddrSpecific) || (tokensEnough && sim >= 0.75)

@@ -472,13 +472,18 @@ func scanObservation(sc rowScanner, withAttrs, withDescription bool) (domain.Obs
 // только самая свежая. История версий остаётся доступной через
 // HistoryForListing. Ключей читаем с запасом (searchKeyScanFactor), потому
 // что старые версии тех же объявлений занимают место в top-N.
-func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, candidateLimit int) ([]domain.Observation, bool, error) {
+//
+// Оптимизация total: ключевой запрос читается до конца (LIMIT keyLimit). Если
+// он вернул меньше keyLimit строк (KeysExhaustive), то KeyListings — точное
+// число уникальных объявлений, и Search может не делать отдельный count-запрос
+// (для «Иркутск, квартиры sale, расширенные фильтры» это экономит ~1.4 с).
+func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, candidateLimit int) (CandidateSet, error) {
 	if candidateLimit <= 0 {
 		candidateLimit = 2000
 	}
 	fb, err := BuildFilter(req)
 	if err != nil {
-		return nil, false, err
+		return CandidateSet{}, err
 	}
 	where, args := fb.Where()
 
@@ -493,7 +498,7 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 		where, keyLimit)
 	keys, err := s.conn.Query(ctx, keyQuery, args...)
 	if err != nil {
-		return nil, false, fmt.Errorf("search candidate keys: %w", err)
+		return CandidateSet{}, fmt.Errorf("search candidate keys: %w", err)
 	}
 	ids := make([]string, 0, candidateLimit)
 	seen := make(map[string]struct{}, candidateLimit)
@@ -504,7 +509,7 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 		var observedAt, ingestedAt time.Time
 		if err := keys.Scan(&id, &listingID, &observedAt, &ingestedAt); err != nil {
 			keys.Close()
-			return nil, false, err
+			return CandidateSet{}, err
 		}
 		keysScanned++
 		if _, ok := seen[id]; ok {
@@ -517,17 +522,21 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 			}
 			seenListings[listingID] = struct{}{}
 		}
-		ids = append(ids, id)
-		if len(ids) >= candidateLimit {
-			break
+		// Продолжаем читать ключи и после набора candidateLimit: так мы
+		// узнаём полное число уникальных объявлений (KeyListings) без
+		// отдельного count-запроса, когда keysScanned < keyLimit.
+		if len(ids) < candidateLimit {
+			ids = append(ids, id)
 		}
 	}
 	keys.Close()
 	if err := keys.Err(); err != nil {
-		return nil, false, err
+		return CandidateSet{}, err
 	}
+	keysExhaustive := keysScanned < keyLimit
+	keyListings := int64(len(seenListings))
 	if len(ids) == 0 {
-		return nil, false, nil
+		return CandidateSet{KeysExhaustive: keysExhaustive, KeyListings: keyListings}, nil
 	}
 
 	// Шаг 2: детали по id. Порядок восстанавливаем по ids (IN не сохраняет его).
@@ -536,35 +545,41 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	// ingested_at; при равенстве — max observed_at) — аналог FINAL.
 	// Внешний запрос: те же предикаты BuildFilter, что и на шаге 1, но уже
 	// к выбранной последней строке (защита от устаревшей строки, см. выше).
-	// attributes нужны внешнему WHERE (metro, жилая/кухня, вид объекта) и
-	// читаются только для <=2000 строк (≈+0.3 с).
+	// attributes нужны внешнему WHERE только при attribute-фильтрах (metro,
+	// жилая/кухня, market_segment); без них не читаем attributes (экономия
+	// ~0.2–0.3 с на 2000 строк).
+	needAttrs := needsAttributes(req.Filters)
+	attrCols := ""
+	if needAttrs {
+		attrCols = ", attributes"
+	}
 	idPlaceholders := placeholders(len(ids))
 	detailArgs := make([]any, 0, len(ids)+len(req.ScopeKeys)+len(args))
 	for _, id := range ids {
 		detailArgs = append(detailArgs, id)
 	}
 	detailArgs = append(detailArgs, scopeArgs(req.ScopeKeys)...)
-	inner := fmt.Sprintf(`SELECT %s, attributes FROM market.listings_history
+	inner := fmt.Sprintf(`SELECT %s%s FROM market.listings_history
 		WHERE observation_id IN (%s) AND scope_key IN (%s)
 		ORDER BY observation_id, ingested_at DESC, observed_at DESC LIMIT 1 BY observation_id`,
-		searchColumns, idPlaceholders, placeholders(len(req.ScopeKeys)))
+		searchColumns, attrCols, idPlaceholders, placeholders(len(req.ScopeKeys)))
 	detailArgs = append(detailArgs, args...)
-	detailQuery := fmt.Sprintf(`SELECT %s, attributes FROM (%s) WHERE %s`, searchColumns, inner, where)
+	detailQuery := fmt.Sprintf(`SELECT %s%s FROM (%s) WHERE %s`, searchColumns, attrCols, inner, where)
 	rows, err := s.conn.Query(ctx, detailQuery, detailArgs...)
 	if err != nil {
-		return nil, false, fmt.Errorf("search candidate details: %w", err)
+		return CandidateSet{}, fmt.Errorf("search candidate details: %w", err)
 	}
 	defer rows.Close()
 	byID := make(map[string]domain.Observation, len(ids))
 	for rows.Next() {
-		o, err := scanObservation(rows, true, false)
+		o, err := scanObservation(rows, needAttrs, false)
 		if err != nil {
-			return nil, false, err
+			return CandidateSet{}, err
 		}
 		byID[o.ObservationID] = o
 	}
 	if err := rows.Err(); err != nil {
-		return nil, false, err
+		return CandidateSet{}, err
 	}
 	out := make([]domain.Observation, 0, len(ids))
 	for _, id := range ids {
@@ -572,8 +587,39 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 			out = append(out, o)
 		}
 	}
-	truncated := len(out) >= candidateLimit || keysScanned >= keyLimit || len(ids) >= candidateLimit
-	return out, truncated, nil
+	// truncated: ключевой запрос упёрся в keyLimit или объявлений больше, чем
+	// поместилось в candidateLimit. Отсев устаревших строк (len(out)<len(ids))
+	// — корректное исключение, а не усечение.
+	truncated := keysScanned >= keyLimit || int64(len(seenListings)) > int64(len(ids))
+	return CandidateSet{
+		Observations:   out,
+		Truncated:      truncated,
+		KeysExhaustive: keysExhaustive,
+		KeyListings:    keyListings,
+	}, nil
+}
+
+// CandidateSet — результат отбора кандидатов (см. SearchCandidates).
+type CandidateSet struct {
+	Observations []domain.Observation
+	// Truncated — набор кандидатов неполон: ключевой запрос упёрся в keyLimit
+	// или число объявлений превысило candidateLimit.
+	Truncated bool
+	// KeysExhaustive — ключевой запрос вернул все совпадающие строки
+	// (keysScanned < keyLimit); KeyListings тогда — точное число объявлений.
+	KeysExhaustive bool
+	// KeyListings — уникальных listing_id среди просмотренных ключей (точно
+	// при KeysExhaustive, иначе нижняя граница).
+	KeyListings int64
+}
+
+// needsAttributes — нужны ли attributes в detail-запросе для повторной
+// проверки фильтров (metro, жилая/кухня, market_segment). Для остальных
+// фильтров attributes не читаются.
+func needsAttributes(f domain.SearchFilter) bool {
+	return f.Metro != "" || f.MarketSegment != "" ||
+		f.AreaLivingMin != nil || f.AreaLivingMax != nil ||
+		f.AreaKitchenMin != nil || f.AreaKitchenMax != nil
 }
 
 // SearchTotal — точное число уникальных объявлений (listing_id), проходящих

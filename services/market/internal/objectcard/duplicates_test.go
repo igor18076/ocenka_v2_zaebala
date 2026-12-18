@@ -137,6 +137,26 @@ func TestRankDuplicatesShortGenericAddressNotStrong(t *testing.T) {
 	}
 }
 
+func TestAddressHouseNumberConflictAndGenericLocality(t *testing.T) {
+	self := dupSelf{
+		ListingID: "ads:1:1021192411", SourceCode: "ads:avito", Address: "Краснодарский край, г.о. Анапа, с. Витязево, ул. Комарова, 46",
+		AreaM2: fptr(50), Rooms: iptr(1), Floor: iptr(1), Price: fptr(2000),
+	}
+	cases := []DuplicateCandidate{
+		// Другой дом на той же улице — не «похожий адрес».
+		{ListingID: "ads:1:a", SourceCode: "avito", Address: "Краснодарский край, г.о. Анапа, с. Витязево, ул. Комарова, 7", AreaM2: sptr("50.00"), Rooms: iptr(1), Price: sptr("2000.00")},
+		// Только населённый пункт без улицы/дома — не совпадение адреса.
+		{ListingID: "ads:1:b", SourceCode: "avito", Address: "Краснодарский край, г.о. Анапа, с. Витязево", AreaM2: sptr("50.00"), Rooms: iptr(1), Price: sptr("2000.00")},
+		// Короткий неспецифичный адрес.
+		{ListingID: "ads:1:c", SourceCode: "avito", Address: "Витязево", AreaM2: sptr("50.00"), Rooms: iptr(1), Price: sptr("2000.00")},
+	}
+	for _, c := range cases {
+		if got := RankDuplicates(self, []DuplicateCandidate{c}, 10); len(got) != 0 {
+			t.Errorf("address %q must not qualify: %+v", c.Address, got)
+		}
+	}
+}
+
 func TestAddressContainmentSimilarity(t *testing.T) {
 	// Один адрес с префиксом региона, другой — короткий; Jaccard мал, но
 	// containment = 1 → считаем похожими (Усть-Илимск, Карла Маркса, 59).

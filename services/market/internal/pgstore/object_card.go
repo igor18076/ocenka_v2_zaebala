@@ -185,11 +185,12 @@ type ObjectCardDuplicateQuery struct {
 //     проверенных городах; сортировка по близости цены выбирает релевантные,
 //     плюс по 8 ближайших площадей ниже/выше из окна ±10%.
 //
-// Итог: ≤40 кандидатов (24 exact + 8 + 8); на прогретом кэше EXPLAIN ANALYZE
-// для Усть-Илимска — 2,3 мс, 40 version-PK lookups. Холодный HDD может дать
-// сотни мс — в API жёсткий таймаут 150 мс, при превышении duplicates=[] +
-// warning. Точный адрес, координаты, комнаты, этаж и цена считаются в Go
-// (objectcard.RankDuplicates).
+// Итог: ≤16 кандидатов (8 exact + 4 + 4). Замер на 20 свежих объявлениях:
+// пул 24+8+8 (≤40 PK-lookups) давал p50 785 мс / p95 2730 мс / 14 из 20 дольше
+// 150 мс (random IO на HDD при backfill); пул 8+4+4 — p50 1 мс / p95 9 мс,
+// 0 из 20 дольше 150 мс. В API жёсткий таймаут 150 мс: при превышении
+// duplicates=[] + warning. Точный адрес, координаты, комнаты, этаж и цена
+// считаются в Go (objectcard.RankDuplicates).
 func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardDuplicateQuery) ([]objectcard.DuplicateCandidate, error) {
 	if q.AreaM2 <= 0 {
 		return nil, nil
@@ -198,10 +199,10 @@ func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardD
 		q.ToleranceM2 = math.Max(3, q.AreaM2*0.10)
 	}
 	if q.ExactLimit <= 0 || q.ExactLimit > 60 {
-		q.ExactLimit = 24
+		q.ExactLimit = 8
 	}
 	if q.NearLimit < 0 || q.NearLimit > 20 {
-		q.NearLimit = 8
+		q.NearLimit = 4
 	}
 	lo := q.AreaM2 - q.ToleranceM2
 	if lo < 0 {

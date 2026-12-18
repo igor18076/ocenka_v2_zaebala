@@ -264,9 +264,14 @@ func TestObjectCardSmokeMoscowDuplicates(t *testing.T) {
 		if du.Score <= 0 || du.Score > 1 || du.Reason == "" {
 			t.Errorf("duplicate[%d] invalid: %+v", i, du)
 		}
+		t.Logf("  vityazevo dup[%d]: %s score=%.3f address=%q reason=%q", i, du.ListingID, du.Score, du.Address, du.Reason)
 	}
-	if len(vc.Duplicates) == 0 {
-		t.Errorf("expected potential duplicates for Vityazevo listing; warnings=%v", vc.Meta.Warnings)
+	// Кандидаты с другим номером дома на той же улице не должны попадать
+	// (проверено unit-тестом TestAddressHouseNumberConflictAndGenericLocality).
+	for _, du := range vc.Duplicates {
+		if strings.Contains(du.Reason, "похожий адрес") || strings.Contains(du.Reason, "совпадает нормализованный адрес") {
+			t.Errorf("Vityazevo: неожиданное совпадение адреса с другим домом: %+v", du)
+		}
 	}
 }
 
@@ -306,7 +311,7 @@ func TestObjectCardSmokePhases(t *testing.T) {
 				cands, err := env.pg.ObjectCardDuplicateCandidates(ctx, pgstore.ObjectCardDuplicateQuery{
 					ExcludeListingID: l.ID, City: v.City, PropertyType: v.PropertyType, DealType: v.DealType,
 					AreaM2: area, ToleranceM2: math.Max(3, area*0.10), TargetPrice: v.Price,
-					ExactLimit: 24, NearLimit: 8,
+					ExactLimit: 8, NearLimit: 4,
 				})
 				log(fmt.Sprintf("dup candidates (%d)", len(cands)), time.Since(t0), err)
 			}
@@ -546,6 +551,80 @@ func TestObjectCardSmokeBatch(t *testing.T) {
 	}
 }
 
+// TestObjectCardSmokeDuplicateTiming измеряет фактическую стоимость индексного
+// запроса кандидатов в дубли для случайной выборки свежих объявлений и
+// сравнивает пулы 24+8+8 и 8+4+4. Помогает выбрать лимит/таймаут.
+func TestObjectCardSmokeDuplicateTiming(t *testing.T) {
+	env := newSmokeEnv(t)
+	ctx := context.Background()
+	rows, err := env.pg.Pool().Query(ctx, `
+		SELECT id::text, current_city, current_property_type, current_deal_type,
+		       current_area_m2::float8, current_price::text
+		FROM ads_listings
+		WHERE current_version_id IS NOT NULL AND current_city <> '' AND current_area_m2 > 0
+		ORDER BY first_seen_at DESC
+		LIMIT 20`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type qrow struct {
+		id, city, ptype, deal, price string
+		area                         float64
+	}
+	var qs []qrow
+	for rows.Next() {
+		var q qrow
+		if err := rows.Scan(&q.id, &q.city, &q.ptype, &q.deal, &q.area, &q.price); err != nil {
+			t.Fatal(err)
+		}
+		qs = append(qs, q)
+	}
+	rows.Close()
+
+	run := func(label string, exact, near int, exactIDs int) {
+		var durs []time.Duration
+		var counts []int
+		slow := 0
+		for _, q := range qs {
+			dctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			t0 := time.Now()
+			cands, cerr := env.pg.ObjectCardDuplicateCandidates(dctx, pgstore.ObjectCardDuplicateQuery{
+				ExcludeListingID: q.id, City: q.city, PropertyType: q.ptype, DealType: q.deal,
+				AreaM2: q.area, ToleranceM2: math.Max(3, q.area*0.10),
+				TargetPrice: &q.price, ExactLimit: exact, NearLimit: near,
+			})
+			d := time.Since(t0)
+			cancel()
+			if cerr != nil {
+				t.Logf("  %s: %s ERR=%v", label, q.id, cerr)
+				continue
+			}
+			durs = append(durs, d)
+			counts = append(counts, len(cands))
+			if d > 150*time.Millisecond {
+				slow++
+			}
+			_ = exactIDs
+		}
+		if len(durs) == 0 {
+			return
+		}
+		sort.Slice(durs, func(i, j int) bool { return durs[i] < durs[j] })
+		total := 0
+		for _, c := range counts {
+			total += c
+		}
+		t.Logf("dup timing %s (%d runs): min=%dms p50=%dms p95=%dms max=%dms; >150ms: %d; avg candidates=%.1f",
+			label, len(durs), durs[0].Milliseconds(), percentile(durs, 0.5).Milliseconds(), percentile(durs, 0.95).Milliseconds(),
+			durs[len(durs)-1].Milliseconds(), slow, float64(total)/float64(len(durs)))
+	}
+	run("exact24+near8", 24, 8, 0)
+	run("exact12+near4", 12, 4, 0)
+	run("exact8+near4", 8, 4, 0)
+	run("exact24+near8 (warm)", 24, 8, 0)
+	run("exact8+near4 (warm)", 8, 4, 0)
+}
+
 func TestObjectCardSmokeUstIlimskAndTimingSample(t *testing.T) {
 	env := newSmokeEnv(t)
 	ctx := context.Background()
@@ -580,6 +659,25 @@ func TestObjectCardSmokeUstIlimskAndTimingSample(t *testing.T) {
 	if d > 1000*time.Millisecond {
 		t.Errorf("Ust-Ilimsk card too slow: %v", d)
 	}
+	// Усть-Илимск, 79 м², 3,35 млн: в базе несколько объявлений по одному
+	// адресу «ул. Карла Маркса, 59» (в т.ч. cross-source cian/avito) — эвристика
+	// должна их найти.
+	if len(card.Duplicates) == 0 {
+		t.Errorf("Ust-Ilimsk: expected same-address duplicates, got none; warnings=%v", card.Meta.Warnings)
+	}
+	addrFound := false
+	for i, du := range card.Duplicates {
+		t.Logf("  ust dup[%d]: %s score=%.3f address=%q reason=%q", i, du.ListingID, du.Score, du.Address, du.Reason)
+		if strings.Contains(du.Address, "Карла Маркса, 59") && strings.Contains(du.Reason, "адрес") {
+			addrFound = true
+		}
+		if du.ListingID == id {
+			t.Errorf("self in duplicates")
+		}
+	}
+	if !addrFound {
+		t.Errorf("Ust-Ilimsk: same-address (Карла Маркса, 59) duplicate not found in top-%d", len(card.Duplicates))
+	}
 
 	// Выборка 20 карточек разных городов/категорий для p50/p95.
 	rows, err := env.pg.Pool().Query(ctx, `
@@ -603,6 +701,7 @@ func TestObjectCardSmokeUstIlimskAndTimingSample(t *testing.T) {
 
 	// Первая (холодная) карточка отдельно, затем 20 замеров подряд.
 	durs := make([]time.Duration, 0, len(sampleIDs))
+	dupTimeouts := 0
 	for _, sid := range sampleIDs {
 		c, sc, b, dd := env.getCard(t, sid)
 		if sc != http.StatusOK {
@@ -616,6 +715,15 @@ func TestObjectCardSmokeUstIlimskAndTimingSample(t *testing.T) {
 		if len(c.History) == 0 || c.Object.ListingID != canonical {
 			t.Errorf("%s: incomplete card", sid)
 		}
+		for _, w := range c.Meta.Warnings {
+			if strings.Contains(w, "дубли") || strings.Contains(w, "Дубли") {
+				dupTimeouts++
+				t.Logf("sample %s: duplicate warning: %q", sid, w)
+			}
+		}
+		if dd >= 100*time.Millisecond {
+			t.Logf("sample slow: %s %d ms city=%q area=%s dups=%d warnings=%v", sid, dd.Milliseconds(), c.Object.City, derefS(c.Object.AreaM2), len(c.Duplicates), c.Meta.Warnings)
+		}
 		durs = append(durs, dd)
 	}
 	if len(durs) > 0 {
@@ -625,6 +733,7 @@ func TestObjectCardSmokeUstIlimskAndTimingSample(t *testing.T) {
 		p95 := percentile(durs, 0.95)
 		t.Logf("timing sample (%d cards): min=%dms p50=%dms p95=%dms max=%dms",
 			len(durs), all[0].Milliseconds(), p50.Milliseconds(), p95.Milliseconds(), all[len(all)-1].Milliseconds())
+		t.Logf("timing sample: duplicate timeout warnings = %d/%d", dupTimeouts, len(durs))
 		if p95 > 1000*time.Millisecond {
 			t.Errorf("p95 card latency = %v, want < 1s", p95)
 		}

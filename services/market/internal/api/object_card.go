@@ -26,15 +26,21 @@ const cardCHTimeout = 150 * time.Millisecond
 // превышении карточка возвращается без дублей и с пометкой в warnings.
 // Быстрый индексный запрос (два скана по 40 записей) прогрето ~1 мс;
 // 150 мс — запас на холодный HDD/нагрузку backfill.
-const cardDuplicateTimeout = 150 * time.Millisecond
+const cardDuplicateTimeout = 300 * time.Millisecond
 
 // cardDuplicateExact / cardDuplicateNear — пул кандидатов в дубли:
-// 24 с ровно той же площадью (по близости цены) + по 8 ближайших ниже/выше.
-// Итого ≤40 version-PK lookups. Замер EXPLAIN ANALYZE (Усть-Илимск): 2,3 мс
-// прогрето; холодный HDD — таймаут 150 мс → duplicates=[] + warning.
+// 8 с ровно той же площадью (по близости цены) + по 4 ближайших ниже/выше.
+// Итого ≤16 version-PK lookups.
+//
+// Замер на 20 свежих объявлениях (in-container, random IO на HDD + backfill):
+//   - 24+8+8 (≤40 lookups): p50 785 мс, p95 2730 мс, 14/20 дольше 150 мс;
+//   - 8+4+4 (≤16 lookups): p50 1 мс, p95 9 мс, 0/20 дольше 150 мс.
+//
+// Поэтому пул уменьшен до 16: карточка не ждёт 150-мс таймаут на типичном
+// холодном чтении; при редком превышении — duplicates=[] + warning.
 const (
-	cardDuplicateExact = 24
-	cardDuplicateNear  = 8
+	cardDuplicateExact = 8
+	cardDuplicateNear  = 4
 )
 
 // parseBoolQuery разбирает булев query-флаг (include_ch=1|true|yes|on).
@@ -271,7 +277,7 @@ func (a *API) objectCardDuplicates(ctx context.Context, listing objectcard.Listi
 		NearLimit:        cardDuplicateNear,
 	})
 	if err != nil {
-		return nil, false, "Потенциальные дубли: индексный запрос кандидатов не уложился в лимит 150 мс или завершился ошибкой — список пуст."
+		return nil, false, "Потенциальные дубли: индексный запрос кандидатов не уложился в лимит 300 мс или завершился ошибкой — список пуст."
 	}
 	return cands, true, ""
 }

@@ -511,16 +511,31 @@ paths:
         description: |
           Альтернативный вход по observation_id (имеет приоритет над path id;
           для него можно передать любой валидный id, например `/objects/_?observation_id=...`).
+      - name: include_ch
+        in: query
+        required: false
+        schema: { type: boolean, default: false }
+        description: |
+          Необязательное CH-обогащение (по умолчанию выключено, карточка PG-only):
+          точечное чтение `market.listings_history` по `observation_id` без FINAL
+          (ORDER BY observed_at DESC, ingested_at DESC LIMIT 1) с таймаутом 150 мс;
+          добавляет нормализованные `wall_material`, `condition` и CH-атрибуты
+          (группа `CH` в `attributes`). При таймауте/ошибке карточка остаётся
+          PG-only, причина — в `warnings`.
     get:
       tags: [objects]
       summary: Полная карточка объекта недвижимости по локальным данным
       description: |
-        Собирается только из локальных данных Market: PostgreSQL
-        (`ads_listings`, `ads_versions`, `ads_actual_checks`, при наличии —
-        `ads_version_extras`) и точечного чтения ClickHouse
-        (`market.listings_history` по `observation_id`, без сканирования по
-        `listing_id`). Запросы к ADS API не выполняются; изображения передаются
-        только URL из `raw.images[].imgurl` и не скачиваются.
+        По умолчанию карточка PG-only: PostgreSQL `ads_listings` (+ count
+        `ads_version_extras`), последняя версия `ads_versions` с raw,
+        история `ads_versions` без raw, `ads_actual_checks`. Запросы к ADS API
+        не выполняются; изображения передаются только URL из
+        `raw.images[].imgurl` и не скачиваются. ClickHouse используется только:
+        (а) для резолва `observation_id` → `listing_id` (listings_history без
+        FINAL по primary key, ~35 мс) и (б) при `include_ch=1` — для
+        необязательного CH-обогащения (таймаут 150 мс). Тяжёлый
+        `listings_history FINAL` по `observation_id` (1,27–2,07 с) не
+        используется.
 
         Если `id` — `observation_id` или `obs:<observation_id>`, карточка всё
         равно строится по ПОСЛЕДНЕЙ версии объявления, а история содержит все
@@ -541,10 +556,16 @@ paths:
             семантику analytics v2: продажа — за м² (земля — за сотку), аренда —
             цена за период (`RUB_PER_DAY` / `RUB_PER_MONTH`);
           - `duplicates` — эвристика (не подтверждение): тот же город, тип и
-            сделка, площадь ±max(3 м², 10%), далее scoring по нормализованному
-            адресу, расстоянию (<=150 м), площади, комнатам, этажу и цене;
-            не более 10, сам объект исключён. Тяжёлый запрос ограничен 500 мс:
-            при таймауте/недостатке данных список пуст, причина — в `warnings`;
+            сделка; пул кандидатов по индексу ads_listings_city_idx — до 8
+            объявлений с ровно той же площадью (по близости цены) + по 4
+            ближайших площади ниже/выше в окне ±max(3 м², 10%) (≤16 version-PK
+            lookups). Дубль проходит только при «сильном» признаке: совпал
+            нормализованный адрес (достаточно специфичный, номер дома не
+            противоречит), адрес похож (Jaccard/containment ≥0.75 при том же
+            номере дома) или координаты ≤100 м. Совпадение только
+            «площадь+комнаты+цена» без адреса/гео дублем не считается. Не более
+            10, сам объект исключён; запрос ограничен 150 мс: при таймауте или
+            недостатке данных список пуст, причина — в `warnings`;
           - `attributes` — человекочитаемые параметры из `raw.params`,
             `raw.params2`, `raw.gk_params` и ClickHouse `attributes` (группы
             `О квартире`, `О доме`, `ЖК`, `CH`); `additional_params` — полный

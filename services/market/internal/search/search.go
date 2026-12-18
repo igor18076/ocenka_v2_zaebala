@@ -275,6 +275,12 @@ type Result struct {
 	Slow              bool
 }
 
+// countResult — результат фонового count-запроса (см. Search).
+type countResult struct {
+	total int64
+	err   error
+}
+
 // MapResult — результат серверной агрегации для карты.
 type MapResult struct {
 	Resolution   int
@@ -348,10 +354,25 @@ func (s *Service) Search(ctx context.Context, tenantID uuid.UUID, wantScopes []s
 		domainReq.SnapshotIngestedAt = time.Now().UTC()
 	}
 
-	candidates, truncated, err := s.ch.SearchCandidates(ctx, domainReq, s.candidateLimit())
+	// count=true: отдельный count-запрос (uniqExact listing_id) запускаем
+	// параллельно с отбором кандидатов. Если ключевой запрос окажется
+	// исчерпывающим (cs.KeysExhaustive), total берётся из него, а результат
+	// count не используется — на латентность это не влияет.
+	var countCh chan countResult
+	if req.Count && domainReq.Filters.MinScore == nil {
+		countCh = make(chan countResult, 1)
+		countReq := domainReq
+		go func() {
+			n, cerr := s.ch.SearchTotal(ctx, countReq)
+			countCh <- countResult{total: n, err: cerr}
+		}()
+	}
+	cs, err := s.ch.SearchCandidates(ctx, domainReq, s.candidateLimit())
 	if err != nil {
 		return Result{}, err
 	}
+	candidates := cs.Observations
+	truncated := cs.Truncated
 	metrics.QueryRowsRead.WithLabelValues("search").Add(float64(len(candidates)))
 
 	hits := Rank(candidates, subject, domainReq.Filters.AsOf, domainReq.SnapshotIngestedAt)
@@ -389,22 +410,29 @@ func (s *Service) Search(ctx context.Context, tenantID uuid.UUID, wantScopes []s
 		next = EncodeCursor(newCursor(filterHash, domainReq.SnapshotIngestedAt, sortMode, last))
 	}
 
-	// total: точный, если набор кандидатов исчерпан (truncated=false); при
-	// count=true и усечённом наборе — отдельный count по истории (uniq listing).
-	// При count=false и truncated=true total = candidates (нижняя граница).
+	// total:
+	//   • min_score — число прошедших кандидатов (нижняя граница при truncated);
+	//   • ключевой запрос исчерпывающий — точное число уникальных объявлений
+	//     из KeyListings (отдельный count не нужен);
+	//   • count=true — точный count по истории (uniqExact listing_id), уже
+	//     выполненный параллельно;
+	//   • иначе — candidates как нижняя граница.
 	var total int64
 	lowerBound := false
 	switch {
 	case domainReq.Filters.MinScore != nil:
 		total = int64(matched)
 		lowerBound = truncated
-	case !truncated:
-		total = int64(len(candidates))
+	case cs.KeysExhaustive:
+		total = cs.KeyListings
+		lowerBound = false
 	case req.Count:
-		total, err = s.ch.SearchTotal(ctx, domainReq)
-		if err != nil {
-			return Result{}, err
+		cr := <-countCh
+		if cr.err != nil {
+			return Result{}, cr.err
 		}
+		total = cr.total
+		lowerBound = false
 	default:
 		total = int64(len(candidates))
 		lowerBound = true
