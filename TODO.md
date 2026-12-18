@@ -17,6 +17,93 @@
 > [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md) (§12), runbook —
 > `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
 
+## Итерация 18–19.12.2026 — переработка процесса оценки и подбора аналогов
+
+> Итог и доказательства: [`docs/audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md`](docs/audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md)
+> (16 выполнено, 6 частично, 0 не проверено целиком). Задеплоен `e29e951`;
+> документация — следующим docs-коммитом.
+
+### Сделано 18–19.12
+
+- [x] Аудит baseline: `docs/audit/VALUATION_WORKFLOW_AUDIT.md` + приложения
+      backend/frontend/search-data + 38 скриншотов `docs/screenshots/workflow-audit/`.
+- [x] Независимые требования методик (`requirements-v1`): comparative ≥1 approved;
+      cost/income — 0 аналогов; combined — только при `applied.comp`; факты не
+      блокируют расчёт; нерассмотренные кандидаты не блокируют.
+- [x] `POST readiness` + valuation `/validate` (422 `field_errors`), 8 условий,
+      `missing/data_errors/warnings/next_actions`, preflight в `RequestCalculation`.
+- [x] «Завершить подбор»: proposed/selected→not_used, min-check, CALCULATING,
+      `selection_closed_at`, повторное открытие через restore/from-object.
+- [x] Массовые действия: approve/reject/select/unapprove/exclude/restore/not_used,
+      ≤500 id, одна ревизия, tenant/ownership, audit; чекбоксы/«Выбрать все».
+- [x] 409/422: русский detail, ConflictPanel только по revision (legacy-алиасы
+      сохранены), `acknowledged_findings`, 422 field errors, stale, без
+      «Конфликт версий» на бизнес-409.
+- [x] UI cost/income/combined: формы параметров, NCS-таблицы/подборщики,
+      prefill площади, overrides, readiness-gate, disabled с причиной.
+- [x] Воспроизводимость: request_input/result, method+version+params, steps,
+      approaches (combined), is_stale/project_revision, approved immutable,
+      старые расчёты не перезаписываются. Остаток — в «Осталось».
+- [x] Полная карточка: галерея/lightbox/zoom, описание, характеристики по
+      категории, история версий/цен/изменений, актуальность/проверки, дубли,
+      действия, контакты скрыты, CSP для внешних фото, fallback; 224/224.
+- [x] Расширенный поиск: 54 поля DTO (без 8 неподдержанных групп), сортировки,
+      keyset-курсор v2, exact total/lower bound, серверная пагинация.
+- [x] Наборы фильтров (localStorage), hash/reload, CSV текущей страницы, столбцы,
+      авто-поиск от объекта; карточный/табличный/картный режимы.
+- [x] Из поиска: from-object (одиночно/последовательно), массовый approve,
+      `/objects/batch` (≤50), approved/selected overlay на карте.
+- [x] `workflow-v1`: 10 критериев, веса по категориям, missing→0/coverage,
+      `weights`/`min_score`, объяснение в UI, score≠пригодность.
+- [x] Сравнение (19 строк, отклонения, поправки/формула, «Почему предложен»,
+      сортировка, действия, `cmp_ids`); 154/154.
+- [x] 9 целевых вкладок + постоянная шапка; обёртки Объект/Отчёт/История;
+      legacy-маршруты; 13 скриншотов `docs/screenshots/workflow-rework/`.
+- [x] H3-карта: серверная агрегация, zoom/pan/bbox, лимит/truncated, fallback;
+      PostGIS-ограничения задокументированы; дубли PG 150 мс; история/актуальность.
+- [x] Документы/контракты: OpenAPI core/market/valuation, миграция 0009,
+      ANALOG_SEARCH, VALUATION_METHODS validate, CORE §18, user guide,
+      PROGRESS/TODO/IMPLEMENTATION_STATUS/readme.
+- [x] Проверки: search 109/109, compare 154/154, methods 33/33, card 224/224,
+      legacy UX 63/63, check-syntax 46/46, check-render/wiring PASSED, Go
+      27 ok/0 FAIL, build rc=0; P0/cost/income API smoke; UI smoke 9 вкладок.
+- [x] Данные/деплой: `e29e951`; 12/12 healthy; backfill 14 832 515 (7,06 %),
+      failed=0; 3 smoke-проекта ARCHIVED; пользовательский проект не изменён.
+
+### Осталось
+
+- [ ] **210M:** дождаться 16/16 backfill, повторить замеры и полноценные
+      нагрузочные тесты search/map/card/compare/аналитики на полном объёме;
+      сейчас замеры на ~14,7–14,8M (14 832 515 версий PG, 7,06 %).
+- [ ] **PostGIS:** реальные справочники районов/улиц/метро/полигонов (сейчас
+      15 синтетических строк `geo_reference`); карта остаётся схематичной H3.
+- [ ] **Ручные корректировки с историей:** UI-редактирование поправок с журналом
+      версий; сейчас поправки — из снимка.
+- [ ] **Единый `input_hash`** core/valuation; экспонирование `request_input`
+      (сейчас скрыт) и проксирование `verify` в core/UI.
+- [ ] **Полная интеграция аналитики v2** в карточку и сравнение (P4; сейчас
+      отдельный раздел/API, замеры 2–7 с, витрины отстают ~2 ч).
+- [ ] **Живые UI-мутации через форму:** Playwright-клики по реальному backend для
+      cost/income/combined, approve/reject/exclude/finish; сейчас формы/gate —
+      Playwright, cost/income — API smoke, comparative — mock, поиск/сравнение/
+      карточка — route-mock.
+- [ ] **Firefox/Safari** (проверен Chromium + 390 px); длительные multi-user
+      нагрузочные прогоны новых эндпоинтов.
+- [ ] **Photo CDN:** доступность внешних фото не гарантируется; placeholder,
+      без прокси/скачивания; проверка контента/прав не ведётся.
+- [ ] **CH `is_active` — фикция** (`=1` у всех), `only_active` no-op; актуальность
+      только по PG `ads_actual_checks`/`is_actual`, неполная; витрина/фильтр —
+      отдельная задача.
+- [ ] **Глубина 2000 кандидатов** и сортировки не по score (среди 2000 свежих);
+      расширенный поиск 2,4–2,6 с (`slow=true`), тяжёлая карта до ~6 с без
+      периода. Нужны отдельный план/оптимизация.
+- [ ] **Старые объяснения `baseline-v2`** у ранее утверждённых аналогов —
+      пересчёт/миграция объяснений не выполнялись.
+- [ ] **Браузерные ограничения:** saved sets — localStorage; CSV — текущая
+      страница; пошаговый browser Back не создаётся (`replaceState`).
+- [ ] **Docs-коммит:** этот отчёт/гайд и обновления — следующим коммитом;
+      окончательный SHA зафиксировать в PROGRESS/истории `main`.
+
 ## Итерация 18.12.2026 — роли и Аналитика рынка v2
 
 - [x] Роли → 3: `platform_admin`, `org_admin`, `appraiser`; миграция 0006

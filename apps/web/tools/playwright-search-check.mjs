@@ -931,26 +931,50 @@ async function main() {
   // Drag on the SVG background → bbox filter applied and map reloaded with it.
   await page.evaluate(() => { const el = document.querySelector('[data-ws-map-svg]'); if (el) el.scrollIntoView({ block: 'center' }); });
   await page.waitForTimeout(350);
-  const dragPoint = await page.evaluate(() => {
+  /* Pick a drag rectangle that starts on the empty background but covers the
+     H3 cluster (so the bbox produces a non-empty table, not just a filter). */
+  const dragInfo = await page.evaluate(() => {
     const svg = document.querySelector('[data-ws-map-svg]');
     if (!svg) return null;
-    const r = svg.getBoundingClientRect();
-    for (const fy of [0.82, 0.7, 0.2, 0.9, 0.12]) {
-      for (const fx of [0.12, 0.86, 0.2, 0.78]) {
-        const x = r.left + r.width * fx;
-        const y = r.top + r.height * fy;
-        const el = document.elementFromPoint(x, y);
-        if (el && svg.contains(el) && !el.closest('[data-ws-cell]') && !el.closest('[data-ws-marker]')) return { x, y };
+    const sr = svg.getBoundingClientRect();
+    const circles = Array.from(document.querySelectorAll('[data-ws-cell] circle'));
+    if (!circles.length) return null;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    circles.forEach((c) => {
+      const r = c.getBoundingClientRect();
+      if (!r.width) return;
+      minX = Math.min(minX, r.left); maxX = Math.max(maxX, r.right);
+      minY = Math.min(minY, r.top); maxY = Math.max(maxY, r.bottom);
+    });
+    const emptyAt = (x, y) => {
+      if (x < sr.left + 4 || x > sr.right - 4 || y < sr.top + 4 || y > sr.bottom - 4) return false;
+      const el = document.elementFromPoint(x, y);
+      return !!(el && svg.contains(el) && !el.closest('[data-ws-cell]') && !el.closest('[data-ws-marker]'));
+    };
+    let start = null;
+    for (const off of [[-14, 18], [-20, 24], [-26, 20], [-14, 36], [-32, 12], [-22, 44], [-36, 28], [-10, 46], [-40, 0]]) {
+      const x = minX + off[0];
+      const y = maxY + off[1];
+      if (emptyAt(x, y)) { start = { x, y, target: { x: Math.min(sr.right - 8, maxX + 10), y: Math.max(sr.top + 8, minY - 10) } }; break; }
+    }
+    if (!start) {
+      for (const fy of [0.82, 0.7, 0.2, 0.9, 0.12]) {
+        for (const fx of [0.12, 0.86, 0.2, 0.78]) {
+          const x = sr.left + sr.width * fx;
+          const y = sr.top + sr.height * fy;
+          if (emptyAt(x, y)) { start = { x, y, target: { x: Math.min(sr.right - 8, maxX + 10), y: Math.max(sr.top + 8, minY - 10) } }; break; }
+        }
+        if (start) break;
       }
     }
-    return null;
+    return start;
   });
-  if (dragPoint) {
+  if (dragInfo) {
     const dragReqP = page.waitForRequest((req) => req.url().endsWith('/api/v1/market/search/map') && req.method() === 'POST' && !!(safeJson(req.postData()) || {}).bbox, { timeout: 30000 });
-    await page.mouse.move(dragPoint.x, dragPoint.y);
+    await page.mouse.move(dragInfo.x, dragInfo.y);
     await page.mouse.down();
-    await page.mouse.move(dragPoint.x + 110, dragPoint.y - 70, { steps: 8 });
-    await page.mouse.move(dragPoint.x + 170, dragPoint.y - 110, { steps: 6 });
+    await page.mouse.move((dragInfo.x + dragInfo.target.x) / 2, (dragInfo.y + dragInfo.target.y) / 2, { steps: 8 });
+    await page.mouse.move(dragInfo.target.x, dragInfo.target.y, { steps: 8 });
     await page.mouse.up();
     let dragReq = null;
     try { dragReq = await dragReqP; } catch (error) { /* reported below */ }
@@ -967,6 +991,10 @@ async function main() {
       mapFallback: (document.querySelector('[data-ws-map-mode]') || {}).getAttribute ? document.querySelector('[data-ws-map-mode]').getAttribute('data-ws-map-fallback') : null
     }));
     check('drag по карте: применён bbox-фильтр и перезапрос map', !!dragReq && /Активный bbox/.test(dragState.area) && /f_lat_min=/.test(dragState.hash), JSON.stringify({ gotReq: !!dragReq, area: dragState.area.slice(0, 120), hash: dragState.hash.slice(-180) }));
+    const dragStatsText = await page.locator('[data-ws-map-stats]').innerText().catch(() => '');
+    const dragTotalMatch = /объявлений: (\d+)/.exec(dragStatsText);
+    const dragTotal = dragTotalMatch ? Number(dragTotalMatch[1]) : 0;
+    check('drag-bbox покрывает кластер: в выделенной области есть объекты', dragTotal > 0, dragStatsText);
     await shot(page, '12-map-drag-bbox.png');
     if (dragReq) {
       // «Искать в этой области» → table with the bbox filter in the search body.
@@ -974,7 +1002,9 @@ async function main() {
       await page.waitForSelector('[data-ws-table]', { timeout: 20000 }).catch(() => null);
       await page.waitForTimeout(350);
       const areaBody = safeJson(areaSearchReq.postData()) || {};
-      check('«Искать в этой области»: переход в таблицу с bbox в search-фильтрах', /mode=table/.test((await readSummary(page)).hash) && areaBody.filters.lat_min != null && areaBody.filters.lon_max != null, JSON.stringify(areaBody.filters).slice(0, 220));
+      const areaSummary = await readSummary(page);
+      check('«Искать в этой области»: переход в таблицу с bbox в search-фильтрах', /mode=table/.test(areaSummary.hash) && areaBody.filters.lat_min != null && areaBody.filters.lon_max != null, JSON.stringify(areaBody.filters).slice(0, 220));
+      check('«Искать в этой области»: таблица непустая (bbox дал объекты)', areaSummary.total != null && areaSummary.total > 0 && areaSummary.rows > 0, JSON.stringify({ total: areaSummary.total, rows: areaSummary.rows }));
       await page.evaluate(() => window.scrollTo(0, 0));
       await page.waitForTimeout(300);
       await shot(page, '13-map-bbox-table.png');

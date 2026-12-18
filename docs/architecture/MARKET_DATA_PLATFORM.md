@@ -333,7 +333,7 @@ Watermark — не «время импорта», а максимальный `o
    в Go; detail — последняя версия observation_id (`LIMIT 1 BY`) + повторный
    WHERE. Причины и замеры: FINAL 5.66 с → без FINAL 0.45 с. Расширенные
    фильтры, сортировки, `total`/`total_is_lower_bound`, карта H3 и таблица
-   весов — в `docs/architecture/ANALOG_SEARCH.md`.
+   весов — в [ANALOG_SEARCH.md](ANALOG_SEARCH.md).
 5. **Детерминированный категорийно-зависимый score** (`workflow-v1`):
    `score = Σ weight_i·value_i` (веса профиля категории, Σ=1), критерии geo,
    area, rooms, type, floor, year, building, condition, recency, completeness;

@@ -10,6 +10,87 @@
 > база пополняется в фоне, состояние переживает рестарты. Ниже — детали,
 > а раздел «Сервер/ADS» описывает первую итерацию (текущие цифры выросли).
 
+## Итерация 18–19.12.2026 — переработка процесса оценки и подбора аналогов
+
+**Итог:** 22 пункта ТЗ; 16 выполнено, 6 частично (воспроизводимость, расширенный
+поиск, массовое добавление из поиска, PostGIS/карта, интеграция аналитики,
+нагрузочные тесты/210M), 0 не проверено целиком. Подробный отчёт по каждому
+пункту, доказательства и ограничения —
+[`docs/audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md`](docs/audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md);
+руководство — [`docs/guides/VALUATION_WORKFLOW_USER_GUIDE.md`](docs/guides/VALUATION_WORKFLOW_USER_GUIDE.md);
+архитектура — [`ANALOG_SEARCH.md`](docs/architecture/ANALOG_SEARCH.md),
+[`VALUATION_METHODS.md`](docs/architecture/VALUATION_METHODS.md),
+[`CORE_SERVICE.md`](docs/architecture/CORE_SERVICE.md) §18.
+
+**Задеплоенный коммит:** `e29e951` (`6b2a5f4` + `a3781d7` + `e29e951`; zoom-bbox → 109/109,
+фикс этажа/комнатности и 44 px чипов). Документация и отчёт —
+следующим docs-коммитом (SHA — в истории `main` после него).
+
+**Сделано:**
+
+- **Backend:** `requirements-v1` (comparative ≥1 approved; cost/income — без
+  аналогов; combined — только при `applied.comp`; факты не блокируют расчёт);
+  `POST readiness` + valuation `POST /internal/v1/validate`; preflight в
+  `RequestCalculation`; `comparables/finish` (proposed/selected→not_used, min-check,
+  переход в CALCULATING, restore/повторное открытие); `comparables/bulk` (7
+  действий, ≤500 id, одна ревизия, tenant/ownership, audit); `from-object`;
+  карточка/`objects/batch`; `selected_method_*`/`method_parameters`,
+  `is_stale`/`project_revision`; steps/approaches; кэш сессии core 5 с +
+  singleflight, `last_seen` ≤1/30 с, pool control 30.
+- **UI:** 9 вкладок (Обзор, Объект оценки, Поиск аналогов, Выбранные аналоги,
+  Сравнение, Методики, Расчёты, Отчёт, История) + постоянная шапка; Объект/Отчёт/
+  История — обёртки, legacy-маршруты доступны; формы cost/income/combined с
+  НЦС/overrides/prefill площади и readiness-gate; массовые действия и finish;
+  сравнение (19 строк); поиск cards/table/map, фильтры, наборы, hash, CSV;
+  карточка (галерея/lightbox/zoom, история/цены, актуальность, дубли, действия);
+  409/422: русский detail, ConflictPanel по revision, `acknowledged_findings`.
+- **Поиск/данные:** `history` без FINAL; cursor v2; exact total; score
+  `workflow-v1` (10 критериев, веса по категориям, missing→0/coverage);
+  H3-карта; H3/bbox/zoom; дубли PG 150 мс; `is_active` CH не используется как
+  актуальность; sale — все `offer`.
+- **Документы/контракты:** аудит + 3 приложения + 38 baseline-скриншотов;
+  ANALOG_SEARCH, VALUATION_METHODS validate, CORE §18, MARKET §9, OpenAPI
+  core/market/valuation, миграция `0009_valuation_workflow.sql`, 13 скриншотов
+  `docs/screenshots/workflow-rework/`, PROGRESS/TODO/IMPLEMENTATION_STATUS/readme.
+
+**Проверки (финальный код, 18–19.12):** Playwright search **109/109** (run8, deployed assets as-is,
+24 скриншота), compare **154/154** (31), methods **33/33**, card **224/224**
+(14), legacy UX **63/63**; UI smoke 9 вкладок — 0 5xx (2×403 `/members` —
+известный pre-existing); check-syntax **46/46**, check-render ALL PASSED,
+check-wiring ALL PASSED; `go build ./libs/... ./services/...` rc=0;
+`go test` core/valuation/market/control — **27 ok, 0 FAIL**; contract-тесты
+зелёные. Артефакты — `.cache/wf-{search,compare,methods,card}/`,
+`.cache/wf-ux-final2.log`, `.cache/wf-final-gotests.log` (не коммитятся).
+
+**Сквозные smoke (временные проекты; пользовательский не менялся):**
+
+- P0: create→asset→method→2 from-object→bulk approve 1→finish (`proposed` 1→
+  `not_used`, approved 1, r7, `moved_to=CALCULATING`, ready=true)→readiness
+  ready→calc 202→computed **2 100 000**, steps 7→approve 200→archive 200.
+- cost: **34 200 000**, steps 6; income: **7 776 000**, steps 3; после r4 cost r3
+  `is_stale=true`, income r4 актуален; cost/income approved 200, archive 200.
+- Пользовательский проект `1a0f…`: COMPARABLE_REVIEW r13, **5 approved /
+  45 proposed / 0 calculations** — не изменён; readiness comparative ready=true
+  (45 proposed не блокируют).
+- 3 smoke-проекта созданы и **ARCHIVED** (не удалены): `51baa626-…` (r7,
+  частичный P0), `cd861bfd-…` (r7, полный P0), `f6255e9f-…` (r4, cost/income).
+
+**Сервер/данные (срез 16:12 UTC):** 12/12 healthy; PG `ads_versions` **14 832 515**
+(≈7,06 % от 210M); paused=false; heartbeat 16:12:11Z; scans done 8/running 1/
+pending 7/**failed 0**; диск 112G/466G (25 %). Backfill не останавливался.
+Замеры: search типично p50 488–1 115 мс, p95 698–1 134 (extended 2 449/2 627);
+контрольный повтор 00:28 UTC — auto-search median 1 205 мс (n=6), map 1 248 мс
+(n=6), UI boot→счётчик 3 933 мс, карта→ячейки 1 393 мс; карточка p50 39 /
+p95 138 мс (тёплые in-container), UI ready 204 мс, холодный GET 786 мс;
+compare 2 186 мс; map 1 601 мс.
+
+**Ограничения/дальше:** 210M и устойчивая нагрузка не тестировались (14,83M);
+реальные PostGIS-справочники отсутствуют (15 синтетических строк); ручные
+корректировки с историей, единый `input_hash`, экспонирование `request_input`,
+verify-прокси, интеграция analytics v2 в карточку/сравнение — не сделаны;
+живые UI-мутации через форму — API smoke (не Playwright-клики); photo CDN;
+Firefox/Safari; CH `is_active` — фикция; глубина 2000; extended 2,4–2,6 с.
+
 ## Итерация 3 — три роли + переработка «Аналитики рынка» (18.12.2026)
 
 **Сделано и выкачено на сервер (origin/main, коммиты `41dfffa`, `c82bb0e`,

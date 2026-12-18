@@ -10,6 +10,12 @@
 `docs/architecture/SERVICE_CONVENTIONS.md`, `docs/architecture/DATA_OWNERSHIP.md`,
 контракт — `contracts/openapi/core.v1.yaml`, события — `contracts/events/*.json`.
 
+> **Итерация 18–19.12.2026.** §§7–10 ниже описывают базовый поток; актуальные
+> правила оценок, готовности, завершения подбора, массовых операций, карточки,
+> stale и классификации ошибок — в **§18**. Формулы и требования методик —
+> в [`VALUATION_METHODS.md`](VALUATION_METHODS.md) и
+> [`ANALOG_SEARCH.md`](ANALOG_SEARCH.md).
+
 ---
 
 ## 1. Состав и запуск
@@ -228,16 +234,21 @@ S3, `Content-Disposition: attachment`, `nosniff`, `Content-Security-Policy: sand
   `observed_at`, `observation_id`, `selection_reason`, `approved_by/at`).
   Повторный импорт рынка снимок не меняет — это гарантирует триггер
   `comparable_snapshot_immutable` (UPDATE snapshot у `approved` → ошибка).
-- Когда все кандидаты рассмотрены и есть ≥1 утверждённый, проект переходит
-  `COMPARABLE_REVIEW → CALCULATING`.
+- Актуальная модель (с 18–19.12.2026): статусы `proposed/selected/approved/
+  rejected/not_used/excluded`; нерассмотренные кандидаты расчёт не блокируют;
+  переход в `CALCULATING` выполняют readiness-gated `finish`/`RequestCalculation`
+  (в т.ч. цепочкой из `DRAFT`/`EVIDENCE_REVIEW`/`COMPARABLE_REVIEW`) — см. §18.
 
 ---
 
 ## 8. Расчёт
 
 `POST /projects/{id}/calculations` (permission `calculation.run`, обязательный
-`X-Idempotency-Key`) требует: статус `CALCULATING`, утверждённые факты и
-аналоги, заполненный объект.
+`X-Idempotency-Key`) в актуальной модели требует успешный readiness/preflight
+для выбранной методики и объект; требования к фактам/аналогам независимы
+(`cost`/`income` — без аналогов и фактов, `comparative` — ≥1 approved,
+`combined` — только при `applied.comp`); статус `CALCULATING` достигается
+цепочкой разрешённых переходов. Подробности — §18.
 
 Собирается **неизменяемый вход**: проект+ревизия, объект, задание, утверждённые
 аналоги (snapshot, source, observed_at, observation_id, `adjustments` из
@@ -255,7 +266,8 @@ method_code, method_version, input}`. Результат `valuation.completed.v1
 
 Утверждение `POST .../calculations/{id}/approve` (permission
 `calculation.approve`): требует, чтобы `calculations.revision ==
-projects.revision`, утверждённых фактов и аналогов **той же ревизии**; при
+projects.revision` и были утверждённые аналоги по методике (факты в расчёт не
+входят и его не блокируют); при
 успехе пишется `reviews(subject_type=calculation)` и переход
 `CALCULATION_REVIEW → DRAFTING`. Ручное изменение параметров — это новый
 `POST /calculations` (новая версия), старая не переписывается (триггер
@@ -480,3 +492,131 @@ ip inet, metadata jsonb, created_at`. Секреты, токены и содер
    permissions из `validate` (снижение нагрузки без потери контроля).
 6. Партиционирование/ретенция `audit_events` не реализованы (append-only,
    удаление запрещено); ретенция — отдельный административный шаг.
+
+---
+
+## 18. Процесс оценки и подбор аналогов (18–19.12.2026)
+
+Новый слой рабочего места поверх базовых §§7–10. Формулы не менялись;
+workflow-требования версионированы отдельно (`requirements-v1`). Контракты —
+`contracts/openapi/core.v1.yaml`, `internal/{market,valuation}.v1.yaml`;
+миграция — `migrations/0009_valuation_workflow.sql`; UI — `ProjectScreen.jsx`,
+`ProjectMethods.jsx`, `ProjectCalculation.jsx`, `ProjectComparables.jsx`,
+`ProjectCompare.jsx`, `ProjectSearch.jsx`, `components/object-card.jsx`,
+`components/workspace-status.jsx`.
+
+### 18.1. Маршруты и потоки
+
+| Метод и путь | Право | Назначение |
+|---|---|---|
+| `POST /api/v1/projects/{id}/readiness` | `project.read` | Готовность выбранной/переданной методики: условия, missing/data_errors/warnings/next_actions, counts; вызывает valuation validate |
+| `PUT /api/v1/projects/{id}/method` | `project.write` | Выбор методики/версии и `method_parameters`; bump ревизии, аудит; `expected_revision`/`If-Match` |
+| `POST /api/v1/projects/{id}/comparables/bulk` | `comparable.approve` | 7 массовых действий, 1–500 id, одна транзакция/ревизия, audit |
+| `POST /api/v1/projects/{id}/comparables/finish` | `comparable.approve` | proposed/selected→not_used, min-check, `selection_closed_at`, переход в CALCULATING |
+| `POST /api/v1/projects/{id}/comparables/from-object` | `comparable.write` | Добавить объект локальной базы; снимок строит сервер из карточки market |
+| `GET /api/v1/projects/{id}/objects/{object_id}` | `project.read` | Карточка market + проектный контекст (`analog`, `distance_m`, `revision`) |
+| `POST /api/v1/projects/{id}/objects/batch` | `project.read` | До 50 кратких карточек + `analog_status`/`analog_id` |
+| `POST /api/v1/market/search`, `/market/search/map` | `market.read` | Прокси расширенного поиска и H3-карты |
+| `GET /api/v1/knowledge/methods[/{code}]`, `/knowledge/ncs/tables[/{id}]` | `project.read` | Каталог с `requirements`; НЦС-таблицы |
+
+Связанные существующие маршруты: `GET/POST /projects/{id}/calculations`,
+`POST .../{calculation_id}/approve`, `GET /checklist` (учитывает требования
+методики), `GET /projects/{id}/comparables`, `PATCH .../comparables/{cid}`,
+`POST /projects/{id}/reviews/finalize` (`acknowledged_findings`).
+Карточка/поиск/карта market: `/internal/v1/objects/{id}`, `/objects/batch`,
+`/internal/v1/search`, `/search/map`; valuation: `/internal/v1/validate`.
+
+### 18.2. Требования методик и готовность
+
+- `requirements-v1` (`store/valuation_methods.go`): `comparative` — ≥1 approved
+  и площадь субъекта; `cost` — `cost.n`/`cost.m`, 0 аналогов; `income` — 5
+  параметров, 0 аналогов; `combined` — `weights.*`/`applied.*`, аналоги только
+  при `applied.comp`. `requirements` отдаются в `/knowledge/methods`.
+- `readiness` строит 8 условий: `project_status`, `method`, `object`,
+  `subject_area` (если нужна), `facts_reviewed` (**не блокирует**),
+  `method_parameters`, `comparables_required`, `comparables_quality` (цена и
+  площадь > 0 у approved). Возвращает `ready`, `summary`, `conditions[]`
+  (`ok/blocking/detail/action_tab`), `missing_characteristics`,
+  `data_errors`, `warnings`, `next_actions`, `counts`, `requirements`,
+  `validation_performed/error`.
+- `handlers_workflow.go` вызывает `valuation POST /internal/v1/validate`
+  (Compute без сохранения; 200+warnings / 422 `field_errors`). Ошибки входа
+  раскладываются в missing/data_errors, `ready=false`; недоступность valuation
+  снимает готовность (нельзя обойти UI). `RequestCalculation` повторяет
+  preflight до создания job: 409 `calculation_not_ready` / 422
+  `calculation_invalid_input`.
+
+### 18.3. Аналоги: статусы, bulk, finish, повторное открытие
+
+Статусы: `proposed`, `selected`, `approved`, `rejected`, `not_used`, `excluded`.
+Снимок когда-либо утверждённого неизменяем (триггер 0009); `reject` очищает
+`approved_by/at`; `unapprove` → `selected`; `restore` возвращает
+`excluded/rejected/not_used → proposed`. `selection_closed_at` хранится в
+`projects`, `selected_method_code/version` и `method_parameters` — там же.
+
+- **bulk:** `action` ∈ approve/reject/select/unapprove/exclude/restore/not_used;
+  `expected_revision` обязателен; 1–500 id, дедупликация; все id должны
+  принадлежать проекту/тенанту (иначе 422 без частичных изменений); один bump
+  ревизии; audit `comparables.bulk_<action>`; недопустимые/совпадающие —
+  `skipped`. При `ComparableReview`, `proposed=0` и выполненном min возможен
+  переход в `CALCULATING` (прежнее поведение).
+- **finish:** min-check по методике до изменений (409 `insufficient_comparables`);
+  `proposed/selected → not_used`, approved сохраняются; `excluded/rejected` не
+  трогаются; опционально сохраняет методику/параметры; ревизия растёт, если
+  были изменения; переход в `CALCULATING` цепочкой разрешённых переходов
+  (`DRAFT→EVIDENCE_REVIEW→COMPARABLE_REVIEW→CALCULATING`) только при
+  `pending evidence = 0` и pre-calculation статусе; иначе остаётся и объясняет.
+  Повторный finish без изменений не поднимает ревизию.
+- **Повторное открытие:** отдельного endpoint нет; `restore`/новое добавление
+  из поиска/`from-object` возвращают `proposed`, после чего UI снова разрешает
+  finish. `selection_closed_at` — отметка времени, не блокировка.
+- **from-object:** `listing_id` или `observation_id`; сервер берёт карточку
+  market, формирует снимок (без доверия клиенту), создаёт `proposed`; дубль →
+  409 `comparable_duplicate`.
+
+### 18.4. Воспроизводимость, stale и ошибки
+
+- `request_input` (jsonb) хранит полный снимок; наружу скрыт (`json:"-"`).
+  `result` — value/currency/method/input_hash/result_hash, `steps`,
+  `intermediates`, `approaches` (из `components` combined). `GET calculations`
+  вычисляет `is_stale = revision != project.revision`, `project_revision`.
+  Утверждённый расчёт неизменяем; новый запуск создаёт новую строку.
+  Ограничения: разные core/valuation `input_hash`, нет detail-endpoint для
+  `request_input`, `verify` не проксирован, stale — по ревизии, не fingerprint.
+- 409: `revision_conflict` (несовпадение `expected_revision`) → ConflictPanel и
+  перечитывание; бизнес-409 (`insufficient_comparables`, `project_archived`,
+  `calculation_not_ready`, ...) — обычный ProblemBanner с русским detail.
+  422: `field_errors`; `finalize` при warnings требует `acknowledged_findings`
+  (все warning-коды) и комментарий, иначе 422 `warnings_require_decision`.
+  UI сохраняет ввод при 409 и повторяет с новой ревизией.
+
+### 18.5. Кэш сессии и защита от всплесков
+
+`controlSessionResolver` в `services/core/cmd/core/main.go` кэширует результат
+`ValidateSession` **5 с** и схлопывает параллельные проверки одного токена
+через `singleflight`; при >512 записях чистятся истёкшие. Следствие: отзыв
+сессии применяется с задержкой до 5 с (logout дополнительно вызывает
+`RevokeSession`). Control обновляет `last_seen_at` не чаще раза в 30 с;
+`CONTROL_DB_MAX_CONNS` по умолчанию 30. Это устранило 503-каскад при
+параллельных запросах страницы (коммит `ab374fc`).
+
+### 18.6. UI-обёртки и шапка
+
+`ProjectScreen` монтирует 9 целевых вкладок; `ProjectObject`, `ProjectReport`,
+`ProjectHistory` — обёртки с подвкладками (характеристики/документы/факты;
+черновик/проверка/файлы; задания/расчёты/решения). Legacy-маршруты
+`/documents`, `/evidence`, `/draft`, `/validation`, `/jobs` остаются
+доступными. `ProjectWorkspaceStatus` — постоянная серверная шапка: этап,
+чек-лист, аналоги (approved/total/proposed), методика, готовность,
+предупреждения, последний расчёт/stale. Переход по вкладке перечитывает проект.
+
+### 18.7. Проверки и ограничения
+
+Unit/contract: `valuation_workflow_test.go`,
+`valuation/internal/api/validate_test.go`, router/contract tests; Playwright:
+methods 33/33, compare
+154/154, card 224/224, search 109/109; P0/cost/income API smoke — см.
+[`VALUATION_WORKFLOW_REWORK_REPORT_20261219.md`](../audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md).
+Ограничения: 210M/нагрузка, PostGIS-справочники, ручные корректировки с
+историей, единый hash/экспорт `request_input`/verify, интеграция analytics v2,
+живые UI-мутации через форму (API smoke, не Playwright), Firefox/Safari.

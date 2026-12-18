@@ -252,7 +252,7 @@ libs/go/                  # общие технические библиотек
 legacy/                   # исходный монолит (Strangler Fig, не в runtime)
 scripts/                  # bootstrap, задачи, backup, тесты рынка
 tests/{integration,e2e,fixtures}/
-docs/{audit,architecture,adr,runbooks,performance}/
+docs/{audit,architecture,adr,runbooks,performance,guides,screenshots}/
 ```
 
 ## Безопасность
@@ -311,3 +311,32 @@ docs/{audit,architecture,adr,runbooks,performance}/
   [`docs/screenshots/analytics-v2/`](docs/screenshots/analytics-v2/).
 - **Backfill не остановлен:** на 14:09 UTC 14 652 465 версий, 6,948% плана,
   running=1, failed=0, heartbeat 14:09:12Z. 210M не загружены.
+
+## 18–19.12.2026 — переработка процесса оценки и подбора аналогов
+
+- **Аудит:** [VALUATION_WORKFLOW_AUDIT.md](docs/audit/VALUATION_WORKFLOW_AUDIT.md)
+  + приложения `docs/audit/workflow/`, 38 baseline-скриншотов
+  `docs/screenshots/workflow-audit/`.
+- **Итоговый отчёт по 22 пунктам:**
+  [VALUATION_WORKFLOW_REWORK_REPORT_20261219.md](docs/audit/VALUATION_WORKFLOW_REWORK_REPORT_20261219.md)
+  (16 выполнено, 6 частично, 0 не проверено целиком; доказательства, замеры,
+  ограничения). Руководство:
+  [VALUATION_WORKFLOW_USER_GUIDE.md](docs/guides/VALUATION_WORKFLOW_USER_GUIDE.md).
+- **Что изменилось:** 9 целевых вкладок + постоянная шапка; готовность
+  (`POST readiness` + valuation `validate`), независимые требования методик,
+  «Завершить подбор», массовые действия, формы cost/income/combined с НЦС,
+  сравнение (19 строк), расширенный поиск (54 поля DTO), объяснимый score
+  `workflow-v1`, H3-карта, полная карточка объекта (галерея/история/дубли),
+  stale-флаги и исправленные 409/422. Архитектура:
+  [ANALOG_SEARCH.md](docs/architecture/ANALOG_SEARCH.md),
+  [CORE_SERVICE.md](docs/architecture/CORE_SERVICE.md) §18,
+  [VALUATION_METHODS.md](docs/architecture/VALUATION_METHODS.md).
+- **Проверки:** Playwright search **109/109**, compare **154/154**, methods
+  **33/33**, card **224/224**, legacy UX **63/63**; check-syntax 46/46,
+  check-render/wiring PASSED; Go core/valuation/market/control **27 ok / 0 FAIL**;
+  P0 smoke — 2 100 000 (7 шагов), cost — 34 200 000 (6), income — 7 776 000 (3).
+- **Деплой/данные:** задеплоен `e29e951` (12/12 healthy; backfill на 16:12 UTC —
+  14 832 515 версий, ≈7,06 %, failed=0; 3 smoke-проекта ARCHIVED, пользовательский
+  проект r13 — 5 approved/45 proposed/0 расчётов не изменён). 210M, реальные
+  PostGIS-справочники, аналитика v2 в карточке/сравнении и живые UI-мутации —
+  в ограничениях отчёта. 13 скриншотов: `docs/screenshots/workflow-rework/`.
