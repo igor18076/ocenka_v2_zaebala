@@ -208,32 +208,41 @@ async function newContext(options = {}) {
 }
 
 async function login(ctx, bucket) {
-  const page = await ctx.newPage();
-  attach(page, bucket);
-  await page.goto(`${base}/api/v1/auth/login?tenant=${encodeURIComponent(tenant)}`, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
-  if (page.url().includes('/dex/')) {
-    await page.fill('input[name="login"], #login', email);
-    await page.fill('input[name="password"], #password', password);
-    await Promise.all([
-      page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => null),
-      page.click('button[type="submit"], #submit')
-    ]);
+  let lastBody = '';
+  /* Рестарт/деплой web может на несколько секунд отдавать 502 — пробуем вход до 3 раз. */
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    const page = await ctx.newPage();
+    attach(page, bucket);
+    let loggedIn = false;
+    try {
+      await page.goto(`${base}/api/v1/auth/login?tenant=${encodeURIComponent(tenant)}`, { waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => {});
+      if (page.url().includes('/dex/')) {
+        await page.fill('input[name="login"], #login', email);
+        await page.fill('input[name="password"], #password', password);
+        await Promise.all([
+          page.waitForNavigation({ waitUntil: 'domcontentloaded', timeout: 45000 }).catch(() => null),
+          page.click('button[type="submit"], #submit')
+        ]);
+      }
+      await page.waitForSelector('.app-shell', { timeout: 30000 }).catch(() => {});
+      await page.waitForTimeout(700);
+      for (let i = 0; i < 4; i += 1) {
+        const skipBtn = page.getByRole('button', { name: /Пропустить/i }).first();
+        if (await skipBtn.count() && await skipBtn.isVisible().catch(() => false)) {
+          await skipBtn.click().catch(() => {});
+          await page.waitForTimeout(300);
+        } else break;
+      }
+      loggedIn = await page.evaluate(() => !!document.querySelector('.app-shell') && !document.querySelector('.login-page'));
+      if (loggedIn) return page;
+      lastBody = await page.evaluate(() => (document.body.innerText || '').slice(0, 300).replace(/\s+/g, ' ')).catch(() => '');
+    } catch (error) {
+      lastBody = String(error && (error.message || error)).slice(0, 300);
+    }
+    await page.close().catch(() => {});
+    await new Promise((resolveSleep) => setTimeout(resolveSleep, 2000));
   }
-  await page.waitForSelector('.app-shell', { timeout: 30000 }).catch(() => {});
-  await page.waitForTimeout(700);
-  for (let i = 0; i < 4; i += 1) {
-    const skipBtn = page.getByRole('button', { name: /Пропустить/i }).first();
-    if (await skipBtn.count() && await skipBtn.isVisible().catch(() => false)) {
-      await skipBtn.click().catch(() => {});
-      await page.waitForTimeout(300);
-    } else break;
-  }
-  const loggedIn = await page.evaluate(() => !!document.querySelector('.app-shell') && !document.querySelector('.login-page'));
-  if (!loggedIn) {
-    const body = await page.evaluate(() => (document.body.innerText || '').slice(0, 300).replace(/\s+/g, ' ')).catch(() => '');
-    throw new Error('Вход не выполнен: ' + body);
-  }
-  return page;
+  throw new Error('Вход не выполнен: ' + lastBody);
 }
 
 let babelCache = null;
@@ -830,7 +839,7 @@ try {
   report.backend.observation_id = (!listingOverride && realListing && realListing.item && realListing.item.observation_id) || null;
 
   if (realListingId) {
-    const probe = await realPage.evaluate(async ({ pid, lid }) => {
+    const runProbe = () => realPage.evaluate(async ({ pid, lid }) => {
       const t0 = performance.now();
       try {
         const r = await fetch('/api/v1/projects/' + encodeURIComponent(pid) + '/objects/' + encodeURIComponent(lid), { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
@@ -842,6 +851,11 @@ try {
         return { status: 0, ms: Math.round(performance.now() - t0), error: String(error) };
       }
     }, { pid: projectId, lid: realListingId });
+    let probe = await runProbe();
+    for (let attempt = 0; attempt < 2 && [502, 503, 504].includes(probe.status); attempt += 1) {
+      await new Promise((resolveSleep) => setTimeout(resolveSleep, 2000));
+      probe = await runProbe();
+    }
     realCardStatus = probe.status;
     report.backend.card_status = probe.status;
     report.backend.card_fetch_ms = probe.ms;
@@ -887,7 +901,7 @@ try {
       await realPage.waitForTimeout(150);
       const pre = await primeFocusAndScroll(realPage);
       realScrollInfo = pre;
-      const opened = await openCard(realPage, { listingId: realListingId });
+      const opened = await openCard(realPage, { listingId: realListingId, observationId: report.backend.observation_id || '' });
       check('реальный UI: ObjectCard.open вернул true', opened === true, String(opened));
       const readyMs = await waitPanelState(realPage, 'ready', 30000);
       report.measurements.real_ready_ms = readyMs;
@@ -949,6 +963,8 @@ try {
         if (photoLoaded) {
           report.image_responses = realBucket.images.filter((i) => i.url.includes('cdn1.youla.io') || i.url.includes('youla')).slice(0, 10);
           check('реальный UI: фото с внешнего CDN загрузилось', true, 'первое изображение: naturalWidth>0; запросов к изображениям: ' + realBucket.images.length);
+          const mainSrc = await realPage.locator('.oc-gallery__img').first().getAttribute('src');
+          check('реальный UI: фото — прямая ссылка источника, без прокси', mainSrc === (o.photos || [])[0] && !/\/api\/v1\//.test(String(mainSrc || '')), String(mainSrc || '').slice(0, 110));
         } else if (photoState === 'failed' && cspErrors.length === 0) {
           skip('реальный UI: фото с внешнего CDN', 'изображение не загрузилось (не CSP); сработал placeholder «Фото недоступно на источнике». Ответы: ' + JSON.stringify(realBucket.images.slice(0, 4).map((i) => i.status)));
         } else {
@@ -1650,6 +1666,32 @@ try {
     });
   }
 
+  /* ---- skeleton загрузки ---- */
+  await step('mock: skeleton загрузки', async () => {
+    mock.reset();
+    mock.state.getDelayMs = 650;
+    await primeFocusAndScroll(mockPage);
+    await openCard(mockPage, { listingId: mock.MAIN, observationId: '', onOpenCompare: false });
+    await mockPage.waitForSelector('.oc-skeleton', { timeout: 3000 });
+    const loading = await mockPage.evaluate(() => {
+      const p = document.querySelector('.oc-panel');
+      return {
+        state: p ? p.getAttribute('data-oc-state') : null,
+        busy: p ? p.getAttribute('aria-busy') : null,
+        skeleton: document.querySelectorAll('.oc-skeleton').length,
+        sr: (document.querySelector('.oc-skeleton .oc-sr') || {}).textContent || ''
+      };
+    });
+    check('mock: во время загрузки — skeleton, data-oc-state=loading, aria-busy=true', loading.state === 'loading' && loading.busy === 'true' && loading.skeleton === 1 && /Загрузка карточки/.test(loading.sr), JSON.stringify(loading));
+    const readyMs = await waitPanelState(mockPage, 'ready', 10000);
+    report.measurements.mock_delayed_ready_ms = readyMs;
+    check('mock: skeleton сменяется карточкой после ответа (задержка 650 мс)', readyMs != null && readyMs >= 500 && (await mockPage.locator('.oc-skeleton').count()) === 0, 'ready=' + readyMs + ' мс');
+    mock.state.getDelayMs = 0;
+    await mockPage.keyboard.press('Escape');
+    await waitClosed(mockPage);
+    await mockPage.waitForTimeout(200);
+  });
+
   /* ---- пустая карточка ---- */
   await step('mock: пустая карточка (нет фото/истории/дублей, нет данных)', async () => {
     mock.reset();
@@ -1660,6 +1702,7 @@ try {
     report.measurements.mock_empty_ready_ms = readyMs;
     check('mock: пустая карточка загружена < 1000 мс', readyMs != null && readyMs < 1000, 'ready=' + readyMs + ' мс');
     await mockPage.waitForTimeout(300);
+    await shot(mockPage, 'desktop-empty.png');
     const body = await textOf(mockPage, '.oc-body');
     check('mock: пустая карточка — placeholder «Фотографии не предоставлены источником»', (await mockPage.locator('.oc-gallery__empty').count()) === 1 && body.includes('Фотографии не предоставлены источником'), '');
     check('mock: пустая карточка — «Цена не указана»', (await textOf(mockPage, '.oc-price')).includes('Цена не указана'), '');
@@ -1682,7 +1725,7 @@ try {
     const paramsText = await addDetails.innerText();
     check('mock: пустые доп. параметры после фильтрации чувствительных', paramsText.includes('Дополнительные параметры отсутствуют') && !/Телефон|\+7/.test(paramsText), paramsText.replace(/\n/g, ' ').slice(0, 120));
     check('mock: пустая карточка — нет undefined/NaN', (await bodyHasBadText(mockPage)) === '', '');
-    await shot(mockPage, 'desktop-empty.png');
+    await shot(mockPage, 'desktop-empty-details.png');
     await mockPage.click('.oc-close');
     await waitClosed(mockPage);
     await mockPage.waitForTimeout(250);
@@ -1713,6 +1756,32 @@ try {
     await waitClosed(mockPage);
     await mockPage.waitForTimeout(200);
     check('mock: window.ObjectCard.close() закрывает карточку и вызывает onClosed', closeResult.ret === true && closeResult.isOpen === false && closeResult.closed === 1, JSON.stringify(closeResult));
+  });
+
+  /* ---- backdrop-клик ---- */
+  await step('mock: backdrop-клик и клик внутри', async () => {
+    mock.reset();
+    const pre = await primeFocusAndScroll(mockPage);
+    await openCard(mockPage, { listingId: mock.MAIN, observationId: '', onOpenCompare: false });
+    await waitPanelState(mockPage, 'ready', 15000);
+    await mockPage.waitForTimeout(300);
+    const box = await mockPage.locator('.oc-panel').boundingBox();
+    await mockPage.mouse.click(10, 10);
+    await waitClosed(mockPage);
+    await mockPage.waitForTimeout(300);
+    const after = await mockPage.evaluate(() => ({ closed: window.__ocClosed, activeId: document.activeElement && document.activeElement.id, hash: location.hash, isOpen: window.ObjectCard.isOpen() }));
+    check('mock: клик по backdrop закрывает карточку (onClosed, фокус, hash)', after.closed === 1 && after.activeId === 'oc-test-trigger' && after.hash === pre.hash && after.isOpen === false && !!box && box.x > 20, JSON.stringify(after));
+    await primeFocusAndScroll(mockPage);
+    await openCard(mockPage, { listingId: mock.MAIN, observationId: '', onOpenCompare: false });
+    await waitPanelState(mockPage, 'ready', 15000);
+    await mockPage.waitForTimeout(300);
+    const titleBox = await mockPage.locator('.oc-title').boundingBox();
+    if (titleBox) await mockPage.mouse.click(titleBox.x + 30, titleBox.y + titleBox.height / 2);
+    await mockPage.waitForTimeout(300);
+    check('mock: клик внутри панели не закрывает карточку', (await mockPage.locator('.oc-panel').count()) === 1, '');
+    await mockPage.keyboard.press('Escape');
+    await waitClosed(mockPage);
+    await mockPage.waitForTimeout(200);
   });
 
   /* ---- мобильный 390px ---- */

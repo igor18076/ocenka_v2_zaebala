@@ -202,19 +202,19 @@ type SubjectInput struct {
 // analytics_filters.go выполняется прямое преобразование search.Filters(body.Filters)
 // (одинаковый набор полей). При добавлении поля добавьте его в оба места.
 type Filters struct {
-	PropertyType *string          `json:"property_type,omitempty"`
-	DealType     *string          `json:"deal_type,omitempty"`
-	RegionCode   *string          `json:"region_code,omitempty"`
-	City         *string          `json:"city,omitempty"`
-	District     *string          `json:"district,omitempty"`
-	Address      *string          `json:"address,omitempty"`
-	Street       *string          `json:"street,omitempty"`
-	Metro        *string          `json:"metro,omitempty"`
-	SourceCode   *string          `json:"source_code,omitempty"`
-	Currency     *string          `json:"currency,omitempty"`
-	ObservedFrom *time.Time       `json:"observed_from,omitempty"`
-	ObservedTo   *time.Time       `json:"observed_to,omitempty"`
-	AsOf         *time.Time       `json:"as_of,omitempty"`
+	PropertyType *string    `json:"property_type,omitempty"`
+	DealType     *string    `json:"deal_type,omitempty"`
+	RegionCode   *string    `json:"region_code,omitempty"`
+	City         *string    `json:"city,omitempty"`
+	District     *string    `json:"district,omitempty"`
+	Address      *string    `json:"address,omitempty"`
+	Street       *string    `json:"street,omitempty"`
+	Metro        *string    `json:"metro,omitempty"`
+	SourceCode   *string    `json:"source_code,omitempty"`
+	Currency     *string    `json:"currency,omitempty"`
+	ObservedFrom *time.Time `json:"observed_from,omitempty"`
+	ObservedTo   *time.Time `json:"observed_to,omitempty"`
+	AsOf         *time.Time `json:"as_of,omitempty"`
 
 	PublishedFrom     *time.Time `json:"published_from,omitempty"`
 	PublishedTo       *time.Time `json:"published_to,omitempty"`
@@ -1838,6 +1838,13 @@ func (s *Service) VisibleScopes(ctx context.Context, tenantID uuid.UUID) ([]stri
 
 // BuildAnalyticsRequest нормализует запрос аналитики тем же allowlist-кодом,
 // что и поиск, и возвращает доменный запрос и видимые scope.
+//
+// Legacy-аналитика считается по listings_history FINAL. Attribute-фильтры
+// (metro, area_living_*, area_kitchen_*, market_segment) под FINAL читают
+// attributes по всей истории: 3.7–4.3 с в 24-месячном окне и 500 (лимит
+// ресурсов/времени) без периода. Они поддерживаются поиском и картой, но не
+// аналитикой — отклоняем явным 400, а не отдаём 500/молча игнорируем.
+// min_score — пост-фильтр ранжирования, в аналитике неприменим.
 func (s *Service) BuildAnalyticsRequest(ctx context.Context, tenantID uuid.UUID, req Request) (domain.AnalyticsRequest, []string, error) {
 	scopeKeys, err := s.resolveScopes(ctx, tenantID, nil, req.Scope)
 	if err != nil {
@@ -1847,6 +1854,10 @@ func (s *Service) BuildAnalyticsRequest(ctx context.Context, tenantID uuid.UUID,
 	if err != nil {
 		return domain.AnalyticsRequest{}, nil, err
 	}
+	if bad := analyticsUnsupportedFilters(domainReq.Filters); len(bad) > 0 {
+		return domain.AnalyticsRequest{}, nil, fmt.Errorf(
+			"unsupported for analytics filter(s): %s (use /search or /search/map)", strings.Join(bad, ", "))
+	}
 	return domain.AnalyticsRequest{
 		Domain:             domainReq.Domain,
 		ScopeKeys:          scopeKeys,
@@ -1854,6 +1865,28 @@ func (s *Service) BuildAnalyticsRequest(ctx context.Context, tenantID uuid.UUID,
 		QuantileMethod:     "", // метод по умолчанию определяет chstore (approximate); API может переопределить
 		SnapshotIngestedAt: time.Now().UTC(),
 	}, scopeKeys, nil
+}
+
+// analyticsUnsupportedFilters — фильтры поиска, которые legacy-аналитика
+// (FINAL) не поддерживает: attribute-фильтры и min_score.
+func analyticsUnsupportedFilters(f domain.SearchFilter) []string {
+	var out []string
+	if f.Metro != "" {
+		out = append(out, "metro")
+	}
+	if f.MarketSegment != "" {
+		out = append(out, "market_segment")
+	}
+	if f.AreaLivingMin != nil || f.AreaLivingMax != nil {
+		out = append(out, "area_living_*")
+	}
+	if f.AreaKitchenMin != nil || f.AreaKitchenMax != nil {
+		out = append(out, "area_kitchen_*")
+	}
+	if f.MinScore != nil {
+		out = append(out, "min_score")
+	}
+	return out
 }
 
 // hashFilters считает стабильный хеш набора фильтров, сортировки, subject и

@@ -788,7 +788,7 @@ func TestBuildRequestAllowlistAndValidation(t *testing.T) {
 			RoomsMin: ptrInt(1), RoomsMax: ptrInt(3), FloorMin: ptrInt(1), FloorsTotalMax: ptrInt(25),
 			QualityMin: ptrInt(70), HasAnomalies: ptrBool(false), HasCoords: ptrBool(true),
 			PublishedFrom: ptrTime(time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC)),
-			LatMin:       ptrFloat(55.5), LatMax: ptrFloat(55.9), LonMin: ptrFloat(37.3), LonMax: ptrFloat(37.9),
+			LatMin:        ptrFloat(55.5), LatMax: ptrFloat(55.9), LonMin: ptrFloat(37.3), LonMax: ptrFloat(37.9),
 		}}, true},
 		{"house_type alias", Request{Domain: "real_estate", Limit: limit, Filters: Filters{HouseType: str("Кирпичный")}}, true},
 		{"street alias", Request{Domain: "real_estate", Limit: limit, Filters: Filters{Street: str("Ленина")}}, true},
@@ -1077,6 +1077,34 @@ func TestSortAllowlist(t *testing.T) {
 	}
 	if _, ok := allowedSorts["score_asc"]; ok {
 		t.Errorf("score_asc must not be allowed")
+	}
+}
+
+// Legacy-аналитика (FINAL) не должна получать attribute-фильтры/min_score:
+// иначе возможны 500/многосекундные запросы. Проверяем явный список.
+func TestAnalyticsUnsupportedFilters(t *testing.T) {
+	none := domain.SearchFilter{PropertyType: "apartment", RegionCode: "МОСКВА", FloorMin: ptrInt(2), QualityMin: ptrInt(70)}
+	if got := analyticsUnsupportedFilters(none); len(got) != 0 {
+		t.Fatalf("column filters must be allowed in analytics: %v", got)
+	}
+	cases := []struct {
+		name string
+		f    domain.SearchFilter
+		want string
+	}{
+		{"metro", domain.SearchFilter{Metro: "Павелецкая"}, "metro"},
+		{"segment", domain.SearchFilter{MarketSegment: "new"}, "market_segment"},
+		{"living", domain.SearchFilter{AreaLivingMin: mustDec("15")}, "area_living_*"},
+		{"kitchen", domain.SearchFilter{AreaKitchenMax: mustDec("12")}, "area_kitchen_*"},
+		{"min_score", domain.SearchFilter{MinScore: ptrFloat(0.5)}, "min_score"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := analyticsUnsupportedFilters(c.f)
+			if len(got) != 1 || got[0] != c.want {
+				t.Fatalf("got %v, want [%s]", got, c.want)
+			}
+		})
 	}
 }
 

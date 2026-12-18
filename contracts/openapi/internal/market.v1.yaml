@@ -1208,7 +1208,10 @@ components:
       type: object
       additionalProperties: false
       description: |
-        Allowlist фильтров поиска/аналитики/карты (одинаков для всех трёх).
+        Allowlist фильтров поиска и карты (одинаков для обоих). Legacy
+        /analytics принимает только column-фильтры: attribute-фильтры
+        (metro, area_living_*, area_kitchen_*, market_segment) и min_score
+        отклоняются 400 (FINAL + attributes слишком дороги/нестабильны).
         Неподдерживаемые сознательно отсутствуют (нет данных в CH): year_built,
         condition, repair, purpose/назначение, communications, has_photos,
         person_type, has_duplicates, статусы рассмотрения.

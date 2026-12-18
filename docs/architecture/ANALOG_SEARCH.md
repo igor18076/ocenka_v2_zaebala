@@ -357,23 +357,61 @@ floors_total (8); land — цена, площадь, координаты, да�
 Методика: `.cache/wf-market-search/bench_search_v2.mjs` (Playwright login
 appraiser, 1 прогрев + N замеров, p50/p95 — ближайший ранг; все запросы
 read-only). `observed_from` для «24 мес» = `2024-12-18T00:00:00Z` на дату
-замеров.
+замеров. **Итоговые замеры после оптимизаций** (сборка `8694c6a`, 18.12.2026
+16:0x UTC, N=7; сырые результаты — `.cache/wf-market-search/bench_after_v2.json`):
 
 | Профиль | p50, мс | p95, мс | total | candidates | truncated |
 |---|---:|---:|---:|---:|---|
-| Msk apt sale 24м, count=true | 1426 | 1831 | 7926 | 2000 | true |
-| Msk apt sale 24м, count=false | 1494 | 1668 | 2000 (lower bound) | 2000 | true |
-| Irk apt sale 24м, count=true | 1551 | 1820 | 140997 | 2000 | true |
-| Irk land sale (всё время), count=true | 2078 | 2440 | 70655 | 2000 | true |
-| Msk price 8–15M + area 40–80, 24м | 1318 | 2420 | 147 | 147 | false |
-| Msk radius 3км (Москва, apt sale) | 1255 | 1565 | 231 | 231 | false |
-| Msk radius 3км + subject (24м) | 947 | 1185 | 218 | 218 | false |
-| map Msk apt sale 24м, zoom 10 | 657 | — | 7926 | 500 cells | true |
-| map Irk land sale, zoom 10 | 1598 | — | 70651 | 500 cells | true |
+| Msk apt sale 24м, count=true | **656** | 698 | 7926 (exact) | 2000 | true |
+| Msk apt sale 24м, count=false | 603 | 679 | 7926 (exact, KeysExhaustive) | 2000 | true |
+| Irk apt sale 24м, count=true | **688** | 763 | 140997 (exact) | 2000 | true |
+| Irk apt sale 24м, count=false | 693 | 758 | 2000 (lower bound) | 2000 | true |
+| Irk land sale (всё время), count=true | **1115** | 1134 | 70655 (exact) | 2000 | true |
+| Msk price 8–15M + area 40–80, 24м, count=true | 488 | 722 | 147 (exact) | 147 | false |
+| Msk radius 3км + subject, count=true | 631 | 702 | 231 (exact) | 231 | false |
+| Msk radius 3км + subject (без subject), 24м | 514 | 539 | 218 (exact) | 218 | false |
+| Msk sort price_asc, 24м, count=true | 694 | 1067 | 7926 | 2000 | true |
+| Msk sort distance_asc (radius 3км), count=true | 550 | 564 | 218 (exact) | 218 | false |
+| **Irk extended** (district+rooms+floor+living+wall+published+quality+anomalies), count=true | **2449** | 2627 | 2560 (exact, KeysExhaustive) | 1999 | true |
+| map Msk apt sale 24м, zoom 10 (res 8), limit 500 | **246** | 274 | 7926; cells 500/1072; trunc | — | true |
+| map Irk apt sale 24м, zoom 10, limit 500 | **613** | 637 | 140995; cells 500/1195; trunc | — | true |
+| map Irk land sale (всё время), zoom 10, limit 500 | **1208** | 1246 | 70651; cells 500/4939; trunc | — | true |
+| map Msk radius 3км, zoom 11, limit 500 | **413** | 461 | 231; cells 36/36; sum=total | — | false |
+| map Irk land bbox (52.2–52.4, 104.1–104.4), zoom 11 | **1122** | 1512 | 15676; cells 500/509; trunc | — | true |
 
-> Это замеры **до** оптимизаций (§1): key-scan total, параллельный count,
-> attributes только при attribute-фильтрах. Итоговые цифры после редеплоя —
-> см. `docs/audit/`/отчёт; обновить таблицу при следующем замере.
+Пагинация (relevance, price_asc, distance_asc): page1=20, page2=20, overlap=0,
+порядок цен/расстояний монотонный (проверено в том же прогоне).
+Расхождение `total` карты и поиска на 2–4 объявления — объявления без
+валидных координат (карта их не показывает; поиск — показывает).
+`slow=true` в живых замерах был только у `irk_extended_filters` (2449–2627 мс);
+у остальных `slow=false`.
+
+**Тяжёлые расширенные фильтры** (одиночные запросы, не p50; без периода
+сканируют все 14.7M строк + attributes):
+
+| Запрос | без периода | с `observed_from` 24м |
+|---|---:|---:|
+| `metro` (Москва) | 2099 мс | 1264 мс |
+| `area_living_*` + `area_kitchen_*` (Иркутск) | 2877 мс | 1935 мс |
+| `market_segment` (Иркутск) | 2631–2978 мс | 2234 мс |
+| `first_observed_from` + `last_observed_to` (Иркутск) | 2565 мс | 2453 мс |
+| `has_price_cut=true` / `has_price_change=true` | 1116 / 1397 мс | — |
+| map `market_segment` (Иркутск, zoom 10, limit 20) | 5980 мс | 2161 мс |
+| district+city (Иркутск), count=true | 873 мс | — |
+| address (Иркутск) / bbox / rooms+floor / wall_material / quality_min / anomalies | 672–971 мс | — |
+| `min_score=0.5` + subject, count=true | 702 мс (total=1288 прошедших, lower bound) | — |
+
+Вывод: типичные профили (регион/город + тип/сделка + период/цена/площадь/
+радиус) — **0.5–1.2 с** (цель <2 с выполнена). Атрибутные фильтры
+(`metro`, `area_living`, `area_kitchen`, `market_segment`) и lifecycle-фильтры
+дороже: 1.3–3.0 с без периода; с `observed_from` (24 мес) — 1.3–2.2 с.
+Карта — 0.25–1.5 с на типичных, до 2.2 с с `market_segment` (24м) и до 6 с
+без периода; для тяжёлых фильтров рекомендуется период/bbox.
+
+> Замеры **до** оптимизаций (та же сборка до `b495e8b`): msk apt sale 24м
+> 1426/1831 мс, irk apt sale 24м 1551/1820 мс, irk land 2078/2440 мс,
+> msk radius 1255/1565 мс, irk extended 3829/4142 мс (503 при 4.1 с из-за
+> шторма control/core), map msk 657 мс, map irk land 1598 мс.
 
 ### 6.3. До (baseline-v2, аудит 18.12.2026)
 
@@ -414,6 +452,13 @@ node .cache/wf-market-search/bench_search_v2.mjs after .cache/wf-market-search/b
   time-travel).
 - `published_at`, `floor`, `floors_total`, `area_living`/`area_kitchen` —
   неполное покрытие; фильтры по ним сужают выборку до строк с данными.
+- Атрибутные фильтры (`metro`, `area_living_*`, `area_kitchen_*`,
+  `market_segment`) и lifecycle-фильтры читают `attributes`/`listing_lifecycle`
+  по всей истории: без `observed_from` это 1.3–3.0 с (карта с
+  `market_segment` — до 6 с), с периодом 24 мес — 1.3–2.2 с. Для них
+  выставляется `slow=true` по факту >2 с; UI/клиенту рекомендуется передавать
+  период (и bbox для карты). Это осознанный компромисс: фильтры работают на
+  существующих данных без миграций/тяжёлых join.
 - Медианы карты не проходят IQR-фильтр (в отличие от analytics v2);
   для «чистых» цен используйте `has_anomalies=false`/`area_valid=true`.
 - `year_built`/`condition` появятся в score автоматически, когда данные
@@ -423,3 +468,11 @@ node .cache/wf-market-search/bench_search_v2.mjs after .cache/wf-market-search/b
   market (PG/core), не реализованы.
 - `total` при `count=true` и `KeysExhaustive` — точный; при усечённом
   key-scan и count — `uniqExact`, расхождение с FINAL ≤0.03%.
+- Legacy `POST /internal/v1/analytics` считается по `FINAL` и принимает
+  column-фильтры (включая новые `floor_*`, `wall_material`, `quality_min`,
+  `has_anomalies`, `has_price_cut`, `published_*`, bbox и т.д. — проверено,
+  0.9–1.2 с), но **не** attribute-фильтры (`metro`, `area_living_*`,
+  `area_kitchen_*`, `market_segment`) и не `min_score`: под FINAL чтение
+  `attributes` по всей истории давало 3.7–4.3 с и 500 без периода. Для них
+  `BuildAnalyticsRequest` возвращает 400 «unsupported for analytics filter(s)…»
+  (используйте `/search` или `/search/map`). Analytics v2 не затронута.

@@ -191,7 +191,7 @@ func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	}
 	if req.Filters.AreaLivingMin != nil || req.Filters.AreaLivingMax != nil {
 		expr := attrNumberSQL("Жилая площадь")
-		b.Add(expr+" > 0")
+		b.Add(expr + " > 0")
 		if req.Filters.AreaLivingMin != nil {
 			b.Add(expr+" >= ?", req.Filters.AreaLivingMin.InexactFloat64())
 		}
@@ -201,7 +201,7 @@ func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	}
 	if req.Filters.AreaKitchenMin != nil || req.Filters.AreaKitchenMax != nil {
 		expr := attrNumberSQL("Площадь кухни")
-		b.Add(expr+" > 0")
+		b.Add(expr + " > 0")
 		if req.Filters.AreaKitchenMin != nil {
 			b.Add(expr+" >= ?", req.Filters.AreaKitchenMin.InexactFloat64())
 		}
@@ -714,11 +714,11 @@ func (s *Store) SearchMap(ctx context.Context, req domain.SearchRequest, zoom, l
 	}
 	for rows.Next() {
 		var (
-			cell                      uint64
-			lonC, latC                float64
-			cnt                       int64
-			medPrice, medUnit         float64
-			p25Unit, p75Unit          float64
+			cell              uint64
+			lonC, latC        float64
+			cnt               int64
+			medPrice, medUnit float64
+			p25Unit, p75Unit  float64
 		)
 		if err := rows.Scan(&cell, &lonC, &latC, &cnt, &medPrice, &medUnit, &p25Unit, &p75Unit); err != nil {
 			rows.Close()

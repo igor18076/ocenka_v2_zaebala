@@ -154,7 +154,7 @@ let mockProject = null;                // replacement for GET /projects/{id}
 let putMode = 'conflict';              // 'conflict' | 'success' | 'workflow409'
 const putBodies = [];                  // every intercepted PUT /method body
 let mockCalcList = null;               // replacement for GET /calculations
-let calcPostMode = 'passthrough';      // 'passthrough' | 'accept' | 'error422'
+let calcPostMode = 'passthrough';      // 'passthrough' | 'accept' | 'error422' | 'conflict'
 const calcPostBodies = [];             // every intercepted POST /calculations body
 let jobReply = null;                   // terminal job for GET /jobs/{id}
 const jobRequests = [];
@@ -232,6 +232,13 @@ async function installHarness(context) {
             return route.fulfill({
               status: 422, contentType: 'application/problem+json',
               body: problem(422, 'calculation_invalid_input', 'Ошибка входных данных расчёта', detail, [{ field: 'cost.n', code: 'must_be_positive', message: 'значение должно быть больше нуля' }])
+            });
+          }
+          if (calcPostMode === 'conflict') {
+            const detail = 'Данные проекта изменились: ожидалась ревизия 12, актуальная — 13.';
+            return route.fulfill({
+              status: 409, contentType: 'application/problem+json',
+              body: problem(409, 'revision_conflict', 'Конфликт версий', detail, [{ field: 'expected_revision', code: 'revision_conflict', message: detail }])
             });
           }
           safetyViolations.push('Unexpected live POST /calculations was about to pass through');
@@ -765,10 +772,41 @@ async function main() {
     await page.waitForSelector('[data-wm-ncs="ready"]', { timeout: 15000 });
     const options = await page.evaluate(() => { const s = document.querySelector('#wm-ncs-base'); return s ? Array.from(s.options).map((o) => o.textContent) : []; });
     assert(options.some((o) => o.includes('01-02-001-01')), 'NCS base-rate select has no row 01-02-001-01');
-    return 'cost.m=300; таблица НЦС 2025 загружена, строк: ' + (options.length - 1);
+    const coeffSelects = await page.locator('.wm-ncs__coeffs select').count();
+    assert(coeffSelects === 5, 'NCS coefficient pickers rendered: ' + coeffSelects + ' (expected 5)');
+    return 'cost.m=300; таблица НЦС 2025 загружена, строк: ' + (options.length - 1) + '; подборщиков коэффициентов: ' + coeffSelects;
   });
 
   await shot(page, '02-methods-cost-missing.png');
+
+  await check('A6. Доступность: поля имеют label, карточки — aria-labelledby, readiness — aria-live/aria-busy, выбор — aria-pressed', async () => {
+    const a11y = await page.evaluate(() => {
+      const inputs = Array.from(document.querySelectorAll('#wm-parameters input, #wm-parameters select, #wm-parameters textarea'));
+      const unlabeled = inputs.filter((el) => !(el.labels && el.labels.length) && !el.getAttribute('aria-label') && !el.getAttribute('aria-labelledby')).map((el) => el.id || el.name || el.tagName);
+      const cards = Array.from(document.querySelectorAll('[data-wm-method]'));
+      const cardsWithoutName = cards.filter((card) => {
+        const id = card.getAttribute('aria-labelledby');
+        return !id || !document.getElementById(id);
+      }).length;
+      const panel = document.querySelector('[data-wm-readiness]');
+      const pressed = Array.from(document.querySelectorAll('[data-wm-select-method]')).map((b) => b.getAttribute('aria-pressed'));
+      return {
+        inputCount: inputs.length,
+        unlabeled,
+        cardsWithoutName,
+        ariaLive: panel ? panel.getAttribute('aria-live') : null,
+        ariaBusy: panel ? panel.getAttribute('aria-busy') : null,
+        pressed
+      };
+    });
+    assert(a11y.inputCount >= 10, 'not enough labelled controls found: ' + a11y.inputCount);
+    assert(a11y.unlabeled.length === 0, 'controls without label: ' + JSON.stringify(a11y.unlabeled));
+    assert(a11y.cardsWithoutName === 0, 'method cards without valid aria-labelledby: ' + a11y.cardsWithoutName);
+    assert(a11y.ariaLive === 'polite', 'readiness aria-live=' + a11y.ariaLive);
+    assert(a11y.ariaBusy === 'false', 'readiness aria-busy=' + a11y.ariaBusy);
+    assert(a11y.pressed.every((value) => value === 'true' || value === 'false'), 'aria-pressed missing on method buttons: ' + JSON.stringify(a11y.pressed));
+    return 'полей с label: ' + a11y.inputCount + '; карточек с aria-labelledby: 4; readiness aria-live=polite; aria-pressed у 4 кнопок';
+  });
 
   await check('B3. Ввод cost.n=56820 делает readiness ready=true; числа уходят в readiness числами', async () => {
     const before = await getReadiness(READY_M);
@@ -1087,6 +1125,28 @@ async function main() {
     if (await closeBanner.count()) await closeBanner.click().catch(() => {});
     await page.waitForFunction(() => !/значение должно быть больше нуля/.test(document.body.textContent), null, { timeout: 5000 }).catch(() => {});
     return 'comparative готов; 422: текст сервера показан, окно не закрылось';
+  });
+
+  await check('F5b. 409 revision_conflict при запуске: окно остаётся, проект перечитан, методика сохранена, кнопка снова активна', async () => {
+    calcPostMode = 'conflict';
+    consoleErrorsExpectedNow = 1;
+    const beforeCount = calcPostBodies.length;
+    await page.locator('[data-wm-run-submit]').click();
+    await page.waitForFunction(() => /Конфликт версий: данные уже изменились — расчёт не запущен/.test(document.body.textContent), null, { timeout: 15000 });
+    await page.waitForFunction(() => /Данные проекта перечитаны/.test(document.body.textContent), null, { timeout: 15000 });
+    assert(await page.locator(DIALOG).count() === 1, 'dialog closed after 409 (must stay open)');
+    assert(calcPostBodies.length === beforeCount + 1, 'POST count after conflict=' + calcPostBodies.length);
+    const attempt = calcPostBodies[calcPostBodies.length - 1];
+    assert(attempt.mode === 'conflict', 'attempt mode=' + attempt.mode);
+    assert(attempt.body.expected_revision === realProject.revision, 'conflict POST expected_revision=' + attempt.body.expected_revision);
+    const dialogText = normalize(await page.locator(DIALOG).evaluate((el) => el.textContent || ''));
+    assert(dialogText.includes('ожидалась ревизия 12, актуальная — 13'), 'server revision_conflict text missing');
+    assert(dialogText.includes('Введённые параметры'), 'no note that entered parameters are preserved');
+    assert(dialogText.includes('Перечитать данные'), 'no «Перечитать данные» action');
+    assert(await page.locator('#calc-method').inputValue() === 'comparative.real_estate.v1', 'method lost after conflict reload');
+    // Readiness is reloaded after the conflict; the submit button becomes active again when it settles.
+    await page.waitForFunction(() => { const b = document.querySelector('[data-wm-run-submit]'); return b && !b.disabled; }, null, { timeout: 20000 });
+    return '409 revision_conflict: окно открыто, проект перечитан (r13), comparative сохранён, кнопка снова активна';
   });
 
   await check('F6. Запуск comparative (mock 202 + job succeeded): POST содержит method_code, expected_revision и overrides={}', async () => {

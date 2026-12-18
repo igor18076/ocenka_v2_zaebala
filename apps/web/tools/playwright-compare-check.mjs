@@ -8,7 +8,8 @@
 //
 // Опции:
 //   --password/OCENKA_PW, --email, --tenant, --project/OCENKA_PROJECT, --base,
-//   --chrome/CHROME_PATH, --out (.cache/wf-compare), --assets=local|live.
+//   --chrome/CHROME_PATH, --out (.cache/wf-compare), --assets local|live
+//   (поддерживаются обе формы: `--assets live` и `--assets=live`).
 //
 // READ-ONLY: к живому backend уходят только GET и POST /readiness.
 // Массовые операции и «Завершить подбор» перехвачены route-mock-слоем
@@ -16,11 +17,11 @@
 // В конце скрипт заново читает живой проект и сверяет ревизию/статусы/счётчики
 // с исходными; любая неразрешённая мутация блокируется и валит проверку.
 //
-// --assets=local (по умолчанию): HTML-оболочка грузится с живого backend
+// --assets local (по умолчанию): HTML-оболочка грузится с живого backend,
 // (сессия/Dex работают штатно), локальные js/css отдаются route-перехватом,
 // а compare-utils.js/ProjectCompare.jsx/workflow-compare.css внедряются в
 // страницу после старта — т.к. финальную правку index.html делает lead.
-// --assets=live: ничего не подменяется; требует, чтобы интеграция уже была
+// --assets live: ничего не подменяется; требует, чтобы интеграция уже была
 // задеплоена (window.ProjectCompare, window.CompareUtils на странице).
 //
 // Результат: .cache/wf-compare/playwright-report.json и скриншоты там же.
@@ -34,6 +35,9 @@ const repoRoot = resolve(here, '..', '..', '..');
 const webRoot = join(repoRoot, 'apps', 'web');
 
 function arg(name, fallback) {
+  const eqPrefix = `--${name}=`;
+  const eqArg = process.argv.find((value) => value.startsWith(eqPrefix));
+  if (eqArg) return eqArg.slice(eqPrefix.length);
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && process.argv[i + 1] && !process.argv[i + 1].startsWith('--') ? process.argv[i + 1] : fallback;
 }
@@ -1189,6 +1193,22 @@ async function main() {
       await waitCards(totalCount, 'back to comparables');
       await clickStatusTab('Утверждённые');
       await waitCards(approvedCount, 'approved for compare-selected');
+
+      // Fallback «Открыть карточку» в списке (без window.ObjectCard).
+      await page.evaluate(() => { window.__wcOrigObjectCardList = window.ObjectCard; window.ObjectCard = undefined; });
+      const firstApprovedCard = page.locator(`[data-wc="comparable-card"][data-id="${approvedIds[0]}"]`);
+      await firstApprovedCard.locator('[data-wc="item-card"]').click();
+      await waitFor(async () => (await page.locator('[role="dialog"]').count()) === 1, 'list fallback modal');
+      const listFallbackDialog = await dialog();
+      const listFallbackText = norm(await listFallbackDialog.innerText());
+      check('список: fallback-панель «Открыть карточку» со снимком и ссылкой на источник',
+        listFallbackText.includes('Карточка объекта — данные снимка') && listFallbackText.includes('улица Терешковой') &&
+        (await listFallbackDialog.locator('[data-wc="fallback-source"]').count()) === 1, listFallbackText.slice(0, 260));
+      await shot('11b-list-fallback.png');
+      await listFallbackDialog.locator('.ock-modal-panel__foot button').filter({ hasText: 'Закрыть' }).click();
+      await dialogClosed();
+      await page.evaluate(() => { window.ObjectCard = window.__wcOrigObjectCardList; delete window.__wcOrigObjectCardList; });
+
       const chosenId = approvedIds[0];
       await selectCard(chosenId);
       await waitFor(async () => (await page.locator('.wc-bulk__count').innerText()).indexOf('Выбрано: 1 аналог') !== -1, 'one approved selected');
@@ -1212,6 +1232,29 @@ async function main() {
       check('«Выбрать все» после cmp_ids добавляет остальные колонки', true);
       await page.locator('[data-wc="back-to-comparables"]').click();
       await waitCards(totalCount, 'back after compare-selected');
+      await clickStatusTab('Все');
+    });
+
+    await step('D2. ObjectCard → localStorage → сравнение: pinned proposed входит в чипы и таблицу', async () => {
+      const pinnedItem = baseline.items.find((item) => item.id === proposedIds[0]);
+      const pinnedRef = pinnedItem.snapshot.listing_id || pinnedItem.observation_id || pinnedItem.snapshot.observation_id || pinnedItem.id;
+      await page.evaluate(({ pid, ref }) => {
+        try { localStorage.setItem('ocenka.compare.ids.' + pid, JSON.stringify([ref])); } catch (error) { /* noop */ }
+      }, { pid: projectId, ref: pinnedRef });
+      await goTab('compare');
+      await waitFor(async () => (await page.locator('[data-wc="compare-table"]').count()) === 1, 'compare table with pinned');
+      await waitCompCols(approvedCount + 1, 'approved + pinned proposed columns');
+      check('localStorage-пин (как пишет ObjectCard) добавляет proposed в сравнение по умолчанию',
+        (await page.locator(`[data-wc="comp-col"][data-comparable-id="${proposedIds[0]}"]`).count()) === 1, 'pinned=' + pinnedRef);
+      check('чипы включают pinned proposed; в таблице статус «Предложен системой»',
+        (await page.locator('[data-wc="compare-chip"]').count()) === approvedCount + 1 &&
+        /Предложен системой/.test(norm(await page.locator('.wc-compare-table').innerText())));
+      check('для pinned proposed в таблице доступно «Утвердить»',
+        (await page.locator(`.wc-compare__actions-row td[data-comparable-id="${proposedIds[0]}"] [data-wc="compare-approve"]`).count()) === 1);
+      await shot('11c-compare-pinned-proposed.png');
+      await page.evaluate((pid) => { try { localStorage.removeItem('ocenka.compare.ids.' + pid); } catch (error) { /* noop */ } }, projectId);
+      await goTab('comparables');
+      await waitCards(totalCount, 'back after pinned proposed');
       await clickStatusTab('Все');
     });
 
@@ -1247,6 +1290,80 @@ async function main() {
       check('возврат из empty state открывает подбор снова', true);
     });
 
+    await step('E2. Массовые «Отклонить» (confirm + 409 revision + повтор) и «Восстановить» в списке', async () => {
+      const ov = overlayState.value;
+      const rejectIds = [proposedIds[0], proposedIds[1]];
+      await clickStatusTab('Предложенные');
+      await waitCards(proposedCount, 'proposed for bulk reject');
+      await selectCard(rejectIds[0]);
+      await selectCard(rejectIds[1]);
+      await waitFor(async () => (await page.locator('.wc-bulk__count').innerText()).indexOf('Выбрано: 2 аналога') !== -1, 'two proposed selected');
+      await page.locator('#comparables-bulk-reason').fill('Тестовая причина (mock): не сопоставимы по площади');
+      const revBefore = ov.project.revision;
+      const callsBefore = apiCalls.length;
+      await page.locator('[data-wc="bulk-reject"]').click();
+      await waitFor(async () => (await page.locator('[role="dialog"]').count()) === 1, 'bulk reject confirm modal');
+      let dlgTxt = await dialogText();
+      check('BulkConfirmModal: подтверждение опасного действия, количество и причина',
+        dlgTxt.includes('Отклонить выбранные') && dlgTxt.includes('2 аналога') && dlgTxt.includes('Тестовая причина (mock): не сопоставимы по площади'),
+        dlgTxt.slice(0, 360));
+      await shot('14a-comparables-bulk-confirm.png');
+
+      mockError = { endpoint: 'bulk', code: 'revision_conflict', bump: true };
+      await page.locator('[data-wc="bulk-confirm"]').click();
+      await waitFor(async () => /Конфликт версий/.test(await dialogText()), 'bulk revision conflict shown');
+      dlgTxt = await dialogText();
+      check('bulk 409 revision_conflict: сообщение в модалке, ревизия перечитана (bump)',
+        dlgTxt.includes('Конфликт версий') && /Проект уже изменён/.test(dlgTxt) &&
+        ov.project.revision === revBefore + 1 && apiCalls.length > callsBefore,
+        'rev ' + revBefore + ' → ' + ov.project.revision + '; calls ' + callsBefore + ' → ' + apiCalls.length);
+      check('после 409 bulk модалка осталась открытой для повтора', (await page.locator('[role="dialog"]').count()) === 1);
+      await shot('14b-comparables-bulk-conflict.png');
+      mockError = null;
+      await page.waitForTimeout(450);
+
+      await page.locator('[data-wc="bulk-confirm"]').click();
+      await dialogClosed();
+      await waitOverlayStatus(rejectIds[0], 'rejected');
+      await waitOverlayStatus(rejectIds[1], 'rejected');
+      await waitFor(async () => {
+        const t = norm(await page.locator('.wc-comparables').innerText());
+        return t.includes('обновлено 2') && t.includes('«Отклонить»');
+      }, 'bulk reject notice');
+      check('повторный bulk после 409 прошёл; notice «обновлено 2»', true);
+      const rejReqs = mockRequests.filter((r) => r.endpoint === 'bulk' && r.body.action === 'reject');
+      check('bulk reject: 2 запроса — первый с ожиданием revBefore и 409, второй со свежей ревизией, ids и reason',
+        rejReqs.length === 2 && rejReqs[0].mode === 'mock-error' && rejReqs[0].body.expected_revision === revBefore &&
+        rejReqs[1].mode === 'mock-success' && rejReqs[1].body.expected_revision === revBefore + 1 &&
+        rejReqs[1].body.ids.length === 2 && rejReqs[1].body.reason === 'Тестовая причина (mock): не сопоставимы по площади',
+        JSON.stringify(rejReqs.map((r) => ({ exp: r.body.expected_revision, mode: r.mode }))));
+      await waitFor(async () => {
+        const t = await tabCounts();
+        return t['Предложенные'] === proposedCount - 2 && t['Отклонённые'] === 2;
+      }, 'tabs after bulk reject');
+      check('после bulk reject: предложенных 43, отклонённых 2', true);
+
+      // Restore the two rejected comparables (no confirmation for a non-destructive action).
+      await clickStatusTab('Отклонённые');
+      await waitCards(2, 'rejected filter');
+      await page.locator('.wc-bulk__select label.ock-check').click();
+      await waitFor(async () => (await page.locator('.wc-bulk__count').innerText()).indexOf('Выбрано: 2 аналога') !== -1, 'two rejected selected');
+      await page.locator('[data-wc="bulk-restore"]').click();
+      await waitOverlayStatus(rejectIds[0], 'proposed');
+      await waitOverlayStatus(rejectIds[1], 'proposed');
+      await waitFor(async () => norm(await page.locator('.wc-comparables').innerText()).includes('«Восстановить»'), 'restore notice');
+      await waitFor(async () => {
+        const t = await tabCounts();
+        return t['Предложенные'] === proposedCount && t['Отклонённые'] === 0;
+      }, 'tabs after restore');
+      check('массовое «Восстановить» (без confirm) возвращает 2 аналога в proposed', true);
+      await waitFor(async () => JSON.stringify(countsOf(ov.items)) === JSON.stringify(countsOf(baseline.items)), 'overlay counts restored');
+      check('после reject/restore счётчики overlay снова 5 approved / 45 proposed', true);
+      await clickStatusTab('Все');
+      await waitCards(totalCount, 'all after restore');
+      await shot('14c-comparables-after-restore.png');
+    });
+
     await step('F. Массовое «Выбрать» (mock) и сравнение с selected', async () => {
       const ov = overlayState.value;
       const selectId = proposedIds[0];
@@ -1255,6 +1372,7 @@ async function main() {
       await selectCard(selectId);
       await waitFor(async () => (await page.locator('.wc-bulk__count').innerText()).indexOf('Выбрано: 1 аналог') !== -1, 'one proposed selected');
       const beforeCalls = apiCalls.length;
+      const revBeforeSelect = ov.project.revision;
       await page.locator('[data-wc="bulk-select"]').click();
       await waitOverlayStatus(selectId, 'selected');
       await waitFor(async () => {
@@ -1266,7 +1384,7 @@ async function main() {
       const selectReq = mockRequests[mockRequests.length - 1];
       check('bulk-запрос «Выбрать»: action=select, ids=[id], expected_revision=текущая ревизия, reason отсутствует',
         selectReq.endpoint === 'bulk' && selectReq.body.action === 'select' && Array.isArray(selectReq.body.ids) &&
-        selectReq.body.ids.length === 1 && selectReq.body.ids[0] === selectId && selectReq.body.expected_revision === baseRev &&
+        selectReq.body.ids.length === 1 && selectReq.body.ids[0] === selectId && selectReq.body.expected_revision === revBeforeSelect &&
         !('reason' in selectReq.body), JSON.stringify(selectReq.body));
       check('после «Выбрать»: proposed 44, selected 1 (overlay)', ov.items.filter((x) => x.status === 'proposed').length === proposedCount - 1 && ov.items.filter((x) => x.status === 'selected').length === 1);
       await waitFor(async () => {
@@ -1458,8 +1576,10 @@ async function main() {
       check('ни одна реальная мутация не ушла в backend (все bulk/finish замоканы)', forbiddenRealMutations.length === 0, JSON.stringify(forbiddenRealMutations).slice(0, 500));
       const bulkCalls = mockRequests.filter((r) => r.endpoint === 'bulk').map((r) => r.body.action + ':' + r.mode);
       const finishCalls = mockRequests.filter((r) => r.endpoint === 'finish').map((r) => r.mode);
-      check('mock-запросы: bulk (select, approve, exclude) и finish (2 ошибки + успех) перехвачены',
-        bulkCalls.includes('select:mock-success') && bulkCalls.includes('approve:mock-success') && bulkCalls.includes('exclude:mock-success') &&
+      check('mock-запросы: bulk (reject+409+повтор, restore, select, approve, exclude) и finish (2 ошибки + успех) перехвачены',
+        bulkCalls.includes('reject:mock-error') && bulkCalls.filter((x) => x === 'reject:mock-success').length === 1 &&
+        bulkCalls.includes('restore:mock-success') && bulkCalls.includes('select:mock-success') &&
+        bulkCalls.includes('approve:mock-success') && bulkCalls.includes('exclude:mock-success') &&
         finishCalls.filter((m) => m === 'mock-error').length === 2 && finishCalls.filter((m) => m === 'mock-success').length === 1,
         JSON.stringify({ bulkCalls, finishCalls }));
       check('после снятия overlay UI снова читает живые данные',
@@ -1495,6 +1615,8 @@ async function main() {
     console.error('FATAL', error && error.stack ? error.stack : error);
   } finally {
     report.screenshots = screenshots;
+    report.mock_requests = mockRequests;
+    report.forbidden_real_mutations = forbiddenRealMutations;
     report.issues = report.issues || [];
     const failures = failedChecks + report.issues.length;
     report.summary = {

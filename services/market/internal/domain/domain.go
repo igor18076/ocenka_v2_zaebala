@@ -350,10 +350,10 @@ type SearchFilter struct {
 	LastObservedFrom  *time.Time
 	LastObservedTo    *time.Time
 
-	PriceMin       *decimal.Decimal
-	PriceMax       *decimal.Decimal
-	PricePerM2Min  *decimal.Decimal
-	PricePerM2Max  *decimal.Decimal
+	PriceMin      *decimal.Decimal
+	PriceMax      *decimal.Decimal
+	PricePerM2Min *decimal.Decimal
+	PricePerM2Max *decimal.Decimal
 	// PriceDeviationPct — ±% от опорной цены (subject.price, иначе середина
 	// price_min/price_max). В SQL подставляется уже пересечением PriceMin/Max
 	// (см. search.buildRequest), поле хранится для прозрачности/хеша курсора.

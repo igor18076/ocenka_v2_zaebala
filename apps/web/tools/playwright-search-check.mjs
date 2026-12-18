@@ -73,6 +73,7 @@ const report = {
   screenshots: [],
   artifacts: {},
   consoleErrors: [],
+  expectedConsoleErrors: [],
   pageErrors: [],
   badResponses: [],
   fiveXX: [],
@@ -196,7 +197,8 @@ async function setupRoutes(context) {
     const pathname = new URL(req.url()).pathname;
     const readOnlyPost = /\/market\/search$/.test(pathname) ||
       /\/market\/search\/map$/.test(pathname) ||
-      /\/projects\/[^/]+\/objects\/batch$/.test(pathname);
+      /\/projects\/[^/]+\/objects\/batch$/.test(pathname) ||
+      /\/projects\/[^/]+\/readiness$/.test(pathname); /* readiness preview used by ProjectScreen's workspace-status widget */
     if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS' || readOnlyPost) {
       return route.continue();
     }
@@ -328,40 +330,36 @@ async function setupRoutes(context) {
     return json(route, 200, { id, status: body.status || 'approved', approved_at: new Date().toISOString(), selection_reason: body.selection_reason || '' });
   });
 
-  /* 8) Local working-tree assets (route overlays; the deployed index.html
-        already has the tags — if an older index is served we inject them). */
+  /* 8) Local working-tree assets: only the three search files are overlaid;
+        the HTML document always comes from the real server. (Fulfilling the
+        document synthetically makes Chrome treat its IP address space as
+        unknown and block subresources on reload — PNA — so we never replay
+        index.html; the integration check below asserts the deployed index
+        already includes the search tags.) */
   if (LOCAL_ASSETS) {
-    const paths = {
-      jsx: path.resolve('apps/web/js/screens/ProjectSearch.jsx'),
-      utils: path.resolve('apps/web/js/screens/search-utils.js'),
-      css: path.resolve('apps/web/css/workflow-search.css')
+    const local = {
+      jsx: fs.readFileSync(path.resolve('apps/web/js/screens/ProjectSearch.jsx'), 'utf8'),
+      utils: fs.readFileSync(path.resolve('apps/web/js/screens/search-utils.js'), 'utf8'),
+      css: fs.readFileSync(path.resolve('apps/web/css/workflow-search.css'), 'utf8')
     };
-    const local = { jsx: fs.readFileSync(paths.jsx, 'utf8'), utils: fs.readFileSync(paths.utils, 'utf8'), css: fs.readFileSync(paths.css, 'utf8') };
     await context.route('**/js/screens/ProjectSearch.jsx', (route) => route.fulfill({ status: 200, contentType: 'text/plain; charset=utf-8', body: local.jsx }));
     await context.route('**/js/screens/search-utils.js', (route) => route.fulfill({ status: 200, contentType: 'application/javascript; charset=utf-8', body: local.utils }));
     await context.route('**/css/workflow-search.css', (route) => route.fulfill({ status: 200, contentType: 'text/css; charset=utf-8', body: local.css }));
-
-    const indexHandler = async (route) => {
-      const req = route.request();
-      if (req.resourceType() !== 'document') return route.continue();
-      const response = await route.fetch();
-      let html = await response.text();
-      let injected = false;
-      if (!html.includes('js/screens/ProjectSearch.jsx')) {
-        if (!html.includes('css/workflow-search.css')) html = html.replace('</head>', '  <link rel="stylesheet" href="css/workflow-search.css">\n</head>');
-        html = html.replace('</body>', '  <script src="js/screens/search-utils.js"></script>\n  <script type="text/babel" data-presets="react" src="js/screens/ProjectSearch.jsx"></script>\n</body>');
-        injected = true;
-      }
-      return route.fulfill({ status: response.status(), contentType: 'text/html; charset=utf-8', body: html });
-    };
-    await context.route(BASE + '/', indexHandler);
-    await context.route(BASE + '/index.html', indexHandler);
   }
 }
 
 function attachLogs(page, label) {
   page.on('console', (msg) => {
-    if (msg.type() === 'error') report.consoleErrors.push(label + ': ' + msg.text());
+    if (msg.type() !== 'error') return;
+    const text = msg.text();
+    /* Chromium logs one "Failed to load resource … status of 404/500" per
+       intentionally mocked failure (500 search, 404 map, 404 from-object).
+       Count them separately and verify the count against expectedBad. */
+    if (/Failed to load resource: the server responded with a status of (404|500)/.test(text)) {
+      report.expectedConsoleErrors.push(label + ': ' + text);
+      return;
+    }
+    report.consoleErrors.push(label + ': ' + text);
   });
   page.on('pageerror', (err) => report.pageErrors.push(label + ': ' + String(err && err.stack || err)));
   page.on('response', (resp) => {
@@ -502,6 +500,14 @@ async function firstCardWith(page, selector) {
 /* ------------------------------------------------------------------ */
 
 async function main() {
+  /* Integration check: the deployed index.html must load the three files. */
+  try {
+    const html = await (await fetch(BASE + '/')).text();
+    check('интеграция: index.html подключает workflow-search.css, search-utils.js и ProjectSearch.jsx',
+      html.includes('workflow-search.css') && html.includes('search-utils.js') && html.includes('ProjectSearch.jsx'));
+  } catch (error) {
+    check('интеграция: index.html доступен', false, String(error).slice(0, 200));
+  }
   const browser = await chromium.launch({
     executablePath: CHROME, headless: true,
     args: ['--no-sandbox', '--disable-dev-shm-usage', '--disable-gpu']
@@ -718,7 +724,9 @@ async function main() {
   const fallbackVisible = (await fallback.count()) > 0;
   if (fallbackVisible) {
     const fbText = await fallback.innerText();
-    check('fallback-карточка: данные hit и кнопка «Открыть источник»', /Карточка по данным поиска|Краткая карточка/.test(fbText) && /₽|Цена не указана/.test(fbText) && /Открыть источник/.test(fbText), fbText.slice(0, 300).replace(/\n/g, ' | '));
+    const fbPanelText = await page.locator('.ock-modal-panel').innerText();
+    check('fallback-карточка: данные hit (цена/характеристики/why) и кнопка «Открыть источник»',
+      /Краткая карточка/.test(fbText) && /₽|Цена не указана/.test(fbText) && /Адрес/.test(fbText) && /Из чего складывается сходство/.test(fbText) && /Открыть источник/.test(fbPanelText), fbText.slice(0, 300).replace(/\n/g, ' | '));
     check('fallback-карточка: ссылка на источник корректна (http/https)', !!(await page.locator('[data-ws-fallback-source]').getAttribute('href') || '').startsWith('http'), await page.locator('[data-ws-fallback-source]').getAttribute('href'));
     await shot(page, '06-fallback-card.png');
     await page.locator('.ock-modal-panel__foot button').filter({ hasText: 'Закрыть' }).first().click();
@@ -747,9 +755,18 @@ async function main() {
   await page.waitForSelector('#ws-advanced', { timeout: 8000 });
   check('«Расширенные фильтры» раскрываются (aria-expanded=true)', (await page.locator('[data-ws-action="toggle-adv"]').getAttribute('aria-expanded')) === 'true' && (await page.locator('#ws-advanced').isVisible()));
   const advLabels = await page.locator('#ws-advanced').innerText();
-  check('расширенные фильтры: есть адрес, метро, bbox, цена/м², отклонение, этаж, стены, сегмент, даты, источник, качество, сходство',
-    ['Адрес / улица', 'Метро', 'Широта мин.', 'Цена за м² от', 'Отклонение цены', 'Этаж от', 'Тип дома / стены', 'Сегмент рынка', 'Публикация с', 'Наблюдение с', 'Источник', 'Качество не ниже', 'Минимальное сходство'].every((t) => advLabels.includes(t)), advLabels.slice(0, 200).replace(/\n/g, ' | '));
-  check('для land скрыты неприменимые поля (этаж/стены/жилая площадь)', !advLabels.includes('Этаж от') && !advLabels.includes('Жилая площадь от') && !advLabels.includes('Тип дома / стены'), 'скрытие по property_type');
+  check('расширенные фильтры (land): адрес, метро, bbox, цена/м², отклонение, даты, источник, качество, сходство',
+    ['Адрес / улица', 'Метро', 'Широта мин.', 'Цена за м² от', 'Отклонение цены', 'Публикация с', 'Наблюдение с', 'Источник', 'Качество не ниже', 'Минимальное сходство'].every((t) => advLabels.includes(t)), advLabels.slice(0, 200).replace(/\n/g, ' | '));
+  check('для land скрыты неприменимые поля (этаж/стены/жилая площадь/сегмент)', !advLabels.includes('Этаж от') && !advLabels.includes('Жилая площадь от') && !advLabels.includes('Тип дома / стены') && !advLabels.includes('Сегмент рынка'), 'скрытие по property_type');
+  // property_type=apartment → residential-only fields appear.
+  await waitSearchAfter(page, () => page.selectOption('[data-ws-filter="property_type"]', 'apartment'), (b) => b.filters && b.filters.property_type === 'apartment');
+  await page.waitForTimeout(450);
+  const advLabelsApt = await page.locator('#ws-advanced').innerText().catch(() => '');
+  check('для apartment появляются этаж/этажность, стены, сегмент, жилая площадь и кухня',
+    ['Этаж от', 'Этажность от', 'Тип дома / стены', 'Сегмент рынка', 'Жилая площадь от', 'Площадь кухни от'].every((t) => advLabelsApt.includes(t)), advLabelsApt.slice(0, 220).replace(/\n/g, ' | '));
+  await waitSearchAfter(page, () => page.click('[data-ws-action="reset"]'), (b) => b.filters && b.filters.property_type === 'land' && b.filters.city === 'Иркутск');
+  await page.waitForTimeout(450);
+  check('после сброса снова land и скрытые поля (этаж/стены/жилая площадь)', (await filterValue(page, 'property_type')) === 'land' && !(await page.locator('#ws-advanced').innerText()).includes('Этаж от'));
   // validation: min_score out of range → inline error, no request fired.
   const beforeInvalid = state.searchRequests.length;
   await page.fill('[data-ws-filter="min_score"]', '3');
@@ -1170,7 +1187,8 @@ async function main() {
 
   /* ============================== H. FINAL ASSERTIONS ========================== */
   section('H. Чистота журналов и безопасность мутаций');
-  check('нет console.error', report.consoleErrors.length === 0, JSON.stringify(report.consoleErrors.slice(0, 5)));
+  check('нет console.error (кроме ожидаемых mock 404/500)', report.consoleErrors.length === 0, JSON.stringify(report.consoleErrors.slice(0, 5)));
+  check('ожидаемые mock-ошибки в консоли соответствуют числу намеренных 404/500', report.expectedConsoleErrors.length <= state.expectedBad, JSON.stringify({ expectedBad: state.expectedBad, console: report.expectedConsoleErrors.length }));
   check('нет pageerror', report.pageErrors.length === 0, JSON.stringify(report.pageErrors.slice(0, 3)));
   const unexpectedBad = report.badResponses.length - state.expectedBad;
   check('нет неожиданных 4xx/5xx от API (ожидаемые mock: 500/404/404)', unexpectedBad === 0, JSON.stringify({ total: report.badResponses.length, expected: state.expectedBad, responses: report.badResponses.slice(0, 8) }));
