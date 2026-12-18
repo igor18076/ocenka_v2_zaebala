@@ -88,7 +88,7 @@
       {
         title: 'Готовность к отчёту',
         subtitle: 'Вычисляется по данным проекта: пункты нельзя отметить вручную в обход проверок.',
-        actions: h(P.StatusPill, { status: data.ready_for_finalize ? 'approved' : 'proposed' },
+        actions: h(P.Badge, { tone: data.ready_for_finalize ? 'success' : 'warning' },
           data.ready_for_finalize ? 'Готов к финализации' : data.percent + ' %')
       },
       h('div', { style: { display: 'grid', gap: 12 } },
@@ -130,14 +130,17 @@
     if (!state.data) return null;
     var approved = (state.data.items || []).filter(function (item) { return item.status === 'approved'; });
     approved.sort(function (a, b) { return String(b.created_at || '').localeCompare(String(a.created_at || '')); });
-    var latest = approved[0];
-    var result = (latest && latest.result) || {};
+    var currentApproved = approved.filter(function (item) { return item.revision === props.project.revision; });
+    var latest = currentApproved[0] || null;
+    var staleApproved = latest ? null : (approved[0] || null);
+    var shown = latest || staleApproved;
+    var result = (shown && shown.result) || {};
     var currency = result.currency || 'RUB';
     var approach = APPROACH_LABEL[result.approach] || APPROACH_LABEL[latest && latest.method_code] || (latest && latest.method_code) || '';
 
     var meta = [];
     if (result.value_per_m2) meta.push(U.fmtMoney(result.value_per_m2, currency) + ' / м²');
-    if (latest && latest.approved_at) meta.push('утверждён ' + U.fmtDateTime(latest.approved_at));
+    if (shown && shown.approved_at) meta.push('утверждён ' + U.fmtDateTime(shown.approved_at));
 
     return h(
       P.Card,
@@ -145,21 +148,26 @@
         title: 'Стоимость объекта',
         subtitle: latest
           ? 'Последний утверждённый расчёт текущей ревизии.'
-          : 'Показывается после утверждения расчёта.',
-        actions: latest ? h(P.Badge, { tone: 'success' }, 'Утверждён') : h(P.Badge, { tone: 'outline' }, 'Нет расчёта')
+          : (staleApproved
+              ? 'Утверждённый расчёт относится к ревизии r' + staleApproved.revision + ', текущая — r' + props.project.revision + '. Требуется новый расчёт.'
+              : 'Показывается после утверждения расчёта.'),
+        actions: latest
+          ? h(P.Badge, { tone: 'success' }, 'Утверждён')
+          : (staleApproved ? h(P.Badge, { tone: 'warning' }, 'Устарел · r' + staleApproved.revision) : h(P.Badge, { tone: 'outline' }, 'Нет расчёта'))
       },
-      latest
+      shown
         ? h('div', { style: { display: 'grid', gap: 8 } },
             h('div', { style: { fontSize: 26, fontWeight: 700, letterSpacing: '-0.02em' } },
               U.fmtMoney(result.value, currency)),
             h('div', { className: 'small muted' }, approach),
+            staleApproved ? h(P.Banner, { tone: 'warning', title: 'Расчёт устарел' }, 'Показана предыдущая утверждённая версия; она не является актуальной для текущей ревизии проекта. Выполните и утвердите новый расчёт.') : null,
             h('div', { className: 'row', style: { gap: 14, flexWrap: 'wrap' } },
               meta.map(function (text, index) {
                 return h('span', { key: index, className: 'small muted' }, text);
               })))
         : h(P.EmptyState, {
             title: 'Расчёт ещё не утверждён',
-            description: 'Выполните расчёт на вкладке «Расчёт» и утвердите его — стоимость появится здесь.'
+            text: 'Выполните расчёт на вкладке «Расчёт» и утвердите его — стоимость появится здесь.'
           })
     );
   }
@@ -322,7 +330,12 @@
         h('dt', null, 'Статус'),
         h('dd', null, h(P.StatusPill, { kind: 'project', status: project.status })),
         h('dt', null, 'Стадия'),
-        h('dd', { className: 'mono small' }, project.stage || '—'),
+        h('dd', null, ({
+          draft: 'Черновик', evidence: 'Проверка фактов', comparables: 'Подбор аналогов',
+          calculation: 'Расчёт', drafting: 'Черновик отчёта', validation: 'Проверка',
+          report_review: 'Согласование отчёта', finalizing: 'Финализация',
+          finalized: 'Финализирован', archived: 'Архив'
+        })[project.stage] || project.stage || '—'),
         h('dt', null, 'Создан'),
         h('dd', null, U.fmtDateTime(project.created_at)),
         h('dt', null, 'Обновлён'),

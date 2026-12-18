@@ -472,12 +472,12 @@
 
   var STAGE_TAB = {
     DRAFT: 'overview',
-    EVIDENCE_REVIEW: 'evidence',
+    EVIDENCE_REVIEW: 'object',
     COMPARABLE_REVIEW: 'comparables',
     CALCULATING: 'calculation',
     CALCULATION_REVIEW: 'calculation',
-    DRAFTING: 'draft',
-    VALIDATING: 'validation',
+    DRAFTING: 'reports',
+    VALIDATING: 'reports',
     REPORT_REVIEW: 'reports',
     FINALIZING: 'reports',
     FINALIZED: 'reports',
@@ -512,14 +512,14 @@
 
   var PROJECT_TABS = [
     { value: 'overview', label: 'Обзор' },
-    { value: 'documents', label: 'Документы' },
-    { value: 'evidence', label: 'Факты' },
-    { value: 'comparables', label: 'Аналоги' },
-    { value: 'calculation', label: 'Расчёт' },
-    { value: 'draft', label: 'Черновик отчёта' },
-    { value: 'validation', label: 'Проверка' },
-    { value: 'reports', label: 'Отчёты' },
-    { value: 'jobs', label: 'Задания' }
+    { value: 'object', label: 'Объект оценки' },
+    { value: 'search', label: 'Поиск аналогов' },
+    { value: 'comparables', label: 'Выбранные аналоги' },
+    { value: 'compare', label: 'Сравнение' },
+    { value: 'methods', label: 'Методики' },
+    { value: 'calculation', label: 'Расчёты' },
+    { value: 'reports', label: 'Отчёт' },
+    { value: 'history', label: 'История' }
   ];
 
   function ProjectTabs(props) {

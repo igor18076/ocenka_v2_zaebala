@@ -70,9 +70,12 @@
       setCommentError('');
       setFinalizeBanner(null);
       setFinalizeBusy(true);
+      var ackCodes = [];
+      warnings.forEach(function (f) { if (f && f.code && ackCodes.indexOf(f.code) === -1) ackCodes.push(f.code); });
       API.post('/projects/' + projectId + '/reviews/finalize', {
         expected_revision: project.revision,
-        comment: comment.trim() || undefined
+        comment: comment.trim() || undefined,
+        acknowledged_findings: warnings.length ? ackCodes : undefined
       })
         .then(function (accepted) {
           if (accepted && accepted.job_id) {
@@ -160,11 +163,15 @@
           finalizeBanner
             ? h('div', { style: { marginTop: 12 } },
                 h(Forms.ConflictPanel, {
-                  error: { conflict: finalizeBanner.status === 409 || finalizeBanner.status === 412 },
+                  error: Object.assign({}, finalizeBanner, {
+                    conflict: finalizeBanner.code === 'revision_conflict' || finalizeBanner.code === 'conflict' ||
+                      (Array.isArray(finalizeBanner.fieldErrors) && finalizeBanner.fieldErrors.some(function (f) { return f && f.code === 'revision_conflict'; }))
+                  }),
                   revision: project.revision,
                   onReload: function () { setFinalizeBanner(null); props.onProjectChange(); validationsState.reload(); }
                 }),
-                !(finalizeBanner.status === 409 || finalizeBanner.status === 412)
+                !(finalizeBanner.code === 'revision_conflict' || finalizeBanner.code === 'conflict' ||
+                  (Array.isArray(finalizeBanner.fieldErrors) && finalizeBanner.fieldErrors.some(function (f) { return f && f.code === 'revision_conflict'; })))
                   ? h(P.ProblemBanner, { error: finalizeBanner, onDismiss: function () { setFinalizeBanner(null); } })
                   : null
               )

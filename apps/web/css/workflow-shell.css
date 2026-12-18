@@ -1,0 +1,53 @@
+/* Workspace shell additions (18.12.2026): readiness/summary bar, object/report
+   wrappers. Only .wsbar-* / .wf-* classes; no global overrides. */
+
+.wsbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: stretch;
+  margin: 0 0 14px;
+}
+
+.wsbar__chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 5px 10px;
+  border: 1px solid var(--border, #d8dee8);
+  border-radius: 10px;
+  background: var(--surface, #fff);
+  color: var(--text, #17202a);
+  font-size: 12.5px;
+  line-height: 1.25;
+  max-width: 100%;
+}
+
+.wsbar__chip--button {
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  transition: border-color 120ms ease, box-shadow 120ms ease, background 120ms ease;
+}
+.wsbar__chip--button:hover { border-color: var(--accent, #2457c5); }
+.wsbar__chip--button:focus-visible { outline: 2px solid var(--accent, #2457c5); outline-offset: 2px; }
+
+.wsbar__chip--success { border-color: #b7e0c4; background: #f2fbf5; }
+.wsbar__chip--warning { border-color: #f0d49a; background: #fffaf0; }
+.wsbar__chip--info { border-color: #c5d8f5; background: #f3f8ff; }
+.wsbar__chip--neutral { background: var(--surface, #fff); }
+
+.wsbar__label { color: var(--muted, #5c6878); white-space: nowrap; }
+.wsbar__value { font-weight: 600; overflow-wrap: anywhere; }
+.wsbar__loading { padding: 8px 2px; }
+
+@media (max-width: 640px) {
+  .wsbar { gap: 6px; }
+  .wsbar__chip { font-size: 12px; min-height: 36px; padding: 5px 8px; }
+  .wsbar__label { white-space: normal; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .wsbar__chip--button { transition: none; }
+}

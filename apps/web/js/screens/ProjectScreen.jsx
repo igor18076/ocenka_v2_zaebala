@@ -16,14 +16,19 @@
 
   var TAB_SCREENS = {
     overview: 'ProjectOverview',
+    object: 'ProjectObject',
+    search: 'ProjectSearch',
     documents: 'ProjectDocuments',
     evidence: 'ProjectEvidence',
     comparables: 'ProjectComparables',
+    compare: 'ProjectCompare',
+    methods: 'ProjectMethods',
     calculation: 'ProjectCalculation',
     draft: 'ProjectDraft',
     validation: 'ProjectValidation',
-    reports: 'ProjectReports',
-    jobs: 'ProjectJobs'
+    reports: 'ProjectReport',
+    jobs: 'ProjectJobs',
+    history: 'ProjectHistory'
   };
 
   function ProjectScreen(props) {
@@ -120,6 +125,10 @@
         onReload: projectState.reload,
         onSelectStage: openTab
       }),
+      window.ProjectWorkspaceStatus
+        ? h('div', { style: { marginTop: 12 } },
+            h(window.ProjectWorkspaceStatus, { project: project, projectId: projectId, navigate: navigate }))
+        : null,
       h(
         'div',
         { style: { marginTop: 18 } },

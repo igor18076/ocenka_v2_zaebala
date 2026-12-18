@@ -278,6 +278,9 @@ for (const file of [
   'js/components/forms.jsx',
   'js/components/jobs.jsx',
   'js/components/layout.jsx',
+  'js/components/card-utils.js',
+  'js/components/object-card.jsx',
+  'js/components/workspace-status.jsx',
   'js/screens/LoginScreen.jsx',
   'js/screens/ProjectsScreen.jsx',
   'js/screens/ProjectScreen.jsx',
@@ -285,15 +288,24 @@ for (const file of [
   'js/screens/ProjectDocuments.jsx',
   'js/screens/ProjectEvidence.jsx',
   'js/screens/ProjectComparables.jsx',
+  'js/screens/compare-utils.js',
+  'js/screens/ProjectCompare.jsx',
+  'js/screens/search-utils.js',
+  'js/screens/ProjectSearch.jsx',
+  'js/screens/methods-common.js',
+  'js/screens/ProjectMethods.jsx',
   'js/screens/ProjectCalculation.jsx',
   'js/screens/ProjectDraft.jsx',
   'js/screens/ProjectValidation.jsx',
   'js/screens/ProjectReports.jsx',
   'js/screens/ProjectJobs.jsx',
+  'js/screens/ProjectObject.jsx',
+  'js/screens/ProjectReport.jsx',
+  'js/screens/ProjectHistory.jsx',
   'js/screens/AdminScreen.jsx',
   'js/screens/AuditScreen.jsx'
 ]) {
-  run(file, true);
+  run(file, !file.endsWith('.js'));
 }
 
 /* ---------------------------- fixtures ------------------------------ */
@@ -804,10 +816,10 @@ async function renderInto(element, label, expect) {
     const view = mountAppShell(h(windowStub.ProjectScreen, { route, navigate: captureNavigate }), route);
     await flush(120);
     const before = navigateCalls.length;
-    clickButton('Документы');
+    clickButton('Объект оценки');
     await flush(40);
     expect(navigateCalls.length > before, 'клик по вкладке не вызвал navigate');
-    expect(navigateCalls[navigateCalls.length - 1].indexOf('/documents') !== -1, 'navigate не содержит /documents: ' + navigateCalls[navigateCalls.length - 1]);
+    expect(navigateCalls[navigateCalls.length - 1].indexOf('/object') !== -1, 'navigate не содержит /object: ' + navigateCalls[navigateCalls.length - 1]);
     view.unmount();
   });
 
