@@ -26,7 +26,7 @@ const cardCHTimeout = 150 * time.Millisecond
 // превышении карточка возвращается без дублей и с пометкой в warnings.
 // Быстрый индексный запрос (два скана по 40 записей) прогрето ~1 мс;
 // 150 мс — запас на холодный HDD/нагрузку backfill.
-const cardDuplicateTimeout = 300 * time.Millisecond
+const cardDuplicateTimeout = 150 * time.Millisecond
 
 // cardDuplicateExact / cardDuplicateNear — пул кандидатов в дубли:
 // 8 с ровно той же площадью (по близости цены) + по 4 ближайших ниже/выше.
@@ -41,6 +41,11 @@ const cardDuplicateTimeout = 300 * time.Millisecond
 const (
 	cardDuplicateExact = 8
 	cardDuplicateNear  = 4
+	// cardDuplicateExactScan — сколько exact-area строк прочитать по индексу до
+	// сортировки по цене. Защита от массовых площадей (Домодедово 600 м² — 4272
+	// объявления): без ограничения сортировались все, и запрос не укладывался
+	// в 150 мс. С 40 строками — выборка ограничена, а цена всё ещё ранжируется.
+	cardDuplicateExactScan = 40
 )
 
 // parseBoolQuery разбирает булев query-флаг (include_ch=1|true|yes|on).
@@ -275,9 +280,10 @@ func (a *API) objectCardDuplicates(ctx context.Context, listing objectcard.Listi
 		TargetPrice:      latest.Price,
 		ExactLimit:       cardDuplicateExact,
 		NearLimit:        cardDuplicateNear,
+		ExactScanLimit:   cardDuplicateExactScan,
 	})
 	if err != nil {
-		return nil, false, "Потенциальные дубли: индексный запрос кандидатов не уложился в лимит 300 мс или завершился ошибкой — список пуст."
+		return nil, false, "Потенциальные дубли: индексный запрос кандидатов не уложился в лимит 150 мс или завершился ошибкой — список пуст."
 	}
 	return cands, true, ""
 }

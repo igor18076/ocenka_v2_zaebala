@@ -170,6 +170,7 @@ type ObjectCardDuplicateQuery struct {
 	TargetPrice      *string // для ранжирования exact-area кандидатов по близости цены
 	ExactLimit       int     // сколько кандидатов с ровно той же площадью (сортировка по |price-target|)
 	NearLimit        int     // сколько ближайших по площади ниже и выше (по отдельности)
+	ExactScanLimit   int     // сколько exact-area строк прочитать до сортировки по цене (защита от 4000+ строк)
 }
 
 // ObjectCardDuplicateCandidates возвращает ограниченный набор кандидатов для
@@ -181,16 +182,24 @@ type ObjectCardDuplicateQuery struct {
 //   - просто два ближайших LIMIT 40+40 — 0,9 мс прогрето, но при >40
 //     объявлениях с ровно той же площадью (Усть-Илимск, 79 м²: 79 записей)
 //     выдавал произвольные 40 и мог пропустить дубль по адресу;
-//   - точная площадь (= target) — индексное равенство: 36–79 строк в
-//     проверенных городах; сортировка по близости цены выбирает релевантные,
-//     плюс по 8 ближайших площадей ниже/выше из окна ±10%.
+//   - точная площадь (= target) — индексное равенство: у квартир 36–79 строк,
+//     сортировка по близости цены выбирает релевантные, плюс ближайшие
+//     площади ниже/выше из окна ±10%.
 //
-// Итог: ≤16 кандидатов (8 exact + 4 + 4). Замер на 20 свежих объявлениях:
-// пул 24+8+8 (≤40 PK-lookups) давал p50 785 мс / p95 2730 мс / 14 из 20 дольше
-// 150 мс (random IO на HDD при backfill); пул 8+4+4 — p50 1 мс / p95 9 мс,
-// 0 из 20 дольше 150 мс. В API жёсткий таймаут 150 мс: при превышении
-// duplicates=[] + warning. Точный адрес, координаты, комнаты, этаж и цена
-// считаются в Go (objectcard.RankDuplicates).
+// Точная площадь бывает очень массовой: Домодедово 600 м² (земля) — 4272
+// объявления, Севастополь 800 м² — 1792. Сортировка всех их по цене читала
+// тысячи строк и не укладывалась в 150 мс. Поэтому exact-ветка сначала берёт
+// ограниченную выборку по индексу (ExactScanLimit=40, без сортировки), затем
+// сортирует её по близости цены и оставляет ExactLimit=8. На Усть-Илимске
+// (79 м²) эта выборка даёт 8 дублей по адресу «Карла Маркса, 59».
+//
+// Итог: ≤16 кандидатов (8 exact из выборки 40 + 4 ниже + 4 выше). Замер на
+// 20 свежих объявлениях (random IO при backfill): exact24+near8 — p50 138 мс /
+// p95 231 мс (10/20 >150 мс); exact8+near4 — p50 0–1 мс / p95 1–9 мс
+// (0/20 >150 мс). Итоговая карточка на 20 свежих объявлениях: p50 39 мс /
+// p95 138 мс, дубли-таймаут 1/20. В API жёсткий таймаут 150 мс: при
+// превышении duplicates=[] + warning. Точный адрес, координаты, комнаты,
+// этаж и цена считаются в Go (objectcard.RankDuplicates).
 func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardDuplicateQuery) ([]objectcard.DuplicateCandidate, error) {
 	if q.AreaM2 <= 0 {
 		return nil, nil
@@ -203,6 +212,12 @@ func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardD
 	}
 	if q.NearLimit < 0 || q.NearLimit > 20 {
 		q.NearLimit = 4
+	}
+	if q.ExactScanLimit <= 0 || q.ExactScanLimit > 100 {
+		q.ExactScanLimit = 40
+	}
+	if q.ExactScanLimit < q.ExactLimit {
+		q.ExactScanLimit = q.ExactLimit
 	}
 	lo := q.AreaM2 - q.ToleranceM2
 	if lo < 0 {
@@ -220,12 +235,16 @@ func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardD
 	rows, err := s.pool.Query(ctx, `
 		WITH cand AS (
 			(SELECT l.id, l.source_id, l.avitoid, l.current_version_id, l.is_actual
-			 FROM ads_listings l
-			 WHERE l.current_city = $1
-			   AND l.current_property_type = $2
-			   AND l.current_deal_type = $3
-			   AND l.current_area_m2 = $4::numeric
-			   AND l.id <> $6::uuid
+			 FROM (
+			   SELECT l2.id, l2.source_id, l2.avitoid, l2.current_version_id, l2.is_actual, l2.current_price
+			   FROM ads_listings l2
+			   WHERE l2.current_city = $1
+			     AND l2.current_property_type = $2
+			     AND l2.current_deal_type = $3
+			     AND l2.current_area_m2 = $4::numeric
+			     AND l2.id <> $6::uuid
+			   LIMIT $11
+			 ) l
 			 ORDER BY abs(COALESCE(l.current_price, $9::numeric) - $9::numeric) NULLS LAST, l.id
 			 LIMIT $7)
 			UNION ALL
@@ -257,7 +276,7 @@ func (s *Store) ObjectCardDuplicateCandidates(ctx context.Context, q ObjectCardD
 		FROM cand
 		JOIN ads_sources s ON s.source_id = cand.source_id
 		JOIN ads_versions v ON v.id = cand.current_version_id`,
-		q.City, q.PropertyType, q.DealType, areaS, loS, q.ExcludeListingID, q.ExactLimit, hiS, priceArg, q.NearLimit)
+		q.City, q.PropertyType, q.DealType, areaS, loS, q.ExcludeListingID, q.ExactLimit, hiS, priceArg, q.NearLimit, q.ExactScanLimit)
 	if err != nil {
 		return nil, fmt.Errorf("object card duplicate candidates: %w", err)
 	}

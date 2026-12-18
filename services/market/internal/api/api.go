@@ -103,8 +103,8 @@ func (a *API) routes() []routeSpec {
 		{"GET", "/internal/v1/imports/{id}/errors", read(a.handleImportErrors)},
 		{"GET", "/internal/v1/imports/{id}/manifest", read(a.handleImportManifest)},
 
-	{"POST", "/internal/v1/search", read(a.handleSearch)},
-	{"POST", "/internal/v1/search/map", read(a.handleSearchMap)},
+		{"POST", "/internal/v1/search", read(a.handleSearch)},
+		{"POST", "/internal/v1/search/map", read(a.handleSearchMap)},
 		{"POST", "/internal/v1/analytics", read(a.handleAnalytics)},
 		{"POST", "/internal/v1/analytics/export", read(a.handleAnalyticsExport)},
 		{"POST", "/internal/v1/analytics/districts", read(a.handleDistrictRanges)},
