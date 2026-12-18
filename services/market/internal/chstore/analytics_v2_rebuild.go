@@ -321,6 +321,114 @@ func (s *Store) RebuildLifecycleV2(ctx context.Context, scopeKey string) (int64,
 	return n, nil
 }
 
+// currentV2SQL — агрегированная текущая витрина из listings_latest.
+const currentV2SQL = `
+INSERT INTO market.analytics_current_v2
+(scope_key, domain, observed_month, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, price_unit, currency,
+ listings, priced, area_valid, rooms_known, year_built_known, walls_known, condition_known,
+ price_sample, unit_price_sample, price_sum, price_n, unit_price_sum, unit_price_n, area_sum, area_n,
+ median_price, p10_price, p25_price, p75_price, p90_price,
+ median_unit_price, p10_unit_price, p25_unit_price, p75_unit_price, p90_unit_price,
+ first_observed_at, last_observed_at, rebuilt_at)
+SELECT scope_key, domain, toStartOfMonth(observed_at) AS observed_month, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, price_unit, currency,
+ toInt64(count()) AS listings,
+ toInt64(countIf(price_valid = 1)) AS priced,
+ toInt64(countIf(area_m2 IS NOT NULL AND area_m2 > 0)) AS area_valid,
+ toInt64(countIf(rooms IS NOT NULL)) AS rooms_known,
+ toInt64(countIf(year_built IS NOT NULL)) AS year_built_known,
+ toInt64(countIf(wall_material != '')) AS walls_known,
+ toInt64(countIf(condition != '')) AS condition_known,
+ toInt64(countIf(price_valid = 1)) AS price_sample,
+ toInt64(countIf(unit_price_clean = 1)) AS unit_price_sample,
+ sumIf(ifNull(price, 0), price_valid = 1) AS price_sum,
+ toInt64(countIf(price_valid = 1)) AS price_n,
+ sumIf(ifNull(unit_price, 0), unit_price_clean = 1) AS unit_price_sum,
+ toInt64(countIf(unit_price_clean = 1)) AS unit_price_n,
+ sum(ifNull(area_m2, 0)) AS area_sum,
+ toInt64(countIf(area_m2 IS NOT NULL)) AS area_n,
+ quantileTDigestStateIf(0.5)(ifNull(price, 0), price_valid = 1) AS median_price,
+ quantileTDigestStateIf(0.1)(ifNull(price, 0), price_valid = 1) AS p10_price,
+ quantileTDigestStateIf(0.25)(ifNull(price, 0), price_valid = 1) AS p25_price,
+ quantileTDigestStateIf(0.75)(ifNull(price, 0), price_valid = 1) AS p75_price,
+ quantileTDigestStateIf(0.9)(ifNull(price, 0), price_valid = 1) AS p90_price,
+ quantileTDigestStateIf(0.5)(ifNull(unit_price, 0), unit_price_clean = 1) AS median_unit_price,
+ quantileTDigestStateIf(0.1)(ifNull(unit_price, 0), unit_price_clean = 1) AS p10_unit_price,
+ quantileTDigestStateIf(0.25)(ifNull(unit_price, 0), unit_price_clean = 1) AS p25_unit_price,
+ quantileTDigestStateIf(0.75)(ifNull(unit_price, 0), unit_price_clean = 1) AS p75_unit_price,
+ quantileTDigestStateIf(0.9)(ifNull(unit_price, 0), unit_price_clean = 1) AS p90_unit_price,
+ min(observed_at) AS first_observed_at,
+ max(observed_at) AS last_observed_at,
+ now64(3) AS rebuilt_at
+FROM market.listings_latest FINAL
+WHERE scope_key = ?
+GROUP BY scope_key, domain, observed_month, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, price_unit, currency
+SETTINGS max_memory_usage = 26843545600, max_execution_time = 300
+`
+
+// RebuildCurrentV2 пересобирает агрегированную текущую витрину v2.
+func (s *Store) RebuildCurrentV2(ctx context.Context, scopeKey string) (int64, error) {
+	if scopeKey == "" {
+		scopeKey = "system"
+	}
+	if err := s.conn.Exec(ctx, currentV2SQL, scopeKey); err != nil {
+		return 0, fmt.Errorf("rebuild analytics_current_v2: %w", err)
+	}
+	var n int64
+	if err := s.conn.QueryRow(ctx, `SELECT toInt64(count()) FROM market.analytics_current_v2 FINAL WHERE scope_key = ?`, scopeKey).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
+const countsV2SQL = `
+INSERT INTO market.analytics_monthly_counts_v2
+(scope_key, domain, month, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, currency, versions, listings, rebuilt_at)
+SELECT scope_key, domain, toDate(?) AS month, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, currency_norm,
+ toInt64(count()) AS versions, toInt64(uniqExact(listing_id)) AS listings, now64(3) AS rebuilt_at
+FROM (
+	SELECT listing_id, observed_at, scope_key, domain, region_id, region_code, city_id, city, district,
+		property_type, source_code, is_active, currency_norm, quality_flags,
+		` + v2AttrsSQL + `,
+		` + v2DerivedSQL + `
+	FROM (
+		SELECT listing_id, observed_at, scope_key, domain, region_id, region_code, city_id, city, district,
+			property_type, deal_type, source_code, is_active, quality_flags, attributes,
+			replaceRegexpAll(toString(currency), '\\x00', '') AS currency_norm
+		FROM market.listings_history FINAL
+		WHERE scope_key = ? AND observed_at >= ? AND observed_at < ?
+		ORDER BY observation_id, observed_at DESC, ingested_at DESC
+		LIMIT 1 BY observation_id
+	)
+)
+GROUP BY scope_key, domain, region_id, region_code, city_id, city, district, property_type,
+ deal_bucket, rent_period, market_segment, source_code, is_active, currency_norm
+SETTINGS max_memory_usage = 26843545600, max_execution_time = 300
+`
+
+// RebuildMonthlyCountsV2 пересобирает счётчики всех версий/объявлений за месяц
+// (включая строки без цены/площади, которые не попадают в clean-витрину).
+func (s *Store) RebuildMonthlyCountsV2(ctx context.Context, scopeKey string, month time.Time) (int64, error) {
+	if scopeKey == "" {
+		scopeKey = "system"
+	}
+	monthStart := time.Date(month.Year(), month.Month(), 1, 0, 0, 0, 0, time.UTC)
+	monthEnd := monthStart.AddDate(0, 1, 0)
+	if err := s.conn.Exec(ctx, countsV2SQL, monthStart.Format("2006-01-02"), scopeKey, monthStart, monthEnd); err != nil {
+		return 0, fmt.Errorf("rebuild analytics_monthly_counts_v2 %s: %w", monthStart.Format("2006-01"), err)
+	}
+	var n int64
+	if err := s.conn.QueryRow(ctx, `SELECT toInt64(count()) FROM market.analytics_monthly_counts_v2 FINAL WHERE scope_key = ? AND month = toDate(?)`,
+		scopeKey, monthStart.Format("2006-01-02")).Scan(&n); err != nil {
+		return 0, err
+	}
+	return n, nil
+}
+
 // RebuildAnalyticsV2 пересобирает все три витрины v2.
 func (s *Store) RebuildAnalyticsV2(ctx context.Context, scopeKey string, months []time.Time, logf func(string, ...any)) error {
 	if scopeKey == "" {
@@ -336,7 +444,11 @@ func (s *Store) RebuildAnalyticsV2(ctx context.Context, scopeKey string, months 
 		if err != nil {
 			return err
 		}
-		logf("analytics v2 month rebuilt", "month", m.Format("2006-01"), "rows", n, "took", time.Since(st).String())
+		cnt, err := s.RebuildMonthlyCountsV2(ctx, scopeKey, m)
+		if err != nil {
+			return err
+		}
+		logf("analytics v2 month rebuilt", "month", m.Format("2006-01"), "rows", n, "count_rows", cnt, "took", time.Since(st).String())
 	}
 	st := time.Now()
 	nLatest, err := s.RebuildLatestV2(ctx, scopeKey)
@@ -350,6 +462,12 @@ func (s *Store) RebuildAnalyticsV2(ctx context.Context, scopeKey string, months 
 		return err
 	}
 	logf("analytics v2 lifecycle rebuilt", "rows", nLife, "took", time.Since(st).String())
+	st = time.Now()
+	nCur, err := s.RebuildCurrentV2(ctx, scopeKey)
+	if err != nil {
+		return err
+	}
+	logf("analytics v2 current summary rebuilt", "rows", nCur, "took", time.Since(st).String())
 	logf("analytics v2 rebuild finished", "months", len(months), "took", time.Since(started).String())
 	return nil
 }

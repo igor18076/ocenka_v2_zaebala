@@ -1021,6 +1021,111 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/MarketAnalyticsResponse' }
 
+  /market/analytics/v2/meta:
+    post:
+      tags: [market]
+      summary: Справочники фильтров и покрытие аналитики v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Справочники и покрытие }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/overview:
+    post:
+      tags: [market]
+      summary: Обзор рынка v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Обзор рынка }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/trends:
+    post:
+      tags: [market]
+      summary: Динамика цен v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Динамика }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/compare:
+    post:
+      tags: [market]
+      summary: Сравнение территорий v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Сравнение территорий }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/geo:
+    post:
+      tags: [market]
+      summary: Геоаналитика v2 (H3-агрегаты)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: H3-агрегаты }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/liquidity:
+    post:
+      tags: [market]
+      summary: Ликвидность v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Ликвидность }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/quality:
+    post:
+      tags: [market]
+      summary: Качество данных v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Качество данных }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /market/analytics/v2/export:
+    post:
+      tags: [market]
+      summary: CSV-экспорт подраздела аналитики v2
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: CSV-файл }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
   /projects/{id}/comparables/search:
     parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
     post:

@@ -59,17 +59,17 @@ type v2FilterDTO struct {
 }
 
 type v2Request struct {
-	Scope       string                   `json:"scope"`
-	Domain      string                   `json:"domain"`
-	Filters     v2FilterDTO              `json:"filters"`
-	AsOf        string                   `json:"as_of"`
-	Granularity string                   `json:"granularity"`
-	GroupBy     string                   `json:"group_by"`
-	Limit       int                      `json:"limit"`
-	Offset      int                      `json:"offset"`
-	Zoom        int                      `json:"zoom"`
+	Scope       string                    `json:"scope"`
+	Domain      string                    `json:"domain"`
+	Filters     v2FilterDTO               `json:"filters"`
+	AsOf        string                    `json:"as_of"`
+	Granularity string                    `json:"granularity"`
+	GroupBy     string                    `json:"group_by"`
+	Limit       int                       `json:"limit"`
+	Offset      int                       `json:"offset"`
+	Zoom        int                       `json:"zoom"`
 	Territories []chstore.V2TerritorySpec `json:"territories"`
-	Kind        string                   `json:"kind"`
+	Kind        string                    `json:"kind"`
 }
 
 func parseV2Time(s string, endOfDay bool) (*time.Time, error) {
@@ -227,16 +227,16 @@ type v2Backfill struct {
 }
 
 type v2Coverage struct {
-	PeriodFrom            string   `json:"period_from,omitempty"`
-	PeriodTo              string   `json:"period_to,omitempty"`
-	Months                int64    `json:"months"`
-	BackfillProgress      float64  `json:"backfill_progress_percent"`
-	LatestObservedAt      string   `json:"latest_observed_at,omitempty"`
-	LatestRebuiltAt       string   `json:"latest_rebuilt_at,omitempty"`
-	MartRebuiltAt         string   `json:"mart_rebuilt_at,omitempty"`
-	LifecycleRebuiltAt    string   `json:"lifecycle_rebuilt_at,omitempty"`
-	Complete              bool     `json:"complete"`
-	Warnings              []string `json:"warnings"`
+	PeriodFrom         string   `json:"period_from,omitempty"`
+	PeriodTo           string   `json:"period_to,omitempty"`
+	Months             int64    `json:"months"`
+	BackfillProgress   float64  `json:"backfill_progress_percent"`
+	LatestObservedAt   string   `json:"latest_observed_at,omitempty"`
+	LatestRebuiltAt    string   `json:"latest_rebuilt_at,omitempty"`
+	MartRebuiltAt      string   `json:"mart_rebuilt_at,omitempty"`
+	LifecycleRebuiltAt string   `json:"lifecycle_rebuilt_at,omitempty"`
+	Complete           bool     `json:"complete"`
+	Warnings           []string `json:"warnings"`
 }
 
 func (a *API) v2BackfillInfo(ctx context.Context) v2Backfill {
@@ -330,11 +330,11 @@ func v2Bad(w http.ResponseWriter, r *http.Request, err error) {
 
 type v2MetaResponse struct {
 	chstore.V2MetaCore
-	AlgorithmVersion string      `json:"algorithm_version"`
-	GeneratedAt      string      `json:"generated_at"`
-	Backfill         v2Backfill  `json:"backfill"`
-	Coverage         v2Coverage  `json:"coverage"`
-	Warnings         []string    `json:"warnings"`
+	AlgorithmVersion string     `json:"algorithm_version"`
+	GeneratedAt      string     `json:"generated_at"`
+	Backfill         v2Backfill `json:"backfill"`
+	Coverage         v2Coverage `json:"coverage"`
+	Warnings         []string   `json:"warnings"`
 }
 
 func (a *API) handleAnalyticsV2Meta(w http.ResponseWriter, r *http.Request) {
@@ -383,7 +383,12 @@ func (a *API) handleAnalyticsV2Overview(w http.ResponseWriter, r *http.Request) 
 	}
 	ctx, cancel := a.queryContext(r)
 	defer cancel()
-	core, err := a.CH.V2Overview(ctx, f)
+	var core chstore.V2OverviewCore
+	if chstore.V2CanUseSummary(f) {
+		core, err = a.CH.V2OverviewSummary(ctx, f)
+	} else {
+		core, err = a.CH.V2Overview(ctx, f)
+	}
 	if err != nil {
 		writeErr(w, r, err)
 		return
@@ -595,6 +600,7 @@ func (a *API) handleAnalyticsV2Quality(w http.ResponseWriter, r *http.Request) {
 		if core.WallsKnown == 0 || core.ConditionKnown == 0 {
 			warns = append(warns, "Стены/состояние не заполнены в источнике — соответствующие срезы недоступны; не подменяются предположениями.")
 		}
+		warns = append(warns, "Актуальность (is_active) в ClickHouse не подтверждает снятие объявления: историческая фактическая актуальность из PG ads_actual_checks в витрины v2 не протянута; фильтр актуальности носит справочный характер.")
 		if core.PriceAnomaly+core.PricePPMAnomaly+core.AreaAnomaly+core.RoomsAnomaly+core.IQROutliers > 0 {
 			warns = append(warns, fmt.Sprintf("Аномалии: правило-флаги %d, IQR-выбросы %d — исключены из ценовых агрегатов, исходные данные сохранены.", core.PriceAnomaly+core.PricePPMAnomaly+core.AreaAnomaly+core.RoomsAnomaly, core.IQROutliers))
 		}

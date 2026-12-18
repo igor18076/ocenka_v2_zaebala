@@ -1,6 +1,10 @@
 /* =====================================================================
-   Market analytics (legacy MKT-10/MKT-11): KPI, диапазоны по районам,
-   экспорт CSV. Данные — market service через BFF (/api/v1/market/...).
+   Market analytics v2 — screen orchestration.
+
+   Six sections (overview / geo / trends / compare / liquidity / quality)
+   over POST /api/v1/market/analytics/v2/*. State lives in the hash query
+   so tabs and filters survive reload and browser Back/Forward.
+   Attached as window.AnalyticsScreen.
    ===================================================================== */
 (function () {
   'use strict';
@@ -10,357 +14,733 @@
   var Forms = window.Forms;
   var AppStore = window.AppStore;
   var U = window.U;
+  var Core = window.AnalyticsCore;
+  var Filters = window.AnalyticsFilters;
+  var Sections = window.AnalyticsSections;
 
   function h() {
     return React.createElement.apply(null, arguments);
   }
 
-  function fmtMoney(value) {
-    if (value === null || value === undefined || value === '') return '—';
-    var text = String(value);
-    var negative = text.charAt(0) === '-';
-    if (negative) text = text.slice(1);
-    var parts = text.split('.');
-    var whole = parts[0].replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
-    var fraction = parts[1] ? ',' + parts[1] : '';
-    return (negative ? '−' : '') + whole + fraction;
+  function tabLabel(tab) {
+    for (var i = 0; i < Core.TABS.length; i += 1) {
+      if (Core.TABS[i].value === tab) return Core.TABS[i].label;
+    }
+    return 'Аналитика рынка';
   }
 
-  function fmtInt(value) {
-    if (value === null || value === undefined) return '—';
-    return String(value).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+  /* ---- module-level response cache ----
+     The app's hash router remounts the screen on every query change
+     (RenderBoundary is keyed by route.href), so a component-local cache
+     would be lost on tab/filter navigation. The cache is namespaced by
+     user + active organization, bounded, and cleared by «Обновить».
+     TTL is intentionally short (2 min) — the backend has its own 30–60 s
+     cache and the user can always force a refresh. */
+  var CACHE_TTL_MS = 120000;
+  var metaCache = {};
+  var depMetaCache = {};
+  var dataCache = {};
+
+  function cacheFresh(entry) {
+    return !!(entry && (Date.now() - entry.at) < CACHE_TTL_MS);
   }
 
-  function AnalyticsScreen() {
-    var state = AppStore.useAppStore();
-    var [summary, setSummary] = React.useState(null);
-    var [districts, setDistricts] = React.useState([]);
-    var [series, setSeries] = React.useState(null);
-    var [dimension, setDimension] = React.useState('walls');
-    var [dimensionData, setDimensionData] = React.useState(null);
-    var [currency, setCurrency] = React.useState('');
-    var [loading, setLoading] = React.useState(true);
-    var [error, setError] = React.useState(null);
-    var [exporting, setExporting] = React.useState(false);
-    var [tick, setTick] = React.useState(0);
-    var [dealType, setDealType] = React.useState('');
-    var [propertyType, setPropertyType] = React.useState('');
-    var [period, setPeriod] = React.useState('');
-    var [currencyFilter, setCurrencyFilter] = React.useState('');
+  function clearAnalyticsCaches() {
+    metaCache = {};
+    depMetaCache = {};
+    dataCache = {};
+  }
 
+  function putDataCache(key, data) {
+    dataCache[key] = { data: data, at: Date.now() };
+    var keys = Object.keys(dataCache);
+    if (keys.length > 48) {
+      keys.sort(function (a, b) { return dataCache[a].at - dataCache[b].at; });
+      var remove = keys.length - 32;
+      for (var i = 0; i < remove; i += 1) delete dataCache[keys[i]];
+    }
+  }
+
+  function AnalyticsScreen(props) {
+    var route = props.route || {};
+    var navigate = props.navigate;
+    var query = route.query || {};
+    var appState = AppStore.useAppStore();
+    var canRead = AppStore.can('market.read');
     Forms.useTitle('Аналитика рынка');
 
-    var canRead = AppStore.can('market.read');
+    /* ---- URL state ---- */
+    var view = Core.parseView(query);
+    var committed = view.filters;
+    var committedKey = JSON.stringify(committed);
+    var tab = view.tab;
+    var tabName = tabLabel(tab);
+    var meState = appState && appState.me ? appState.me : null;
+    var cacheNs = (meState && meState.user && meState.user.id ? meState.user.id : 'anon') + '|' +
+      (meState && meState.active_organization && meState.active_organization.id ? meState.active_organization.id : 'org');
+
+    var draftState = React.useState(function () { return Object.assign({}, committed); });
+    var draft = draftState[0];
+    var setDraft = draftState[1];
+
+    React.useEffect(function () {
+      setDraft(function (previous) {
+        return JSON.stringify(previous) === committedKey ? previous : Object.assign({}, committed);
+      });
+      /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [committedKey]);
+
+    /* ---- refs ---- */
+    var exportAbortRef = React.useRef(null);
+
+    /* ---- meta (option lists + dates) ---- */
+    var metaState = React.useState(null);
+    var meta = metaState[0];
+    var setMeta = metaState[1];
+    var metaErrorState = React.useState(null);
+    var metaError = metaErrorState[0];
+    var setMetaError = metaErrorState[1];
+    var metaReadyState = React.useState(false);
+    var metaReady = metaReadyState[0];
+    var setMetaReady = metaReadyState[1];
+    var metaTickState = React.useState(0);
+    var metaTick = metaTickState[0];
+    var setMetaTick = metaTickState[1];
 
     React.useEffect(function () {
       if (!canRead) {
-        setLoading(false);
+        setMetaReady(true);
+        return undefined;
+      }
+      var cacheKey = cacheNs + '|meta';
+      var cachedEntry = metaCache[cacheKey];
+      if (cacheFresh(cachedEntry)) {
+        setMeta(cachedEntry.data);
+        setMetaError(null);
+        setMetaReady(true);
         return undefined;
       }
       var controller = new AbortController();
-      setLoading(true);
-      setError(null);
-      var body = { domain: 'real_estate' };
-      if (dealType) body.filters = Object.assign({}, body.filters, { deal_type: dealType });
-      if (propertyType) body.filters = Object.assign({}, body.filters, { property_type: propertyType });
-      if (period) {
-        var from = new Date();
-        from.setMonth(from.getMonth() - Number(period));
-        body.filters = Object.assign({}, body.filters, { observed_from: from.toISOString().slice(0, 10) });
-      }
-      // KPI считаем по витрине (быстро на миллионах строк); если фильтры
-      // «тонкие» (цена/площадь/гео), витрина ответит 422 — тогда история.
-      var summaryRequest = API.post('/market/analytics/aggregated', body, { signal: controller.signal })
-        .catch(function (aggError) {
-          if (aggError.status === 422) {
-            return API.post('/market/analytics', body, { signal: controller.signal });
-          }
-          throw aggError;
+      var alive = true;
+      setMetaReady(false);
+      setMetaError(null);
+      API.post(Core.API_PREFIX + '/meta', Core.buildMetaRequest('', ''), {
+        signal: controller.signal,
+        timeoutMs: 30000
+      })
+        .then(function (result) {
+          if (!alive) return;
+          metaCache[cacheKey] = { data: result || null, at: Date.now() };
+          setMeta(result || null);
+        })
+        .catch(function (error) {
+          if (!alive || API.isAbort(error)) return;
+          setMeta(null);
+          setMetaError(error);
+        })
+        .then(function () {
+          if (!alive) return;
+          setMetaReady(true);
         });
-      Promise.all([
-        summaryRequest,
-        API.post('/market/analytics/districts', body, { signal: controller.signal }),
-        API.post('/market/analytics/series', body, { signal: controller.signal }).catch(function () { return null; })
-      ])
-        .then(function (results) {
-          setSummary(results[0] || null);
-          setSeries(results[2] || null);
-          setDistricts((results[1] && results[1].items) || []);
-          setCurrency((results[1] && results[1].currency) || '');
+      return function () {
+        alive = false;
+        controller.abort();
+      };
+    }, [canRead, metaTick, cacheNs]);
+
+    /* ---- dependent city/district options (meta supports region_code/city) ---- */
+    var depKey = String(draft.region_code || '') + '|' + String(draft.city || '');
+    var depStateResult = React.useState({ key: '', data: null, loading: false, error: null });
+    var depState = depStateResult[0];
+    var setDepState = depStateResult[1];
+    var regionCitiesState = React.useState({ key: '', data: null });
+    var regionCities = regionCitiesState[0];
+    var setRegionCities = regionCitiesState[1];
+
+    /* Region-level meta keeps the full city list available while a city is
+       selected; the region+city request below only narrows districts. */
+    React.useEffect(function () {
+      if (!canRead || !metaReady || !draft.region_code || !draft.city) {
+        setRegionCities(function (previous) {
+          return previous.key === '' && previous.data === null ? previous : { key: '', data: null };
+        });
+        return undefined;
+      }
+      var cacheKey = cacheNs + '|dep|' + draft.region_code + '|';
+      var cachedEntry = depMetaCache[cacheKey];
+      if (cacheFresh(cachedEntry)) {
+        setRegionCities({ key: draft.region_code, data: cachedEntry.data });
+        return undefined;
+      }
+      var controller = new AbortController();
+      var alive = true;
+      API.post(Core.API_PREFIX + '/meta', Core.buildMetaRequest(draft.region_code, ''), {
+        signal: controller.signal,
+        timeoutMs: 20000
+      })
+        .then(function (result) {
+          if (!alive) return;
+          depMetaCache[cacheKey] = { data: result, at: Date.now() };
+          setRegionCities({ key: draft.region_code, data: result });
         })
-        .catch(function (loadError) {
-          if (API.isAbort(loadError)) return;
-          setError(loadError);
+        .catch(function () {
+          if (!alive) return;
+          setRegionCities({ key: draft.region_code, data: null });
+        });
+      return function () {
+        alive = false;
+        controller.abort();
+      };
+    }, [canRead, metaReady, draft.region_code, draft.city, metaTick, cacheNs]);
+
+    React.useEffect(function () {
+      if (!canRead || !metaReady) return undefined;
+      if (!draft.region_code && !draft.city) {
+        setDepState(function (previous) {
+          if (previous.key === depKey && previous.data === meta && !previous.loading && !previous.error) return previous;
+          return { key: depKey, data: meta, loading: false, error: null };
+        });
+        return undefined;
+      }
+      var cacheKey = cacheNs + '|dep|' + depKey;
+      var cachedEntry = depMetaCache[cacheKey];
+      if (cacheFresh(cachedEntry)) {
+        setDepState({ key: depKey, data: cachedEntry.data, loading: false, error: null });
+        return undefined;
+      }
+      var controller = new AbortController();
+      var alive = true;
+      setDepState(function (previous) {
+        return { key: depKey, data: previous.key === depKey ? previous.data : null, loading: true, error: null };
+      });
+      var timer = window.setTimeout(function () {
+        API.post(Core.API_PREFIX + '/meta', Core.buildMetaRequest(draft.region_code, draft.city), {
+          signal: controller.signal,
+          timeoutMs: 20000
         })
-        .then(function () { if (!controller.signal.aborted) setLoading(false); });
-      return function () { controller.abort(); };
-    }, [canRead, tick]);
+          .then(function (result) {
+            if (!alive) return;
+            depMetaCache[cacheKey] = { data: result, at: Date.now() };
+            setDepState({ key: depKey, data: result, loading: false, error: null });
+          })
+          .catch(function (error) {
+            if (!alive || API.isAbort(error)) return;
+            setDepState({ key: depKey, data: null, loading: false, error: error });
+          });
+      }, 180);
+      return function () {
+        alive = false;
+        window.clearTimeout(timer);
+        controller.abort();
+      };
+    }, [canRead, metaReady, draft.region_code, draft.city, metaTick, depKey, meta, cacheNs]);
+
+    /* ---- compare config + page ---- */
+    var compareBaseObj = Core.compareBase(committed, meta, view);
+    var compareSig = compareBaseObj ? JSON.stringify(compareBaseObj) : '';
+    var comparePageState = React.useState({ sig: '', page: 1 });
+    var comparePage = comparePageState[0];
+    var setComparePage = comparePageState[1];
+    var effectiveComparePage = compareSig && comparePage.sig === compareSig ? Math.max(1, Number(comparePage.page) || 1) : 1;
+
+    React.useEffect(function () {
+      setComparePage(function (previous) {
+        if (previous.sig === compareSig && previous.page === 1) return previous;
+        return { sig: compareSig, page: 1 };
+      });
+    }, [compareSig]);
+
+    var comparePagingState = React.useState(null);
+    var comparePaging = comparePagingState[0];
+    var setComparePaging = comparePagingState[1];
+
+    /* ---- request plan + data (cache + abort) ---- */
+    var requestPlan = Core.buildTabRequest(tab, committed, meta, view, { page: effectiveComparePage });
+    var compareIdle = tab === 'compare' && view.compareMode === 'territories' && view.compareTerritories.length === 0;
+    var requestKey;
+    if (!canRead) requestKey = 'noaccess';
+    else if (!metaReady) requestKey = 'wait';
+    else if (requestPlan.skip) requestKey = 'skip|' + tab + '|' + committedKey + '|' + JSON.stringify(view.compareTerritories || []);
+    else requestKey = tab + '|' + JSON.stringify(requestPlan.body);
+
+    var dataStateResult = React.useState({ key: '', data: null, error: null, loading: true });
+    var dataState = dataStateResult[0];
+    var setDataState = dataStateResult[1];
+    var dataTickState = React.useState(0);
+    var dataTick = dataTickState[0];
+    var setDataTick = dataTickState[1];
+    var dataStateKey = cacheNs + '|' + requestKey;
+
+    React.useEffect(function () {
+      if (!canRead || !metaReady) return undefined;
+      if (requestPlan.skip) {
+        setDataState({ key: dataStateKey, data: null, error: null, loading: false });
+        return undefined;
+      }
+      var cacheKey = 'data|' + dataStateKey;
+      var cachedEntry = dataCache[cacheKey];
+      if (cacheFresh(cachedEntry)) {
+        var cachedData = cachedEntry.data;
+        setDataState(function (previous) {
+          if (previous.key === dataStateKey && previous.data === cachedData && !previous.loading && !previous.error) return previous;
+          return { key: dataStateKey, data: cachedData, error: null, loading: false };
+        });
+        return undefined;
+      }
+      var controller = new AbortController();
+      var alive = true;
+      setDataState({ key: dataStateKey, data: null, error: null, loading: true });
+      API.post(Core.API_PREFIX + '/' + requestPlan.endpoint, requestPlan.body, {
+        signal: controller.signal,
+        timeoutMs: 60000
+      })
+        .then(function (result) {
+          if (!alive) return;
+          putDataCache(cacheKey, result);
+          setDataState({ key: dataStateKey, data: result, error: null, loading: false });
+        })
+        .catch(function (error) {
+          if (!alive || API.isAbort(error)) return;
+          setDataState({ key: dataStateKey, data: null, error: error, loading: false });
+        });
+      return function () {
+        alive = false;
+        controller.abort();
+      };
+      /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [canRead, metaReady, dataStateKey, dataTick]);
+
+    var dataSettled = dataState.key === dataStateKey;
+    var loading = !metaReady || !dataSettled ? true : !!dataState.loading;
+    var data = dataSettled ? dataState.data : null;
+    var dataError = dataSettled ? dataState.error : null;
+
+    /* Remember paging metadata across compare pages (also for servers that
+       only return total/has_more on page 1 or only has_more on later pages). */
+    React.useEffect(function () {
+      if (tab !== 'compare' || view.compareMode !== 'group' || !data || requestPlan.skip) return;
+      var info = Core.comparePaging(data);
+      setComparePaging(function (previous) {
+        var prevSame = !!(previous && previous.sig === compareSig);
+        if (!info.server && !prevSame) return previous;
+        var total = info.total !== null ? info.total : (prevSame ? previous.total : null);
+        var hasMore;
+        if (info.hasMore !== null) hasMore = info.hasMore;
+        else if (total !== null) hasMore = effectiveComparePage * Core.PAGE_SIZE < total;
+        else hasMore = prevSame ? previous.hasMore : false;
+        if (prevSame && previous.total === total && previous.hasMore === hasMore) return previous;
+        return { sig: compareSig, total: total, hasMore: hasMore };
+      });
+      /* eslint-disable-next-line react-hooks/exhaustive-deps */
+    }, [tab, view.compareMode, compareSig, data, effectiveComparePage, requestPlan.skip]);
+
+    /* ---- export abort on unmount ---- */
+    React.useEffect(function () {
+      return function () {
+        if (exportAbortRef.current) {
+          try { exportAbortRef.current.abort(); } catch (error) { /* ignore */ }
+          exportAbortRef.current = null;
+        }
+      };
+    }, []);
+
+    /* ---- export ---- */
+    var exportingState = React.useState(false);
+    var exporting = exportingState[0];
+    var setExporting = exportingState[1];
+    var exportErrorState = React.useState(null);
+    var exportError = exportErrorState[0];
+    var setExportError = exportErrorState[1];
+
+    /* ---- actions ---- */
+    function go(hash) {
+      if (typeof navigate === 'function') navigate(hash);
+      else window.location.hash = '#' + hash;
+    }
+
+    function commitView(patch) {
+      var p = patch || {};
+      var next = {
+        tab: p.tab != null ? p.tab : view.tab,
+        filters: p.filters != null ? p.filters : draft,
+        granularity: p.granularity != null ? p.granularity : view.granularity,
+        metric: p.metric != null ? p.metric : view.metric,
+        geoZoom: p.geoZoom != null ? p.geoZoom : view.geoZoom,
+        geoBbox: Object.prototype.hasOwnProperty.call(p, 'geoBbox') ? p.geoBbox : view.geoBbox,
+        compareMode: p.compareMode != null ? p.compareMode : view.compareMode,
+        compareGroup: p.compareGroup != null ? p.compareGroup : view.compareGroup,
+        compareTerritories: p.compareTerritories != null ? p.compareTerritories : view.compareTerritories
+      };
+      go(Core.buildHash(next));
+    }
+
+    function handleFieldChange(field, value) {
+      setDraft(function (previous) {
+        var next = Object.assign({}, previous);
+        next[field] = value;
+        if (field === 'region_code') {
+          next.city = '';
+          next.district = '';
+        } else if (field === 'city') {
+          next.district = '';
+        }
+        return next;
+      });
+    }
+
+    function handleApply() {
+      commitView({ filters: Object.assign({}, draft) });
+    }
+
+    function handleReset() {
+      var defaults = Object.assign({}, Core.DEFAULT_FILTERS);
+      setDraft(defaults);
+      commitView({ filters: defaults });
+    }
+
+    function handleTabChange(nextTab) {
+      if (nextTab === view.tab) return;
+      commitView({ tab: nextTab });
+    }
+
+    function handleGranularity(value) {
+      if (value === view.granularity) return;
+      commitView({ granularity: value });
+    }
+
+    function handleMetric(value) {
+      if (value === view.metric) return;
+      commitView({ metric: value });
+    }
+
+    function handleGeoZoom(value) {
+      var zoom = Core.normalizeZoom(value);
+      if (zoom === view.geoZoom) return;
+      commitView({ geoZoom: zoom });
+    }
+
+    function handleGeoBbox(value) {
+      var bbox = value ? Core.cleanBbox(value) : null;
+      var current = Core.formatBboxParam(view.geoBbox);
+      var next = Core.formatBboxParam(bbox);
+      if (current === next) return;
+      commitView({ geoBbox: bbox });
+    }
+
+    function handleCompareViewChange(patch) {
+      commitView(patch || {});
+    }
+
+    function handleComparePage(nextPage) {
+      var next = Math.max(1, Number(nextPage) || 1);
+      setComparePage({ sig: compareSig, page: next });
+    }
+
+    function retryMeta() {
+      setMetaError(null);
+      setMetaReady(false);
+      setMetaTick(function (value) { return value + 1; });
+    }
+
+    function retryData() {
+      setDataTick(function (value) { return value + 1; });
+    }
+
+    function refreshAll() {
+      clearAnalyticsCaches();
+      setMetaReady(false);
+      setMetaError(null);
+      setExportError(null);
+      setMetaTick(function (value) { return value + 1; });
+      setDataTick(function (value) { return value + 1; });
+    }
 
     function downloadCSV() {
+      if (exporting || !metaReady) return;
+      if (tab === 'compare' && view.compareMode === 'territories' && view.compareTerritories.length === 0) return;
+      if (exportAbortRef.current) {
+        try { exportAbortRef.current.abort(); } catch (error) { /* ignore */ }
+      }
+      var controller = new AbortController();
+      exportAbortRef.current = controller;
+      setExportError(null);
       setExporting(true);
-      fetch('api/v1/market/analytics/export', {
+
+      var exportTab = view.tab;
+      var exportBody = Core.buildExportBody(exportTab, committed, meta, view);
+      var payload = Object.assign({ kind: exportTab }, exportBody || {});
+      var path = Core.API_PREFIX + '/export';
+      var filename = 'market-analytics-' + exportTab + '.csv';
+
+      fetch(API.buildUrl(path), {
         method: 'POST',
         credentials: 'same-origin',
+        cache: 'no-store',
         headers: { 'Content-Type': 'application/json', Accept: 'text/csv' },
-        body: JSON.stringify({ domain: 'real_estate' })
+        body: JSON.stringify(payload),
+        signal: controller.signal
       })
         .then(function (response) {
-          if (!response.ok) throw new Error('Не удалось выгрузить CSV (' + response.status + ')');
+          if (!response.ok) {
+            return response.text().then(function (text) {
+              var problem = null;
+              try { problem = JSON.parse(text); } catch (error) { problem = null; }
+              if (!problem || typeof problem !== 'object') {
+                problem = {
+                  title: 'Не удалось скачать CSV',
+                  message: 'Сервер вернул ошибку ' + response.status + '. Попробуйте повторить экспорт.',
+                  status: response.status,
+                  code: 'export_failed'
+                };
+              }
+              if (!problem.status) problem.status = response.status;
+              throw new API.ApiError(problem, { status: response.status, method: 'POST', path: path });
+            });
+          }
+          var contentType = (response.headers.get('content-type') || '').toLowerCase();
+          if (contentType.indexOf('json') !== -1) {
+            return response.text().then(function (text) {
+              var problem = null;
+              try { problem = JSON.parse(text); } catch (error) { problem = null; }
+              if (!problem || typeof problem !== 'object') problem = { title: 'Не удалось скачать CSV', message: 'Сервер вернул JSON вместо CSV.' };
+              throw new API.ApiError(problem, { status: response.status, method: 'POST', path: path });
+            });
+          }
           return response.blob();
         })
         .then(function (blob) {
-          var url = URL.createObjectURL(blob);
-          var link = document.createElement('a');
-          link.href = url;
-          link.download = 'market-analytics.csv';
-          document.body.appendChild(link);
-          link.click();
-          document.body.removeChild(link);
-          URL.revokeObjectURL(url);
+          if (controller.signal.aborted) return;
+          if (!blob || !blob.size) throw new Error('Сервер вернул пустой CSV-файл.');
+          U.downloadBlob(blob, filename);
+          if (window.Toast && typeof window.Toast.push === 'function') {
+            window.Toast.push('CSV сохранён: ' + filename, { tone: 'success' });
+          }
         })
-        .catch(function (downloadError) {
-          setError(downloadError);
+        .catch(function (error) {
+          if (controller.signal.aborted || API.isAbort(error)) return;
+          setExportError(error);
         })
-        .then(function () { setExporting(false); });
+        .then(function () {
+          if (exportAbortRef.current !== controller) return;
+          exportAbortRef.current = null;
+          if (!controller.signal.aborted) setExporting(false);
+        });
     }
 
+    /* ---- no access ---- */
     if (!canRead) {
-      return h(
-        'div',
-        { className: 'page' },
-        h(P.EmptyState, { title: 'Нет доступа к рыночным данным', description: 'Требуется разрешение market.read.' })
+      return h('div', { className: 'page analytics-v2' },
+        h(L.PageHead, { title: 'Аналитика рынка', subtitle: 'Рыночные наблюдения по объявлениям: цены предложения, динамика и качество данных.' }),
+        h(P.EmptyState, {
+          icon: 'shield-check',
+          title: 'Нет доступа к рыночным данным',
+          text: 'Для раздела аналитики требуется разрешение market.read.'
+        })
       );
     }
 
-    React.useEffect(function () {
-      if (!canRead) return undefined;
-      var controller = new AbortController();
-      setDimensionData(null);
-      var dimBody = { domain: 'real_estate', dimension: dimension };
-      if (dealType) dimBody.filters = Object.assign({}, dimBody.filters, { deal_type: dealType });
-      if (propertyType) dimBody.filters = Object.assign({}, dimBody.filters, { property_type: propertyType });
-      if (period) {
-        var dimFrom = new Date();
-        dimFrom.setMonth(dimFrom.getMonth() - Number(period));
-        dimBody.filters = Object.assign({}, dimBody.filters, { observed_from: dimFrom.toISOString().slice(0, 10) });
-      }
-      API.post('/market/analytics/dimensions', dimBody, { signal: controller.signal })
-        .then(function (result) { setDimensionData(result); })
-        .catch(function (error) {
-          if (!API.isAbort(error)) setDimensionData({ items: [] });
-        });
-      return function () { controller.abort(); };
-    }, [dimension, canRead, dealType, propertyType, period]);
+    /* ---- derived compare paging / strips ---- */
+    var dataPaging = data ? Core.comparePaging(data) : null;
+    var storedPaging = comparePaging && comparePaging.sig === compareSig ? comparePaging : null;
+    var compareServerPaging = tab === 'compare' && view.compareMode === 'group' && !requestPlan.skip &&
+      !!((dataPaging && dataPaging.server) || storedPaging);
+    var compareTotal = dataPaging && dataPaging.total !== null ? dataPaging.total : (storedPaging ? storedPaging.total : null);
+    var compareHasMore;
+    if (dataPaging && dataPaging.hasMore !== null) compareHasMore = dataPaging.hasMore;
+    else if (compareTotal !== null) compareHasMore = effectiveComparePage * Core.PAGE_SIZE < compareTotal;
+    else compareHasMore = storedPaging ? storedPaging.hasMore : false;
+    var comparePageCount = compareTotal !== null ? Math.max(1, Math.ceil(compareTotal / Core.PAGE_SIZE)) : null;
+    var comparePagination = compareServerPaging ? {
+      page: effectiveComparePage,
+      pageSize: Core.PAGE_SIZE,
+      total: compareTotal,
+      pageCount: comparePageCount,
+      hasMore: compareHasMore,
+      onPageChange: handleComparePage
+    } : null;
+
+    var latestObservedData = data && data.coverage && data.coverage.latest_observed_at
+      ? data.coverage.latest_observed_at
+      : (data && (data.latest_observed_at || data.last_observed_at)) || null;
+    var actualityData = data ? {
+      coverage: data.coverage || null,
+      mart_rebuilt_at: data.mart_rebuilt_at || null,
+      latest_rebuilt_at: data.latest_rebuilt_at || null,
+      latest_observed_at: latestObservedData,
+      last_observed_at: data.last_observed_at || null,
+      algorithm_version: data.algorithm_version || null,
+      backfill: data.backfill || null,
+      warnings: data.warnings || null
+    } : null;
+
+    var structuralMixed = !Core.isComparableFilters(committed);
+    var serverBlocked = !!(data && data.comparable === false);
+    var showMixed = ['overview', 'geo', 'trends', 'compare'].indexOf(tab) !== -1 && (structuralMixed || serverBlocked);
+
+    var dirty = JSON.stringify(draft) !== committedKey;
+    var compareIdleNow = tab === 'compare' && view.compareMode === 'territories' && view.compareTerritories.length === 0;
+    var exportDisabled = exporting || !metaReady || compareIdleNow;
+    var exportTitle = exporting
+      ? 'Экспорт выполняется…'
+      : !metaReady
+        ? 'Дождитесь загрузки метаданных'
+        : compareIdleNow
+          ? 'Добавьте территории для сравнения'
+          : 'Скачать CSV текущего подраздела (с теми же фильтрами)';
+
+    var refreshButton = h(P.Button, {
+      key: 'refresh',
+      id: 'analytics-refresh',
+      variant: 'ghost',
+      iconLeft: h(P.Icon, { name: 'refresh-cw', size: 16 }),
+      loading: loading,
+      title: 'Перечитать метаданные и данные раздела',
+      onClick: refreshAll
+    }, 'Обновить');
+
+    var csvButton = h(P.Button, {
+      key: 'csv',
+      id: 'analytics-export-csv',
+      variant: 'secondary',
+      iconLeft: h(P.Icon, { name: 'download', size: 16 }),
+      loading: exporting,
+      disabled: exportDisabled,
+      title: exportTitle,
+      onClick: downloadCSV
+    }, 'Скачать CSV');
 
     var header = h(L.PageHead, {
       title: 'Аналитика рынка',
-      subtitle: 'Рыночные наблюдения из ClickHouse: медианы (по витрине), диапазоны по районам и экспорт CSV.',
-      actions: [
-        h(P.Button, {
-          key: 'refresh',
-          variant: 'ghost',
-          iconLeft: h(P.Icon, { name: 'refresh-cw', size: 16 }),
-          onClick: function () { setTick(tick + 1); }
-        }, 'Обновить'),
-        h(P.Button, {
-          key: 'csv',
-          variant: 'secondary',
-          iconLeft: h(P.Icon, { name: 'download', size: 16 }),
-          loading: exporting,
-          onClick: downloadCSV
-        }, 'Скачать CSV')
-      ]
+      subtitle: 'Рыночные наблюдения по объявлениям: цены предложения, динамика, геоаналитика, ликвидность и качество данных. Это не цены совершённых сделок.',
+      actions: [refreshButton, csvButton]
     });
 
-    if (error) {
-      return h('div', { className: 'page' }, header,
-        h(P.Banner, { tone: 'danger', title: 'Не удалось загрузить аналитику' },
-          h('div', null, error.message || String(error)),
-          h('div', { style: { marginTop: 8 } },
-            h(P.Button, { variant: 'secondary', onClick: function () { setTick(tick + 1); } }, 'Повторить'))));
+    var topNotices = [];
+    if (exportError) {
+      topNotices.push(h(P.ProblemBanner, {
+        key: 'export-error',
+        error: exportError,
+        title: 'Не удалось скачать CSV',
+        description: 'Файл не сформирован. Проверьте доступность API и повторите экспорт.',
+        onRetry: downloadCSV,
+        onDismiss: function () { setExportError(null); }
+      }));
+    }
+    if (metaError) {
+      topNotices.push(h(P.ProblemBanner, {
+        key: 'meta-error',
+        error: metaError,
+        title: 'Не удалось загрузить справочники фильтров',
+        description: 'Используются резервные значения; часть опций и дат может быть недоступна. Данные раздела загружаются независимо.',
+        onRetry: retryMeta
+      }));
+    }
+    topNotices.push(h(Filters.BackfillNotice, { key: 'backfill', meta: meta, data: actualityData }));
+
+    var panelChildren = [];
+    if (showMixed) {
+      panelChildren.push(h(Filters.MixedNotice, {
+        key: 'mixed',
+        structural: structuralMixed,
+        serverBlocked: serverBlocked && !structuralMixed
+      }));
+    }
+    panelChildren.push(h('div', {
+      key: 'live',
+      className: 'visually-hidden',
+      role: 'status',
+      'aria-live': 'polite',
+      'aria-atomic': 'true'
+    }, loading ? '' : dataError ? '' : data ? ('Раздел «' + tabName + '» загружен.' + (data.generated_at ? ' Сформировано ' + Core.fmtDateTime(data.generated_at) + '.' : '')) : ''));
+
+    var commonProps = {
+      data: data || {},
+      meta: meta,
+      filters: committed,
+      view: view,
+      onReset: handleReset
+    };
+
+    var sectionNode = null;
+    if (dataError) {
+      sectionNode = h(P.ProblemBanner, {
+        error: dataError,
+        title: 'Не удалось загрузить раздел «' + tabName + '»',
+        description: 'Проверьте доступность API и повторите запрос. Уже загруженные метаданные и фильтры сохранены.',
+        onRetry: retryData
+      });
+    } else if (loading) {
+      sectionNode = h('div', { className: 'ock-card an-loading-card' },
+        h('div', { className: 'an-loading' }, h(P.LoadingBlock, { label: 'Загружаем данные раздела «' + tabName + '»…' }))
+      );
+    } else if (compareIdleNow) {
+      sectionNode = h(Sections.CompareSection, Object.assign({}, commonProps, {
+        idle: true,
+        pagination: null,
+        onViewChange: handleCompareViewChange
+      }));
+    } else if (!data) {
+      sectionNode = h(EmptyPanel, {
+        icon: 'inbox',
+        title: 'Нет данных',
+        text: 'Сервер не вернул данные для выбранного подраздела.',
+        onReset: handleReset
+      });
+    } else if (tab === 'overview') {
+      sectionNode = h(Sections.OverviewSection, commonProps);
+    } else if (tab === 'geo') {
+      sectionNode = h(Sections.GeoSection, Object.assign({}, commonProps, {
+        onGeoZoom: handleGeoZoom,
+        onGeoBbox: handleGeoBbox
+      }));
+    } else if (tab === 'trends') {
+      sectionNode = h(Sections.TrendsSection, Object.assign({}, commonProps, {
+        onGranularity: handleGranularity,
+        onMetric: handleMetric
+      }));
+    } else if (tab === 'compare') {
+      sectionNode = h(Sections.CompareSection, Object.assign({}, commonProps, {
+        idle: false,
+        pagination: comparePagination,
+        onViewChange: handleCompareViewChange
+      }));
+    } else if (tab === 'liquidity') {
+      sectionNode = h(Sections.LiquiditySection, commonProps);
+    } else if (tab === 'quality') {
+      sectionNode = h(Sections.QualitySection, commonProps);
     }
 
-    if (loading) {
-      return h('div', { className: 'page' }, header, h('div', { className: 'card', style: { padding: 24 } }, h(P.Spinner, null)));
-    }
-
-    var s = summary || {};
-    var kpis = [
-      { label: 'Наблюдений', value: fmtInt(s.count), hint: 'после фильтров' },
-      { label: 'Объявлений', value: fmtInt(s.unique_listings), hint: 'уникальных' },
-      { label: 'Средняя цена', value: s.avg_price ? fmtMoney(s.avg_price) + (s.currency ? ' ' + s.currency : '') : '—', hint: 'по витрине' },
-      { label: 'Медиана цены', value: fmtMoney(s.median_price) + (s.currency ? ' ' + s.currency : ''), hint: 'по выборке' },
-      { label: 'Медиана ₽/м²', value: fmtMoney(s.median_price_per_m2), hint: 'доминирующая валюта' },
-      { label: 'P25 / P75 ₽/м²', value: fmtMoney(s.p25) + ' / ' + fmtMoney(s.p75), hint: 'квартили' }
-    ];
-
-    var filterOptions = [
-      { value: '', label: 'Все сделки' },
-      { value: 'sale', label: 'Продажа' },
-      { value: 'rent', label: 'Аренда' }
-    ];
-    var propertyOptions = [
-      { value: '', label: 'Все типы' },
-      { value: 'apartment', label: 'Квартира' },
-      { value: 'house', label: 'Дом' },
-      { value: 'commercial', label: 'Коммерческое' },
-      { value: 'land', label: 'Земля' },
-      { value: 'garage', label: 'Гараж' },
-      { value: 'room', label: 'Комната' },
-      { value: 'parking', label: 'Паркинг' }
-    ];
-    var periodOptions = [
-      { value: '', label: 'Всё время' },
-      { value: '12', label: '12 месяцев' },
-      { value: '24', label: '24 месяца' },
-      { value: '36', label: '36 месяцев' },
-      { value: '60', label: '60 месяцев' }
-    ];
-    var filtersRow = h('div', { className: 'card', style: { padding: 12, marginBottom: 16 } },
-      h('div', { className: 'row', style: { gap: 12, flexWrap: 'wrap', alignItems: 'flex-end' } },
-        h(P.Select, { id: 'analytics-deal', label: 'Тип сделки', value: dealType, options: filterOptions, onChange: function (e) { setDealType(e.target.value); } }),
-        h(P.Select, { id: 'analytics-property', label: 'Тип объекта', value: propertyType, options: propertyOptions, onChange: function (e) { setPropertyType(e.target.value); } }),
-        h(P.Select, { id: 'analytics-period', label: 'Период', value: period, options: periodOptions, onChange: function (e) { setPeriod(e.target.value); } }),
-        h(P.Select, {
-          id: 'analytics-currency',
-          label: 'Валюта',
-          value: currencyFilter,
-          options: [{ value: '', label: 'Любая' }, { value: 'RUB', label: 'RUB' }, { value: 'USD', label: 'USD' }, { value: 'EUR', label: 'EUR' }],
-          onChange: function (e) { setCurrencyFilter(e.target.value); }
-        }),
-        h(P.Button, { variant: 'ghost', onClick: function () { setDealType(''); setPropertyType(''); setPeriod(''); setCurrencyFilter(''); } }, 'Сбросить')));
-
-    var kpiRow = h('div', { className: 'row', style: { gap: 12, flexWrap: 'wrap', marginBottom: 16 } },
-      kpis.map(function (kpi) {
-        return h('div', { key: kpi.label, className: 'card', style: { padding: 14, minWidth: 180, flex: '1 1 180px' } },
-          h('div', { className: 'small muted' }, kpi.label),
-          h('div', { className: 'strong', style: { fontSize: 20, marginTop: 4 } }, kpi.value),
-          h('div', { className: 'small muted' }, kpi.hint));
-      }));
-
-    var top = districts.slice(0, 10);
-    var maxMedian = top.reduce(function (acc, item) {
-      var value = parseFloat(item.median_price_per_m2 || '0');
-      return value > acc ? value : acc;
-    }, 0);
-
-    var chart = top.length
-      ? h('div', { className: 'card', style: { padding: 16, marginBottom: 16 } },
-          h('div', { className: 'strong', style: { marginBottom: 10 } }, 'Медиана ₽/м² по районам (топ-10)'),
-          h('div', { style: { display: 'grid', gap: 8 } },
-            top.map(function (item) {
-              var value = parseFloat(item.median_price_per_m2 || '0');
-              var width = maxMedian > 0 ? Math.max(2, Math.round((value / maxMedian) * 100)) : 0;
-              return h('div', { key: item.district, className: 'row', style: { gap: 10, alignItems: 'center' } },
-                h('div', { className: 'small', style: { width: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, item.district),
-                h('div', { style: { flex: 1, background: 'var(--surface-sunken, #eef2f7)', borderRadius: 6, height: 14 } },
-                  h('div', { style: { width: width + '%', background: 'var(--accent, #2563eb)', height: 14, borderRadius: 6 } })),
-                h('div', { className: 'small', style: { width: 110, textAlign: 'right' } }, fmtMoney(item.median_price_per_m2)));
-            })))
-      : h(P.EmptyState, { title: 'Нет данных по районам', description: 'Импортируйте рыночные наблюдения с указанием района.' });
-
-    var table = h('div', { className: 'card', style: { padding: 0 } },
-      h(P.Table, {
-        rows: districts,
-        columns: [
-          { key: 'district', header: 'Район' },
-          { key: 'count', header: 'Наблюдений', align: 'right', render: function (row) { return fmtInt(row.count); } },
-          { key: 'min_price_per_m2', header: 'Мин. ₽/м²', align: 'right', render: function (row) { return fmtMoney(row.min_price_per_m2); } },
-          { key: 'median_price_per_m2', header: 'Медиана ₽/м²', align: 'right', render: function (row) { return fmtMoney(row.median_price_per_m2); } },
-          { key: 'max_price_per_m2', header: 'Макс. ₽/м²', align: 'right', render: function (row) { return fmtMoney(row.max_price_per_m2); } }
-        ],
-        empty: h(P.EmptyState, { title: 'Нет районов в выборке' })
-      }));
-
-    var DIMENSION_OPTIONS = [
-      { value: 'walls', label: 'Стены' },
-      { value: 'condition', label: 'Состояние' },
-      { value: 'era', label: 'Эпоха постройки' },
-      { value: 'rooms', label: 'Комнатность' },
-      { value: 'price_band', label: 'Ценовой диапазон' },
-      { value: 'area_band', label: 'Площадь' }
-    ];
-    var dimensionItems = (dimensionData && dimensionData.items) || [];
-    var maxDimMedian = dimensionItems.reduce(function (acc, point) {
-      var value = Number(point.median_price_per_m2 || 0);
-      return value > acc ? value : acc;
-    }, 0);
-    var dimensionChart = h('div', { className: 'card', style: { padding: 16, marginBottom: 16 } },
-      h('div', { className: 'row row--between', style: { marginBottom: 10, gap: 12 } },
-        h('div', { className: 'strong' }, 'Срез по качеству предложения'),
-        h(P.Select, {
-          id: 'analytics-dimension',
-          'aria-label': 'Измерение качества предложения',
-          value: dimension,
-          options: DIMENSION_OPTIONS,
-          onChange: function (event) { setDimension(event.target.value); }
-        })),
-      dimensionItems.length
-        ? h('div', { style: { display: 'grid', gap: 8 } },
-            dimensionItems.map(function (point) {
-              var value = Number(point.median_price_per_m2 || 0);
-              var width = maxDimMedian > 0 ? Math.max(2, Math.round((value / maxDimMedian) * 100)) : 0;
-              return h('div', { key: point.key, className: 'row', style: { gap: 10, alignItems: 'center' } },
-                h('div', { className: 'small', style: { width: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, point.key),
-                h('div', { style: { flex: 1, background: 'var(--surface-sunken, #eef2f7)', borderRadius: 6, height: 14 } },
-                  h('div', { style: { width: width + '%', background: 'var(--accent, #2563eb)', height: 14, borderRadius: 6 } })),
-                h('div', { className: 'small', style: { width: 130, textAlign: 'right' } }, fmtMoney(value) + ' · ' + fmtInt(point.count)));
-            }))
-        : h('div', { className: 'small muted' }, 'Нет данных по срезу'));
-
-    var months = (series && series.months) || [];
-    var maxMonthMed = months.reduce(function (acc, point) {
-      var value = Number(point.median_price_per_m2 || 0);
-      return value > acc ? value : acc;
-    }, 0);
-    var monthChart = months.length
-      ? h('div', { className: 'card', style: { padding: 16, marginBottom: 16 } },
-          h('div', { className: 'strong', style: { marginBottom: 10 } }, 'Динамика медианы ₽/м² по месяцам'),
-          h('div', { style: { display: 'flex', gap: 4, alignItems: 'flex-end', height: 140, overflowX: 'auto' } },
-            months.map(function (point) {
-              var value = Number(point.median_price_per_m2 || 0);
-              var height = maxMonthMed > 0 ? Math.max(4, Math.round((value / maxMonthMed) * 120)) : 4;
-              return h('div', { key: point.month, style: { display: 'grid', justifyItems: 'center', gap: 4, minWidth: 26 } },
-                h('div', {
-                  title: point.month + ': ' + fmtMoney(value) + ' (' + fmtInt(point.count) + ' наблюдений)',
-                  style: { width: 18, height: height, background: 'var(--accent, #2563eb)', borderRadius: 4 }
-                }),
-                h('div', { className: 'small muted', style: { fontSize: 10, writingMode: 'vertical-rl' } }, point.month.slice(0, 7)));
-            })))
-      : null;
-
-    var types = (series && series.property_types) || [];
-    var maxTypeMed = types.reduce(function (acc, point) {
-      var value = Number(point.median_price_per_m2 || 0);
-      return value > acc ? value : acc;
-    }, 0);
-    var typeChart = types.length
-      ? h('div', { className: 'card', style: { padding: 16, marginBottom: 16 } },
-          h('div', { className: 'strong', style: { marginBottom: 10 } }, 'Медиана ₽/м² по типу объекта'),
-          h('div', { style: { display: 'grid', gap: 8 } },
-            types.map(function (point) {
-              var value = Number(point.median_price_per_m2 || 0);
-              var width = maxTypeMed > 0 ? Math.max(2, Math.round((value / maxTypeMed) * 100)) : 0;
-              return h('div', { key: point.key, className: 'row', style: { gap: 10, alignItems: 'center' } },
-                h('div', { className: 'small', style: { width: 170, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, point.key),
-                h('div', { style: { flex: 1, background: 'var(--surface-sunken, #eef2f7)', borderRadius: 6, height: 14 } },
-                  h('div', { style: { width: width + '%', background: 'var(--accent, #2563eb)', height: 14, borderRadius: 6 } })),
-                h('div', { className: 'small', style: { width: 130, textAlign: 'right' } }, fmtMoney(value) + ' · ' + fmtInt(point.count)));
-            })))
-      : null;
-
-    return h('div', { className: 'page' }, header,
-      filtersRow,
-      kpiRow,
-      h('div', { className: 'small muted', style: { marginBottom: 12 } },
-        'Валюта: ' + (currency || '—') + ' · метод квантилей: ' + (s.quantile_method || '—') +
-        ' · снимок: ' + (s.snapshot_at || '—') + ' · watermark: ' + (s.watermark_at || '—')),
-      dimensionChart,
-      monthChart,
-      typeChart,
-      chart,
-      h('div', { className: 'strong', style: { margin: '8px 0' } }, 'Диапазоны цен по районам'),
-      table);
+    return h('div', { className: 'page analytics-v2' },
+      header,
+      h('div', { className: 'an-actuality-wrap' }, h(Filters.ActualityStrip, { meta: meta, data: actualityData })),
+      topNotices.length ? h('div', { className: 'an-top-notices' }, topNotices) : null,
+      h(Filters.AnalyticsTabs, { tab: tab, onChange: handleTabChange }),
+      h(Filters.Filters, {
+        draft: draft,
+        committed: committed,
+        onChange: handleFieldChange,
+        onApply: handleApply,
+        onReset: handleReset,
+        meta: meta,
+        dependentMeta: depState.key === depKey ? depState.data : null,
+        dependentIsCurrent: depState.key === depKey,
+        cityMeta: draft.region_code && draft.city
+          ? (regionCities.key === draft.region_code ? regionCities.data : null)
+          : (depState.key === depKey ? depState.data : null),
+        depLoading: depState.key === depKey && depState.loading,
+        dirty: dirty
+      }),
+      h(Filters.Methodology, null),
+      h('div', {
+        id: 'analytics-panel',
+        className: 'an-panel',
+        role: 'tabpanel',
+        'aria-labelledby': 'analytics-tab-' + tab,
+        'data-analytics-section': tab,
+        tabIndex: 0,
+        'aria-busy': loading ? 'true' : 'false'
+      }, panelChildren, sectionNode)
+    );
   }
 
   window.AnalyticsScreen = AnalyticsScreen;

@@ -354,8 +354,10 @@ func runRebuildAnalytics(cfg config.Config, log *slog.Logger, args []string) err
 	}
 
 	store := ads.NewStore(pg.Pool(), log)
+	currentOnly := len(args) == 1 && args[0] == "--current-only"
+	countsOnly := len(args) == 1 && args[0] == "--counts-only"
 	var months []time.Time
-	if len(args) > 0 {
+	if !currentOnly && !countsOnly && len(args) > 0 {
 		for _, a := range args {
 			m, err := time.Parse("2006-01", a)
 			if err != nil {
@@ -363,13 +365,13 @@ func runRebuildAnalytics(cfg config.Config, log *slog.Logger, args []string) err
 			}
 			months = append(months, m.UTC())
 		}
-	} else {
+	} else if !currentOnly {
 		months, err = store.ADSMonths(ctx)
 		if err != nil {
 			return err
 		}
 	}
-	if len(months) == 0 {
+	if !currentOnly && len(months) == 0 {
 		return fmt.Errorf("нет месяцев для пересборки")
 	}
 
@@ -436,8 +438,10 @@ func runRebuildAnalyticsV2(cfg config.Config, log *slog.Logger, args []string) e
 	}
 
 	store := ads.NewStore(pg.Pool(), log)
+	currentOnly := len(args) == 1 && args[0] == "--current-only"
+	countsOnly := len(args) == 1 && args[0] == "--counts-only"
 	var months []time.Time
-	if len(args) > 0 {
+	if !currentOnly && !countsOnly && len(args) > 0 {
 		for _, a := range args {
 			m, err := time.Parse("2006-01", a)
 			if err != nil {
@@ -445,13 +449,13 @@ func runRebuildAnalyticsV2(cfg config.Config, log *slog.Logger, args []string) e
 			}
 			months = append(months, m.UTC())
 		}
-	} else {
+	} else if !currentOnly {
 		months, err = store.ADSMonths(ctx)
 		if err != nil {
 			return err
 		}
 	}
-	if len(months) == 0 {
+	if !currentOnly && len(months) == 0 {
 		return fmt.Errorf("нет месяцев для пересборки")
 	}
 
@@ -467,6 +471,27 @@ func runRebuildAnalyticsV2(cfg config.Config, log *slog.Logger, args []string) e
 		return fmt.Errorf("clickhouse: %w", err)
 	}
 	defer func() { _ = ch.Close() }()
+
+	if currentOnly {
+		started := time.Now()
+		n, err := ch.RebuildCurrentV2(ctx, "system")
+		if err != nil {
+			return err
+		}
+		log.Info("analytics v2 current summary rebuilt", "rows", n, "took", time.Since(started).Round(time.Millisecond))
+		return nil
+	}
+	if countsOnly {
+		for _, month := range months {
+			started := time.Now()
+			n, err := ch.RebuildMonthlyCountsV2(ctx, "system", month)
+			if err != nil {
+				return err
+			}
+			log.Info("analytics v2 counts rebuilt", "month", month.Format("2006-01"), "rows", n, "took", time.Since(started).Round(time.Millisecond))
+		}
+		return nil
+	}
 
 	// Месячный срез и текущие/lifecycle витрины независимы; при падении
 	// месячного месяца всё равно пытаемся собрать текущий срез.
