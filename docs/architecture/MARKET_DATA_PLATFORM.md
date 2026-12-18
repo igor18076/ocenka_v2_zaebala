@@ -327,21 +327,24 @@ Watermark — не «время импорта», а максимальный `o
    диапазоны цены/площади.
 3. **География**: H3-ячейки (если радиус разумен, ≤ 256 ячеек) + bbox
    предфильтр; точное расстояние haversine — после.
-4. **Bounded candidates**: `ORDER BY observed_at DESC LIMIT MARKET_SEARCH_CANDIDATES`
-   (по умолчанию 2000). `truncated=true`, если набор упёрся в лимит.
-5. **Детерминированный score** (`baseline-v1`):
-   `score = Σ wᵢ·cᵢ / Σ wᵢ` по доступным компонентам,
-   веса: distance 0.35, area 0.25, type 0.20, recency 0.20.
-   - distance: `1/(1+(d/R)²)`, R = радиус (мин. 250 м);
-   - area: `1/(1+|Δ|/subject_area)`;
-   - type: 1.0 тот же тип, 0.6 та же группа, 0.0 иначе;
-   - recency: `exp(-age_days/180)`.
-   Недоступный компонент (нет координат/площади) не обнуляет score, а
-   перераспределяет вес; `explanation` содержит компоненты, веса, вклады,
-   `geo_mode`/`area_mode` и `algorithm_version`.
-6. **Keyset-пагинация**: курсор = base64url(JSON{cursor version, filter hash,
-   snapshot, sort mode, last values, observation_id}). Чужой набор фильтров →
-   400. Глубокий OFFSET не используется.
+4. **Bounded candidates** (18.12.2026, `workflow-v1`): путь `history` **без
+   FINAL**: key-scan `ORDER BY observed_at DESC, ingested_at DESC
+   LIMIT candidateLimit×10` (2000×10), дедупликация по observation_id/listing_id
+   в Go; detail — последняя версия observation_id (`LIMIT 1 BY`) + повторный
+   WHERE. Причины и замеры: FINAL 5.66 с → без FINAL 0.45 с. Расширенные
+   фильтры, сортировки, `total`/`total_is_lower_bound`, карта H3 и таблица
+   весов — в `docs/architecture/ANALOG_SEARCH.md`.
+5. **Детерминированный категорийно-зависимый score** (`workflow-v1`):
+   `score = Σ weight_i·value_i` (веса профиля категории, Σ=1), критерии geo,
+   area, rooms, type, floor, year, building, condition, recency, completeness;
+   отсутствие данных → value=0, available=false (вес не перераспределяется,
+   чтобы missing не ранжировался выше known mismatch), `coverage`/`missing` в
+   explanation. `baseline-v2` с перераспределением веса заменён.
+6. **Keyset-пагинация**: курсор = base64url(JSON{cursor version 2, filter hash
+   (включая subject/веса), snapshot, sort mode, last values, observation_id}).
+   Чужой набор фильтров → 400. Глубокий OFFSET не используется. Сортировки:
+   relevance/score_desc, observed_at asc/desc, price asc/desc, price_per_m2
+   asc/desc, area asc/desc, distance_asc.
 
 Allowlist: неизвестные поля тела отклоняются строгим декодированием; фильтры и
 сортировки проверяются по списку; значения передаются параметрами ClickHouse

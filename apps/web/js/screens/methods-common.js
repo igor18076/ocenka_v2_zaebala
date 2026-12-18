@@ -348,7 +348,7 @@
     if (req.conditional_comparables) {
       return 'Аналоги нужны только при включённом сравнительном подходе (applied.comp=true); нерассмотренные кандидаты не блокируют расчёт.';
     }
-    return 'Аналоги не требуются: выбранная методика их не использует. Нерассмотренные кандидаты не блокируют расчёт.';
+    return 'Аналоги не требуются: выбранная методика их не использует; нерассмотренные кандидаты не блокируют расчёт.';
   }
 
   function comparablesShortText(req) {
@@ -1017,13 +1017,13 @@
         showIncome
           ? h('div', { className: 'wm-fields__section' },
               h('h4', { className: 'wm-fields__section-title' }, 'Доходный подход'),
-              renderIncomeFields({ values: values, errors: errors, idPrefix: idPrefix + '-income', onChange: onChange })
+              renderIncomeFields({ values: values, errors: errors, idPrefix: idPrefix, onChange: onChange })
             )
           : h('p', { className: 'wm-fields__muted' }, 'Доходный подход не включён — его поля скрыты.'),
         showCost
           ? h('div', { className: 'wm-fields__section' },
               h('h4', { className: 'wm-fields__section-title' }, 'Затратный подход'),
-              renderCostFields({ values: values, errors: errors, idPrefix: idPrefix + '-cost', onChange: onChange })
+              renderCostFields({ values: values, errors: errors, idPrefix: idPrefix, onChange: onChange })
             )
           : h('p', { className: 'wm-fields__muted' }, 'Затратный подход не включён — его поля скрыты.')
       );

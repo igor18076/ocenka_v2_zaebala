@@ -690,6 +690,24 @@
       });
     }
 
+    /* Read-only POST helper with short retries for transient 502/503/504/429
+       (deploy/restart/throttling). 500 and 4xx are returned immediately. */
+    function postReadOnlyRetry(path, body, signal) {
+      var attempt = 0;
+      function run() {
+        return API.post(path, body, { signal: signal, timeoutMs: 30000 }).catch(function (error) {
+          if (API.isAbort(error) || !error) throw error;
+          var transient = error.status === 502 || error.status === 503 || error.status === 504 || error.status === 429;
+          if (transient && attempt < 2) {
+            attempt += 1;
+            return new Promise(function (resolve) { window.setTimeout(resolve, 450 * attempt); }).then(run);
+          }
+          throw error;
+        });
+      }
+      return run();
+    }
+
     function mergeEnrichment(items) {
       var list = Array.isArray(items) ? items : [];
       if (!list.length) return;
@@ -737,7 +755,7 @@
       if (batchAbortRef.current) { try { batchAbortRef.current.abort(); } catch (error) { /* ignore */ } }
       var controller = new AbortController();
       batchAbortRef.current = controller;
-      API.post('/projects/' + projectId + '/objects/batch', { ids: batchIds, limit: batchIds.length }, { signal: controller.signal })
+      postReadOnlyRetry('/projects/' + projectId + '/objects/batch', { ids: batchIds, limit: batchIds.length }, controller.signal)
         .then(function (result) {
           if (!mountedRef.current || controller.signal.aborted || projectIdRef.current !== projectId) return;
           batchStateRef.current = 'ok';
@@ -887,7 +905,7 @@
       }
       setMap(function (prev) { return Object.assign({}, prev, { status: 'loading', error: null, fallbackError: null }); });
       var payload = SU.buildMapPayload(target.values, target.mapView ? target.mapView.zoom : 10, viewBox, MAP_CELL_LIMIT);
-      return API.post('/market/search/map', payload, { signal: controller.signal, timeoutMs: 30000 }).then(function (result) {
+      return postReadOnlyRetry('/market/search/map', payload, controller.signal).then(function (result) {
         if (!mountedRef.current || seq !== mapSeqRef.current || controller.signal.aborted || projectIdRef.current !== projectId) return;
         var payloadData = result && typeof result === 'object' ? result : {};
         var bounds = SU.normalizeBBox(payloadData.bounds);
@@ -1453,14 +1471,14 @@
       var observationId = hit.observation_id ? String(hit.observation_id) : '';
       if (window.ObjectCard && typeof window.ObjectCard.open === 'function') {
         try {
-          window.ObjectCard.open({
+          var opened = window.ObjectCard.open({
             projectId: projectId,
             listingId: listingId,
             observationId: observationId,
             onChanged: cardChanged,
             onClosed: cardChanged
           });
-          return;
+          if (opened !== false) return;
         } catch (error) {
           /* fall through to the built-in fallback modal */
         }
@@ -1948,6 +1966,9 @@
       if (!hiddenDraft.area_kitchen_min) {
         priceFields.push(range('area_kitchen', 'Площадь кухни от, м²', 'Площадь кухни до, м²'));
       }
+      priceFields.push(h('div', { className: 'ws-checkrow', key: 'pricecut' },
+        chk('has_price_cut', 'Только со снижением цены', 'Объявления, где цена снижалась за время наблюдений')
+      ));
 
       var houseFields = [];
       if (!hiddenDraft.floor_min) {
@@ -1958,9 +1979,6 @@
       if (!hiddenDraft.market_segment) {
         houseFields.push(sel('market_segment', SU.MARKET_SEGMENTS, { label: 'Сегмент рынка' }));
       }
-      houseFields.push(h('div', { className: 'ws-checkrow', key: 'pricecut' },
-        chk('has_price_cut', 'Только со снижением цены', 'Объявления, где цена снижалась за время наблюдений')
-      ));
 
       var dateFields = [
         h('div', { className: 'ws-range', key: 'published' },
@@ -2374,30 +2392,35 @@
       var href = hit._sourceUrl;
       var isPending = !!(pending[id]);
       var actions = [];
+      /* Compact icon actions keep the table readable; labels are available
+         to screen readers and as tooltips. */
       actions.push(h(P.Button, {
         key: 'card', variant: 'ghost', size: 'sm',
-        iconLeft: h(P.Icon, { name: 'file-text', size: 14 }),
+        iconLeft: h(P.Icon, { name: 'file-text', size: 15 }),
         onClick: function () { openObjectCard(hit); },
-        'data-ws-open-row': id, 'aria-label': 'Открыть карточку: ' + (hit._title || hit._address || 'объект')
-      }, 'Карточка'));
+        'data-ws-open-row': id, 'aria-label': 'Открыть карточку: ' + (hit._title || hit._address || 'объект'),
+        title: 'Открыть карточку объекта'
+      }));
       if (!comp) {
         actions.push(h(P.Button, {
           key: 'add', variant: 'secondary', size: 'sm',
-          iconLeft: h(P.Icon, { name: 'plus', size: 14 }),
+          iconLeft: h(P.Icon, { name: 'plus', size: 15 }),
           onClick: function () { addHit(hit); },
           loading: pending[id] === 'add', disabled: !canWrite || isPending || !!bulk.busy,
           title: !canWrite ? 'Нет права comparable.write' : 'Добавить в аналоги проекта',
+          'aria-label': 'Добавить в аналоги: ' + (hit._title || hit._address || 'объект'),
           'data-ws-add': id
-        }, 'Добавить'));
+        }));
       } else if (comp.status === 'proposed') {
         actions.push(h(P.Button, {
           key: 'approve', variant: 'secondary', size: 'sm',
-          iconLeft: h(P.Icon, { name: 'check', size: 14 }),
+          iconLeft: h(P.Icon, { name: 'check', size: 15 }),
           onClick: function () { openApproveSingle(hit); },
           disabled: !canApprove || isPending || !!bulk.busy,
-          title: !canApprove ? 'Нет права comparable.approve' : 'Утвердить аналог',
+          title: !canApprove ? 'Нет права comparable.approve' : 'Утвердить аналог (снимок фиксируется)',
+          'aria-label': 'Утвердить аналог: ' + (hit._title || hit._address || 'объект'),
           'data-ws-approve': id
-        }, 'Утвердить'));
+        }));
       }
       if (href) {
         actions.push(h('a', {
@@ -2426,6 +2449,8 @@
     function renderTable() {
       var cols = SU.COLUMN_DEFS.filter(function (def) { return columns.indexOf(def.key) !== -1; });
       var colCount = 2 + cols.length + 1;
+      var addressVisible = columns.indexOf('address') !== -1;
+      var statusVisible = columns.indexOf('status') !== -1;
       var bodyRows = displayItems.map(function (hit, rowIndex) {
         var comp = compOfHit(hit);
         var id = hit._id;
@@ -2455,9 +2480,12 @@
               onClick: function (event) { event.stopPropagation(); openObjectCard(hit); },
               'data-ws-open-card': id, title: 'Открыть карточку объекта'
             }, hit._title || hit._address || 'Объект без названия'),
-            hit._title && hit._address ? h('div', { className: 'ws-td__sub small muted' }, hit._address) : null,
-            (flags.length || warnings.length)
+            hit._title && hit._address && !addressVisible ? h('div', { className: 'ws-td__sub small muted' }, hit._address) : null,
+            (flags.length || warnings.length || (comp && !statusVisible))
               ? h('div', { className: 'ws-td__chips' },
+                  (comp && !statusVisible)
+                    ? h(P.Badge, { tone: SU.statusMeta(comp.status).tone, pill: true, dot: true }, SU.statusMeta(comp.status).label)
+                    : null,
                   flags.length ? h(FlagChips, { hit: hit }) : null,
                   warnings.length
                     ? h('span', { className: 'ws-flag ws-flag--warn', title: warnings.map(function (w) { return w.text; }).join(' ') }, h(P.Icon, { name: 'triangle-alert', size: 12 }), 'Предупреждение')

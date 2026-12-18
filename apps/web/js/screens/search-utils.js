@@ -122,7 +122,7 @@
     { key: 'address', label: 'Адрес', defaultVisible: true },
     { key: 'price', label: 'Цена', defaultVisible: true, numeric: true, sortField: 'price' },
     { key: 'price_per_m2', label: 'Цена за м²', defaultVisible: true, numeric: true, sortField: 'price_per_m2' },
-    { key: 'area_m2', label: 'Площадь, м²', defaultVisible: true, numeric: true, sortField: 'area_m2' },
+    { key: 'area_m2', label: 'Площадь', defaultVisible: true, numeric: true, sortField: 'area_m2' },
     { key: 'rooms', label: 'Комнат', defaultVisible: true },
     { key: 'floor', label: 'Этаж', defaultVisible: true },
     { key: 'floors_total', label: 'Этажность', defaultVisible: false },
@@ -131,7 +131,7 @@
     { key: 'condition', label: 'Состояние', defaultVisible: false },
     { key: 'district', label: 'Район', defaultVisible: false },
     { key: 'source', label: 'Источник', defaultVisible: false },
-    { key: 'observed_at', label: 'Дата наблюдения', defaultVisible: true },
+    { key: 'observed_at', label: 'Дата', defaultVisible: true },
     { key: 'distance_m', label: 'Расстояние', defaultVisible: false },
     { key: 'score', label: 'Сходство', defaultVisible: true, numeric: true, sortField: 'score' },
     { key: 'status', label: 'Статус', defaultVisible: true },
@@ -1012,14 +1012,25 @@
 
     var autoDropped = [];
     var attempts = 0;
+    var transientRetries = 0;
+    var isTransient = function (err) {
+      return !!err && (err.status === 502 || err.status === 503 || err.status === 504 || err.status === 429);
+    };
 
-    while (attempts < 8) {
+    while (attempts < 12) {
       attempts += 1;
       try {
         var data = await API.post('/market/search', payload, { signal: opts.signal, timeoutMs: opts.timeoutMs || 30000 });
         return { data: data || {}, requestedSort: requestedSort, effectiveSort: effectiveSort, localSort: localSort, caps: caps, autoDropped: autoDropped };
       } catch (error) {
         if (API.isAbort(error)) throw error;
+        /* Search is read-only: a brief 502/503/504/429 (deploy, restart, throttling)
+           is worth a short retry before showing the error banner. 500 is not retried. */
+        if (isTransient(error) && transientRetries < 2) {
+          transientRetries += 1;
+          await new Promise(function (resolve) { setTimeout(resolve, 450 * transientRetries + Math.floor(Math.random() * 200)); });
+          continue;
+        }
         if (!error || (error.status !== 400 && error.status !== 422)) throw error;
         var text = [error.detail, error.message, error.title].filter(Boolean).join(' ');
         var unknown = /unknown field "([^"]+)"/i.exec(text);

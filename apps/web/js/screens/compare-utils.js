@@ -544,7 +544,9 @@
         Object.keys(raw.weights).forEach(function (key) {
           if (usedNames[key]) return;
           var weight = num(raw.weights[key]);
-          out.weights.push({ name: key, label: componentLabel(key), weight: weight });
+          var missingCriterion = { name: key, label: componentLabel(key), weight: weight };
+          out.weights.push(missingCriterion);
+          out.missing.push(missingCriterion);
         });
       }
       return out;

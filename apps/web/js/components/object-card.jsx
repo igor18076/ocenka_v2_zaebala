@@ -103,7 +103,7 @@
 
   function focusableIn(root) {
     if (!root) return [];
-    var selector = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+    var selector = 'a[href], button:not([disabled]), summary, input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
     var list = Array.prototype.slice.call(root.querySelectorAll(selector));
     return list.filter(function (el) {
       if (el.disabled) return false;
@@ -924,7 +924,7 @@
 
     var activePoint = active != null && active >= 0 && active < coords.length ? coords[active] : null;
     var activeJump = activePoint && activePoint.p.index > 0 ? (model.jumps || []).filter(function (j) { return j.index === activePoint.p.index; })[0] : null;
-    var tipLeft = activePoint ? Math.max(94, Math.min(W - 94, activePoint.x)) : 0;
+    var tipLeft = activePoint ? Math.max(112, Math.min(W - 112, activePoint.x)) : 0;
     var tipAbove = activePoint ? activePoint.y >= 96 : true;
     var tipTop = activePoint ? (tipAbove ? activePoint.y - 14 : activePoint.y + 16) : 0;
 
@@ -2585,10 +2585,19 @@
     if (document.documentElement) document.documentElement.style.overflow = controller.prevHtmlOverflow || '';
     if (controller.appContent) {
       controller.appContent.style.overflow = controller.prevAppOverflow || '';
+      var prevAppBehavior = controller.appContent.style.scrollBehavior;
+      var prevDocBehavior = document.documentElement ? document.documentElement.style.scrollBehavior : '';
       try {
+        /* В приложении у .app-content включён scroll-behavior: smooth;
+           возвращаем позицию мгновенно, без анимации под закрывающейся карточкой. */
+        controller.appContent.style.scrollBehavior = 'auto';
+        if (document.documentElement) document.documentElement.style.scrollBehavior = 'auto';
         if (controller.appContent.scrollTop !== controller.prevAppScrollTop) controller.appContent.scrollTop = controller.prevAppScrollTop;
         if (controller.appContent.scrollLeft !== controller.prevAppScrollLeft) controller.appContent.scrollLeft = controller.prevAppScrollLeft;
-      } catch (e) { /* noop */ }
+      } catch (e) { /* noop */ } finally {
+        controller.appContent.style.scrollBehavior = prevAppBehavior;
+        if (document.documentElement) document.documentElement.style.scrollBehavior = prevDocBehavior;
+      }
     }
     try {
       if ((window.scrollX || 0) !== controller.prevWindowX || (window.scrollY || 0) !== controller.prevWindowY) {

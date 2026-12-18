@@ -181,11 +181,12 @@ func (s *Store) BulkDecideComparables(ctx context.Context, p Principal, projectI
 		if err != nil {
 			return err
 		}
+		code, _ := resolveMethod(project, "", 0)
+		required, min, _ := comparablesRequirement(code, project.MethodParameters)
+		counts.Required, counts.Min = boolInt(required), min
 		// Как и раньше: если при одобрении рассмотрены все кандидаты и
 		// требование методики выполнено — переходим к этапу расчёта.
 		if updated > 0 && project.Status == domain.StatusComparableReview {
-			code, _ := resolveMethod(project, "", 0)
-			required, min, _ := comparablesRequirement(code, project.MethodParameters)
 			if counts.Proposed == 0 && (!required || counts.Approved >= min) {
 				if err := s.advanceToCalculatingLocked(ctx, tx, p, project, "project.comparables_reviewed", meta); err != nil {
 					return err
@@ -305,6 +306,7 @@ func (s *Store) FinishComparableSelection(ctx context.Context, p Principal, proj
 		if err != nil {
 			return err
 		}
+		counts.Required, counts.Min = boolInt(required), min
 		if required && counts.Approved < min {
 			apiErr = httpx.Conflict("insufficient_comparables",
 				fmt.Sprintf("Нельзя завершить подбор: утверждено аналогов %d, требуется ≥%d. %s", counts.Approved, min, rule),
