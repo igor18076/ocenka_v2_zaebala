@@ -1587,11 +1587,12 @@ async function main() {
     });
 
     await step('K. Консоль, 5xx и сетевые ошибки', async () => {
-      // Два намеренных 409 (insufficient_comparables и revision_conflict) браузер
+      // Три намеренных 409 (bulk revision_conflict, finish insufficient_comparables,
+      // finish revision_conflict) браузер
       // логирует как "Failed to load resource ... 409"; это ожидаемый шум теста.
       const conflictNoise = report.console_errors.filter((text) => /Failed to load resource: the server responded with a status of 409/.test(text));
       const unexpectedConsole = report.console_errors.filter((text) => !/Failed to load resource: the server responded with a status of 409/.test(text));
-      check('нет console errors (кроме 2 ожидаемых 409 от mock-тестов)', unexpectedConsole.length === 0 && conflictNoise.length === 2,
+      check('нет console errors (кроме 3 ожидаемых 409 от mock-тестов)', unexpectedConsole.length === 0 && conflictNoise.length === 3,
         JSON.stringify({ unexpected: unexpectedConsole.slice(0, 5), expected409: conflictNoise.length }));
       check('нет page errors', report.page_errors.length === 0, JSON.stringify(report.page_errors.slice(0, 5)));
       check('нет HTTP 5xx', report.http_5xx.length === 0, JSON.stringify(report.http_5xx.slice(0, 5)));

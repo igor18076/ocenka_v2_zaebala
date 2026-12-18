@@ -401,7 +401,27 @@ async function login(page) {
       page.click('button[type="submit"], #submit')
     ]);
   }
-  await page.waitForTimeout(900);
+  /* The OIDC redirect chain may still be settling right after waitForNavigation;
+     wait until the SPA shell is actually rendered before navigating by hash. */
+  await page.waitForFunction(() => {
+    const text = document.body ? document.body.innerText : '';
+    return text.indexOf('Рабочее пространство') !== -1 || !!document.querySelector('.app-shell');
+  }, { timeout: 25000 }).catch(() => null);
+  await page.waitForTimeout(700);
+  await dismissTour(page);
+}
+
+/* Opens the search route reliably even if the hash navigation races with the
+   post-login redirect: verifies the hash and re-sets it through hashchange. */
+async function openSearch(page) {
+  const want = '#/projects/' + PROJECT_ID + '/search';
+  await page.goto(BASE + '/' + want, { waitUntil: 'domcontentloaded', timeout: 45000 });
+  await page.waitForTimeout(500);
+  let hash = await page.evaluate(() => location.hash);
+  if (hash.indexOf('/projects/' + PROJECT_ID + '/search') === -1) {
+    await page.evaluate((target) => { window.location.hash = target; }, want);
+    await page.waitForTimeout(700);
+  }
   await dismissTour(page);
 }
 
@@ -519,8 +539,7 @@ async function main() {
   attachLogs(page, 'desktop');
 
   await login(page);
-  await page.goto(BASE + '/#/projects/' + PROJECT_ID + '/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
-  await dismissTour(page);
+  await openSearch(page);
   let ready = false;
   try {
     await waitReady(page, 'initial');
@@ -842,10 +861,10 @@ async function main() {
   check('Reload со страницы 2: сортировка, страница и курсор восстановлены',
     (await page.locator('#ws-sort').inputValue()) === 'price_asc' && /Страница 2/.test(await page.locator('.ws-pager').innerText()) && p2r.rowIds[0] === p2.rowIds[0],
     JSON.stringify({ sort: await page.locator('#ws-sort').inputValue(), first: p2r.rowIds[0], before: p2.rowIds[0] }));
-  await waitSearchAfter(page, () => page.click('[data-ws-th="score"] .ws-thsort'), (b) => b.sort && b.sort[0] === 'score_desc');
-  await page.waitForTimeout(300);
-  await waitSearchAfter(page, () => page.click('[data-ws-page="prev"]'), (b) => !b.cursor);
-  await page.waitForTimeout(250);
+  const resetPageReq = await waitSearchAfter(page, () => page.click('[data-ws-th="score"] .ws-thsort'), (b) => b.sort && b.sort[0] === 'score_desc');
+  await page.waitForTimeout(350);
+  const afterSortReset = await readSummary(page);
+  check('смена сортировки сбрасывает страницу на 1 и убирает курсор', /Страница 1/.test(await page.locator('.ws-pager').innerText()) && /Показано 1–20/.test(await page.locator('.ws-pager__info').innerText()) && !/page=/.test(afterSortReset.hash), JSON.stringify({ pager: (await page.locator('.ws-pager').innerText()).replace(/\n/g, ' | '), hash: afterSortReset.hash.slice(-140) }));
 
   /* ============================== E. MAP ====================================== */
   section('E. Карта: H3-ячейки, zoom/pan, клик по ячейке, drag-bbox, fallback 404');
@@ -1125,8 +1144,7 @@ async function main() {
     await setupRoutes(mctx);
     const mpage = await mctx.newPage();
     attachLogs(mpage, 'mobile');
-    await mpage.goto(BASE + '/#/projects/' + PROJECT_ID + '/search', { waitUntil: 'domcontentloaded', timeout: 45000 });
-    await dismissTour(mpage);
+    await openSearch(mpage);
     await waitReady(mpage, 'initial');
     await mpage.waitForTimeout(500);
     const mobileMetrics = async () => mpage.evaluate(() => ({
