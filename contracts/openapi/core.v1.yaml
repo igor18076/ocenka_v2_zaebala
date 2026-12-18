@@ -850,6 +850,18 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/MarketSearchResponse' }
+  /market/search/map:
+    post:
+      tags: [market]
+      summary: Пространственная агрегация результатов поиска (H3-ячейки для карты)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { type: object }
+      responses:
+        '200': { description: Ячейки карты и агрегаты }
+        '422': { $ref: '#/components/responses/Unprocessable' }
   /market/analytics/aggregated:
     post:
       tags: [market]
@@ -1242,6 +1254,51 @@ paths:
         '200': { description: Подбор завершён }
         '409': { $ref: '#/components/responses/Conflict' }
         '422': { $ref: '#/components/responses/Unprocessable' }
+  /projects/{id}/comparables/from-object:
+    post:
+      tags: [comparables]
+      summary: Добавить объект из локальной базы в аналоги проекта (proposed; снимок формирует сервер из карточки)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [listing_id]
+              properties:
+                listing_id: { type: string }
+                observation_id: { type: string }
+                selection_reason: { type: string }
+                expected_revision: { type: integer }
+      responses:
+        '201': { description: Аналог добавлен (proposed) }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /projects/{id}/objects/{object_id}:
+    get:
+      tags: [market]
+      summary: Полная карточка объекта из локальной базы (фото-ссылки, описание, характеристики, история цен/версий, дубли, статус аналога)
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: object_id, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Карточка объекта }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/objects/batch:
+    post:
+      tags: [market]
+      summary: Краткие данные карточек для страницы поиска (фото, заголовок, статус аналога)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                ids: { type: array, items: { type: string } }
+                limit: { type: integer }
+      responses:
+        '200': { description: Краткие карточки }
   /projects/{id}/readiness:
     post:
       tags: [calculations]
@@ -2566,7 +2623,7 @@ components:
       properties:
         id: { type: string, format: uuid }
         project_id: { type: string, format: uuid }
-        status: { enum: [proposed, approved, rejected] }
+        status: { enum: [proposed, selected, approved, rejected, not_used, excluded] }
         rank: { type: integer, nullable: true }
         score: { type: number, nullable: true }
         score_explanation: { type: object, nullable: true }
@@ -2625,7 +2682,9 @@ components:
         method_code: { type: string }
         method_version: { type: integer }
         input_hash: { type: string }
-        status: { enum: [computed, approved, superseded] }
+        status: { enum: [pending, computed, approved, superseded, failed] }
+        is_stale: { type: boolean, description: 'Расчёт сделан для ревизии, отличной от текущей ревизии проекта' }
+        project_revision: { type: integer, description: 'Текущая ревизия проекта на момент выдачи списка' }
         result:
           type: object
           nullable: true

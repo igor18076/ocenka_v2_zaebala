@@ -438,9 +438,10 @@ func (in ComparableDecisionInput) Validate() error {
 
 // ComparableCreateInput — тело POST /comparables (ручное добавление).
 type ComparableCreateInput struct {
-	ObservationID   string         `json:"observation_id,omitempty"`
-	SelectionReason string         `json:"selection_reason,omitempty"`
-	Snapshot        map[string]any `json:"snapshot"`
+	ObservationID    string         `json:"observation_id,omitempty"`
+	SelectionReason  string         `json:"selection_reason,omitempty"`
+	Snapshot         map[string]any `json:"snapshot"`
+	ExpectedRevision *int           `json:"expected_revision,omitempty"`
 }
 
 // Validate проверяет ручной аналог.

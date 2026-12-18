@@ -317,27 +317,81 @@ type Watermark struct {
 	RowsAccepted int64
 }
 
-// SearchFilter — разрешённые (allowlist) фильтры поиска. Любые другие поля
-// запроса отклоняются на уровне API.
+// SearchFilter — разрешённые (allowlist) фильтры поиска и аналитики. Любые
+// другие поля запроса отклоняются на уровне API. Все поля — только из данных,
+// реально присутствующих в market.listings_history (см. ANALOG_SEARCH.md).
+//
+// Поля, которых нет в данных (year_built, condition, repair, purpose,
+// communications, has_photos, person_type, статусы проекта), сознательно НЕ
+// добавлены: фильтр, который всегда возвращает пустую выборку, вводил бы в
+// заблуждение.
 type SearchFilter struct {
 	PropertyType string
 	DealType     string // sale|rent (нормализованный) либо offer|transaction (совместимость с core)
 	PriceKind    string
 	RegionCode   string
 	City         string
+	District     string
+	Address      string // подстрока адреса; street — алиас (в данных только address)
+	Metro        string
 	SourceCode   string
 	Currency     string
-	ObservedFrom *time.Time
-	ObservedTo   *time.Time
-	AsOf         *time.Time
-	PriceMin     *decimal.Decimal
-	PriceMax     *decimal.Decimal
-	AreaMin      *decimal.Decimal
-	AreaMax      *decimal.Decimal
-	Lat          *float64
-	Lon          *float64
-	RadiusM      int
+
+	// Временные границы. Published* — по дате публикации объявления,
+	// Observed* — по дате наблюдения (снимка), AsOf — дата оценки.
+	// First/LastObserved* — по текущей витрине listing_lifecycle (см. chstore).
+	ObservedFrom      *time.Time
+	ObservedTo        *time.Time
+	AsOf              *time.Time
+	PublishedFrom     *time.Time
+	PublishedTo       *time.Time
+	FirstObservedFrom *time.Time
+	FirstObservedTo   *time.Time
+	LastObservedFrom  *time.Time
+	LastObservedTo    *time.Time
+
+	PriceMin       *decimal.Decimal
+	PriceMax       *decimal.Decimal
+	PricePerM2Min  *decimal.Decimal
+	PricePerM2Max  *decimal.Decimal
+	// PriceDeviationPct — ±% от опорной цены (subject.price, иначе середина
+	// price_min/price_max). В SQL подставляется уже пересечением PriceMin/Max
+	// (см. search.buildRequest), поле хранится для прозрачности/хеша курсора.
+	PriceDeviationPct *float64
+	AreaMin           *decimal.Decimal
+	AreaMax           *decimal.Decimal
+	AreaLivingMin     *decimal.Decimal
+	AreaLivingMax     *decimal.Decimal
+	AreaKitchenMin    *decimal.Decimal
+	AreaKitchenMax    *decimal.Decimal
+
+	RoomsMin       *int
+	RoomsMax       *int
+	FloorMin       *int
+	FloorMax       *int
+	FloorsTotalMin *int
+	FloorsTotalMax *int
+	WallMaterial   string // = attributes['Тип дома'] в данных; house_type — алиас
+	MarketSegment  string // new|secondary|unknown|not_applicable (выводится из attributes)
+	HasPriceChange *bool
+	HasPriceCut    *bool
+
+	Lat     *float64
+	Lon     *float64
+	RadiusM int
+	LatMin  *float64
+	LatMax  *float64
+	LonMin  *float64
+	LonMax  *float64
+
 	OnlyActive   *bool
+	HasCoords    *bool
+	AreaValid    *bool
+	QualityMin   *int
+	HasAnomalies *bool
+
+	// MinScore — пост-фильтр по итоговому score (0..1), не SQL-условие.
+	MinScore *float64
 }
 
 // SearchRequest — запрос поиска (после проверки ACL).
@@ -356,25 +410,68 @@ type SearchRequest struct {
 	SnapshotIngestedAt time.Time
 }
 
-// ScoreComponent — вклад одного признака в score.
+// ScoreComponent — вклад одного признака в score. Компонент присутствует в
+// Explanation всегда (даже если данных нет): Available=false, Value=0,
+// Contribution=0, Detail содержит «нет данных» или «не применяется».
 type ScoreComponent struct {
 	Name         string   `json:"name"`
 	Weight       float64  `json:"weight"`
 	Value        float64  `json:"value"`
 	Contribution float64  `json:"contribution"`
+	Available    bool     `json:"available"`
 	Detail       string   `json:"detail,omitempty"`
 	DistanceM    *float64 `json:"distance_m,omitempty"`
 }
 
-// Explanation — объяснимое ранжирование baseline.
+// Explanation — объяснимое категорийно-зависимое ранжирование workflow-v1.
+//
+// Формула: score = Σ weight_i × value_i по критериям, где weight_i — доля
+// критерия в профиле категории (сумма весов = 1 после нормализации), value_i ∈
+// [0,1] — близость. Отсутствующий критерий получает value=0, Available=false и
+// НЕ перераспределяет свой вес на другие критерии: иначе аналог без данных
+// ранжировался бы выше аналога с известным несовпадением. Coverage — сумма
+// весов критериев с данными (0..1); Missing — имена критериев без данных.
 type Explanation struct {
 	AlgorithmVersion string             `json:"algorithm_version"`
 	Score            float64            `json:"score"`
+	Profile          string             `json:"profile"`  // профиль весов: apartment|house|land|commercial|room|garage|other
+	Coverage         float64            `json:"coverage"` // доля веса критериев с данными, 0..1
 	Weights          map[string]float64 `json:"weights"`
 	Components       []ScoreComponent   `json:"components"`
 	GeoMode          string             `json:"geo_mode"`             // exact | unavailable
 	AreaMode         string             `json:"area_mode"`            // exact | unavailable
 	RoomsMode        string             `json:"rooms_mode,omitempty"` // exact | unavailable
+	Missing          []string           `json:"missing,omitempty"`    // критерии без данных
+}
+
+// MapCell — серверный агрегат H3-ячейки для карты аналогов.
+type MapCell struct {
+	Key             string   `json:"key"` // H3 index (decimal string)
+	Lat             float64  `json:"lat"` // центр ячейки
+	Lon             float64  `json:"lon"` // центр ячейки
+	Count           int64    `json:"count"`
+	MedianPrice     *float64 `json:"median_price"`
+	MedianUnitPrice *float64 `json:"median_unit_price"`
+	P25UnitPrice    *float64 `json:"p25_unit_price"`
+	P75UnitPrice    *float64 `json:"p75_unit_price"`
+}
+
+// MapBounds — границы возвращённых ячеек (по их центрам).
+type MapBounds struct {
+	MinLat float64 `json:"min_lat"`
+	MaxLat float64 `json:"max_lat"`
+	MinLon float64 `json:"min_lon"`
+	MaxLon float64 `json:"max_lon"`
+}
+
+// MapAggregate — результат серверной агрегации для карты аналогов (chstore).
+type MapAggregate struct {
+	Resolution int
+	Cells      []MapCell
+	Total      int64
+	TotalCells int
+	Truncated  bool
+	Bounds     *MapBounds
 }
 
 // SearchHit — одно найденное наблюдение с оценкой.

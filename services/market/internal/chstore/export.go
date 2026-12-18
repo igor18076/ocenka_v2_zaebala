@@ -35,7 +35,7 @@ func (s *Store) StreamObservations(ctx context.Context, req domain.SearchRequest
 	defer rows.Close()
 	var n int64
 	for rows.Next() {
-		o, err := scanObservation(rows, true)
+		o, err := scanObservation(rows, true, true)
 		if err != nil {
 			return n, err
 		}

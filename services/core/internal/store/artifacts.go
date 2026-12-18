@@ -82,17 +82,9 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 				[]httpx.FieldError{{Field: "method_version", Code: "unsupported_method_version", Message: "Доступна версия 1"}})
 		}
 		params := mergeMethodParameters(project.MethodParameters, in.Overrides)
-		// 1) нерассмотренные факты (наличие фактов не обязательно; важно, чтобы
-		//    не было proposed/conflict — спорные данные не должны попасть в расчёт).
-		ev, err := readinessEvidenceCounts(ctx, tx, p.TenantID, project.ID)
-		if err != nil {
-			return err
-		}
-		if ev.Pending > 0 {
-			return httpx.Conflict("evidence_not_approved",
-				fmt.Sprintf("Есть неподтверждённые факты (%d). Утвердите или отклоните их", ev.Pending))
-		}
-		// 2) карточка объекта и (если требует методика) площадь объекта.
+		// 1) карточка объекта и (если требует методика) площадь объекта.
+		//    Нерассмотренные факты не входят во вход расчёта и не блокируют
+		//    его (они важны для отчёта; readiness показывает предупреждение).
 		asset, err := primaryAsset(ctx, tx, p.TenantID, project.ID)
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -204,6 +196,14 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 		if err != nil {
 			return err
 		}
+		// Фиксируем выбранную методику/параметры в проекте (без bump ревизии:
+		// они уже вошли в неизменяемый снимок расчёта и не меняют данные).
+		if _, err := tx.Exec(ctx, `UPDATE projects SET selected_method_code = $3,
+			selected_method_version = $4, method_parameters = $5::jsonb
+			WHERE id = $1 AND tenant_id = $2`, project.ID, p.TenantID, methodCode, methodVersion, mustJSON(params)); err != nil {
+			return err
+		}
+		project.SelectedMethodCode, project.SelectedMethodVersion, project.MethodParameters = methodCode, methodVersion, params
 		calc, err = scanCalculation(tx.QueryRow(ctx, `
 			INSERT INTO calculations (tenant_id, project_id, revision, method_code, method_version,
 				input_hash, request_input, status, created_by)
@@ -934,6 +934,9 @@ func valuationInput(snapshot map[string]any) map[string]any {
 				row["source"] = v
 			}
 			if snap, ok := m["snapshot"].(map[string]any); ok {
+				if v, ok := snap["weight"]; ok && v != nil && fmt.Sprint(v) != "" {
+					row["weight"] = fmt.Sprint(v)
+				}
 				if v, ok := snap["price"]; ok && v != nil {
 					row["price"] = v
 				}
@@ -956,6 +959,42 @@ func valuationInput(snapshot map[string]any) map[string]any {
 				}
 				if v, ok := adj["flr_pct"]; ok {
 					row["adj_flr_pct"] = v
+				}
+				// Допускаем короткие коды из контракта (torg/loc/rep/flr).
+				for short, dest := range map[string]string{
+					"torg": "adj_torg_pct", "loc": "adj_loc_pct",
+					"rep": "adj_rep_pct", "flr": "adj_flr_pct",
+				} {
+					if v, ok := adj[short]; ok {
+						row[dest] = v
+					}
+				}
+			} else if arr, ok := m["adjustments"].([]any); ok {
+				// Контрактный формат: [{code:"torg", percent:"-4.0"}, ...].
+				for _, rawAdj := range arr {
+					am, ok := rawAdj.(map[string]any)
+					if !ok {
+						continue
+					}
+					code := strings.ToLower(strings.TrimSpace(fmt.Sprint(am["code"])))
+					var dest string
+					switch code {
+					case "torg", "adj_torg_pct":
+						dest = "adj_torg_pct"
+					case "loc", "adj_loc_pct":
+						dest = "adj_loc_pct"
+					case "rep", "adj_rep_pct":
+						dest = "adj_rep_pct"
+					case "flr", "adj_flr_pct":
+						dest = "adj_flr_pct"
+					default:
+						continue
+					}
+					if v, ok := am["percent"]; ok {
+						row[dest] = v
+					} else if v, ok := am["value"]; ok {
+						row[dest] = v
+					}
 				}
 			}
 			rows = append(rows, row)

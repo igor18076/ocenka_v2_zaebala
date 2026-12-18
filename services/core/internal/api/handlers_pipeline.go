@@ -84,6 +84,14 @@ func (s *Server) handleCreateComparable(w http.ResponseWriter, r *http.Request, 
 		s.fail(w, r, err)
 		return
 	}
+	rev, err := ifMatchRevision(r)
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	if rev != nil {
+		in.ExpectedRevision = rev
+	}
 	if err := in.Validate(); err != nil {
 		s.fail(w, r, validationError(err))
 		return

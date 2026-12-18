@@ -497,6 +497,16 @@ func (s *Store) ApplyValuationCompleted(ctx context.Context, env evt.Envelope) e
 						}
 					}
 				}
+				// Шаги расчёта лежат на верхнем уровне ответа valuation
+				// (calculationDTO.steps), а подходы/компоненты — в result.components.
+				// Сохраняем их в неизменяемом снимке результата, чтобы UI и отчёт
+				// видели формулы/промежуточные значения, а не «шаги отсутствуют».
+				if v, ok := detailed["steps"]; ok {
+					result["steps"] = v
+				}
+				if comps, ok := result["components"]; ok {
+					result["approaches"] = comps
+				}
 				if payload.Value == "" {
 					if v, ok := detailed["value"].(string); ok {
 						result["value"] = v

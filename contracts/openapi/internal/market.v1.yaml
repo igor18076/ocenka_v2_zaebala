@@ -40,6 +40,8 @@ tags:
     description: Справочник территорий PostGIS
   - name: ads
     description: Импорт объявлений из внешнего ADS API
+  - name: objects
+    description: Карточка объекта недвижимости по локальным данным (PG + CH, без ADS API)
   - name: admin
     description: Административные операции (scope ACL)
   - name: service
@@ -261,6 +263,43 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /internal/v1/search/map:
+    post:
+      tags: [search]
+      summary: Серверная агрегация аналогов для карты (H3-ячейки, count и медианы)
+      description: |
+        Те же фильтры, что у `POST /internal/v1/search` (тот же allowlist и
+        валидация BuildFilter), плюс `zoom` / `bbox` / `limit` (лимит — число
+        H3-ячеек). Точки в браузер не выгружаются: возвращаются агрегаты по
+        H3-ячейкам (разрешение по zoom), `total` — число уникальных объявлений
+        с валидными координатами, `total_cells` — число различных ячеек.
+
+        Требуется географический скоуп: `region_code`, `city`, `district`,
+        `bbox` или `lat`/`lon` — иначе 400. `subject`/`sort`/`cursor` в теле не
+        принимаются (строгий decode). `zoom`: slippy-map zoom, клампится в
+        4..13; resolution: <=5→4, 6–7→5, 8→6, 9→7, 10–11→8, >=12→9.
+        `bbox` — `{min_lat, min_lon, max_lat, max_lon}`; можно передать либо в
+        `filters.lat_min/lat_max/lon_min/lon_max`, либо на верхнем уровне.
+        Медианы описательные, по «сырым» `price`/`price_per_m2` (NULL
+        игнорируются; при отсутствии значений — null), без IQR-фильтра.
+        `cells` отсортированы по `count` desc, затем по ключу; при усечении по
+        `limit` возвращаются самые крупные ячейки, `truncated=true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SearchMapRequest' }
+      responses:
+        '200':
+          description: H3-агрегаты для карты
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SearchMapResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
   /internal/v1/analytics:
     post:
       tags: [analytics]
@@ -454,6 +493,108 @@ paths:
                   limit: { type: integer }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
+
+  /internal/v1/objects/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string, maxLength: 128 }
+        description: |
+          listing_id `ads:<source_id>:<avitoid>` (например `ads:1:1021192411`),
+          `obs:<observation_id>` или сам observation_id (`ads_<hex>` / 64 hex).
+          Двоеточие допустимо: Go ServeMux матчит `{id}` в пределах одного сегмента.
+      - name: observation_id
+        in: query
+        required: false
+        schema: { type: string, maxLength: 128 }
+        description: |
+          Альтернативный вход по observation_id (имеет приоритет над path id;
+          для него можно передать любой валидный id, например `/objects/_?observation_id=...`).
+    get:
+      tags: [objects]
+      summary: Полная карточка объекта недвижимости по локальным данным
+      description: |
+        Собирается только из локальных данных Market: PostgreSQL
+        (`ads_listings`, `ads_versions`, `ads_actual_checks`, при наличии —
+        `ads_version_extras`) и точечного чтения ClickHouse
+        (`market.listings_history` по `observation_id`, без сканирования по
+        `listing_id`). Запросы к ADS API не выполняются; изображения передаются
+        только URL из `raw.images[].imgurl` и не скачиваются.
+
+        Если `id` — `observation_id` или `obs:<observation_id>`, карточка всё
+        равно строится по ПОСЛЕДНЕЙ версии объявления, а история содержит все
+        канонические версии.
+
+        Семантика:
+          - валюта и decimal-поля — строками (как в остальном Market API);
+          - `history` / `price_history` / `changes` — по возрастанию времени;
+            `price_history` содержит только точки изменения цены/цены за м²
+            (подряд идущие одинаковые значения схлопнуты);
+          - `is_active` — лучший известный статус: результат проверки
+            `ads_actual_checks`, иначе флаг `is_actual` последней версии ADS API
+            (11/1 = активно); `actuality.status` честно различает
+            `confirmed_active|confirmed_inactive` и
+            `api_flag_active|api_flag_inactive|unknown`; отсутствие проверки не
+            означает снятие объявления;
+          - `price_per_m2` — цена за м²; `unit_price`/`price_unit` повторяют
+            семантику analytics v2: продажа — за м² (земля — за сотку), аренда —
+            цена за период (`RUB_PER_DAY` / `RUB_PER_MONTH`);
+          - `duplicates` — эвристика (не подтверждение): тот же город, тип и
+            сделка, площадь ±max(3 м², 10%), далее scoring по нормализованному
+            адресу, расстоянию (<=150 м), площади, комнатам, этажу и цене;
+            не более 10, сам объект исключён. Тяжёлый запрос ограничен 500 мс:
+            при таймауте/недостатке данных список пуст, причина — в `warnings`;
+          - `attributes` — человекочитаемые параметры из `raw.params`,
+            `raw.params2`, `raw.gk_params` и ClickHouse `attributes` (группы
+            `О квартире`, `О доме`, `ЖК`, `CH`); `additional_params` — полный
+            плоский список пар ключ-значение (включая `param_*`); контактные
+            ключи (`phone_*`, `person_*`, `contact*`, e-mail и т.п.) исключены,
+            телефоны в значениях параметров замаскированы;
+          - `meta.warnings` — честные пометки об отсутствии фото/координат/
+            истории/CH-строки/проверок актуальности; `meta.disclaimer` —
+            исчезновение объявления не трактуется как продажа;
+          - `history[].is_active` — флаг `api_is_actual` версии (справочно, не
+            подтверждён проверкой).
+      responses:
+        '200':
+          description: Карточка объекта
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectCard' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+
+  /internal/v1/objects/batch:
+    post:
+      tags: [objects]
+      summary: Краткие карточки объектов для таблицы поиска (батч до 50 id)
+      description: |
+        Быстрый батч без описаний, истории, атрибутов и эвристики дублей:
+        последняя версия из PG (`ads_listings.current_version_id` →
+        `ads_versions`), первая фотография и число фото из `raw->images`.
+        `raw` детостится только для `images[0]`/длины массива; остальные поля —
+        нормализованные колонки. Неизвестные/невалидные id возвращаются в
+        `missing`. Если уникальных id больше `limit` (по умолчанию 50, максимум
+        50), обрабатываются первые `limit`, остальные — в `unprocessed`,
+        `truncated=true`.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ObjectCardBatchRequest' }
+      responses:
+        '200':
+          description: Краткие карточки и список ненайденных id
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ObjectCardBatchResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
 
   /internal/v1/datasets:
     get:
@@ -969,19 +1110,28 @@ components:
       nullable: true
       properties:
         algorithm_version: { type: string }
-        score: { type: number }
+        score: { type: number, minimum: 0, maximum: 1, description: 'workflow-v1: Σ weight×value; 0..1 (в UI ×100)' }
+        profile: { enum: [apartment, house, land, commercial, room, garage, other], description: 'Профиль весов по категории объекта оценки (garage/parking → garage)' }
+        coverage: { type: number, minimum: 0, maximum: 1, description: 'Сумма весов критериев, по которым есть данные (0..1)' }
         weights: { type: object, additionalProperties: { type: number } }
         geo_mode: { enum: [exact, unavailable] }
         area_mode: { enum: [exact, unavailable] }
+        rooms_mode: { enum: [exact, unavailable] }
+        missing:
+          type: array
+          description: Критерии с весом > 0, по которым нет данных (value=0, вес не перераспределяется)
+          items: { type: string }
         components:
           type: array
+          description: 'Все 10 критериев в фиксированном порядке; отсутствие данных — available=false, value=0, detail «нет данных: …»; неприменимый критерий — weight=0, «не применяется…»'
           items:
             type: object
             properties:
-              name: { enum: [distance, area, type, recency] }
+              name: { enum: [geo, area, rooms, type, floor, year, building, condition, recency, completeness] }
               weight: { type: number }
               value: { type: number }
               contribution: { type: number }
+              available: { type: boolean }
               detail: { type: string }
               distance_m: { type: number }
 
@@ -993,26 +1143,7 @@ components:
         domain: { enum: [real_estate, vehicle, equipment, machinery] }
         scope: { enum: [all, system, tenant], default: all }
         filters:
-          type: object
-          additionalProperties: false
-          properties:
-            property_type: { type: string }
-            deal_type: { type: string, description: 'sale/rent либо offer/transaction (совместимость с core)' }
-            region_code: { type: string }
-            city: { type: string }
-            source_code: { type: string }
-            currency: { type: string }
-            observed_from: { type: string, format: date-time }
-            observed_to: { type: string, format: date-time }
-            as_of: { type: string, format: date-time, description: 'Дата оценки: наблюдения позже исключаются' }
-            price_min: { type: string }
-            price_max: { type: string }
-            area_min: { type: string }
-            area_max: { type: string }
-            lat: { type: number }
-            lon: { type: number }
-            radius_m: { type: integer, minimum: 0, maximum: 100000 }
-            only_active: { type: boolean }
+          $ref: '#/components/schemas/SearchFilters'
         subject:
           type: object
           additionalProperties: false
@@ -1023,19 +1154,99 @@ components:
             area_m2: { type: string }
             property_type: { type: string }
             radius_m: { type: integer, minimum: 0, maximum: 100000 }
+            rooms: { type: integer, minimum: 0, maximum: 100 }
+            price: { type: string, description: 'Цена объекта оценки (опорная для price_deviation_pct; в score не входит)' }
+            floor: { type: integer, minimum: 0, maximum: 500 }
+            floors_total: { type: integer, minimum: 0, maximum: 500 }
+            year_built: { type: integer, minimum: 1500, maximum: 2200 }
+            wall_material: { type: string }
+            condition: { type: string }
         sort:
           type: array
-          items: { enum: [observed_at_desc, observed_at_asc, price_per_m2_asc, price_per_m2_desc] }
+          description: 'Берётся первый не-relevance элемент; по умолчанию relevance (= score_desc). distance_asc требует координат subject/filters'
+          items: { enum: [relevance, score_desc, observed_at_desc, observed_at_asc, price_per_m2_asc, price_per_m2_desc, price_asc, price_desc, area_asc, area_desc, distance_asc] }
         limit: { type: integer, minimum: 1, maximum: 200, default: 50 }
         cursor: { type: string }
         allow_future_observations:
           type: boolean
           default: false
           description: Явное отступление от правила «не использовать наблюдения позже даты оценки»
+        count:
+          type: boolean
+          default: false
+          description: 'true (или ?count=1): точный total отдельным count-запросом (uniqExact listing_id, без FINAL)'
+        weights:
+          type: object
+          additionalProperties: { type: number, minimum: 0, maximum: 100 }
+          description: 'Переопределения весов критериев (geo, area, rooms, type, floor, year, building, condition, recency, completeness); нормализуются в профиле категории'
+
+    SearchFilters:
+      type: object
+      additionalProperties: false
+      description: |
+        Allowlist фильтров поиска/аналитики/карты (одинаков для всех трёх).
+        Неподдерживаемые сознательно отсутствуют (нет данных в CH): year_built,
+        condition, repair, purpose/назначение, communications, has_photos,
+        person_type, has_duplicates, статусы рассмотрения.
+      properties:
+        property_type: { type: string, description: 'apartment|house|land|commercial|garage|room|parking|other|unknown; русские синонимы (квартира, дом, участок…) нормализуются' }
+        deal_type: { type: string, description: 'sale/rent либо offer/transaction (совместимость с core)' }
+        region_code: { type: string, description: 'В БД верхний регистр (ИРКУТСКАЯ ОБЛАСТЬ, МОСКВА); сервер приводит к upper' }
+        city: { type: string, description: 'Сравнение без учёта регистра (lowerUTF8)' }
+        district: { type: string, description: 'Подстрока district без учёта регистра' }
+        address: { type: string, description: 'Подстрока address без учёта регистра' }
+        street: { type: string, description: 'Алиас address (отдельной колонки улицы в данных нет)' }
+        metro: { type: string, description: "Подстрока attributes['metro'] без учёта регистра; в Москве/СПб — станция, в Иркутске источник кладёт район города" }
+        source_code: { type: string, description: 'ads:cian, ads:avito, ads:yandex_realty, ads:youla, ads:sob, ads:domclick…' }
+        currency: { type: string }
+        observed_from: { type: string, format: date-time }
+        observed_to: { type: string, format: date-time }
+        as_of: { type: string, format: date-time, description: 'Дата оценки: наблюдения позже исключаются' }
+        published_from: { type: string, format: date-time }
+        published_to: { type: string, format: date-time }
+        first_observed_from: { type: string, format: date-time, description: 'По текущей витрине listing_lifecycle; не time-travel (не пересчитывается на as_of)' }
+        first_observed_to: { type: string, format: date-time }
+        last_observed_from: { type: string, format: date-time, description: 'По текущей витрине listing_lifecycle; не time-travel' }
+        last_observed_to: { type: string, format: date-time }
+        price_min: { type: string }
+        price_max: { type: string }
+        price_per_m2_min: { type: string }
+        price_per_m2_max: { type: string }
+        price_deviation_pct: { type: number, minimum: 0, maximum: 100, description: '±% от опорной цены: subject.price, иначе середина price_min/price_max; пересекается с price_min/max; без опоры — 400' }
+        area_min: { type: string }
+        area_max: { type: string }
+        area_living_min: { type: string, description: "attributes['Жилая площадь'], м² (значения >0; 0 = не задано)" }
+        area_living_max: { type: string }
+        area_kitchen_min: { type: string, description: "attributes['Площадь кухни'], м² (значения >0; 0 = не задано)" }
+        area_kitchen_max: { type: string }
+        rooms_min: { type: integer, minimum: 0, maximum: 100 }
+        rooms_max: { type: integer, minimum: 0, maximum: 100 }
+        floor_min: { type: integer, minimum: 0, maximum: 500 }
+        floor_max: { type: integer, minimum: 0, maximum: 500 }
+        floors_total_min: { type: integer, minimum: 0, maximum: 500 }
+        floors_total_max: { type: integer, minimum: 0, maximum: 500 }
+        wall_material: { type: string, description: 'Точное значение без учёта регистра (Кирпичный, Панельный, Монолитный…); в данных совпадает с attributes[Тип дома]' }
+        house_type: { type: string, description: 'Алиас wall_material' }
+        market_segment: { enum: [new, secondary, unknown, not_applicable], description: 'new=Новостройка, secondary=Вторичка; выводится из attributes как analytics v2' }
+        has_price_change: { type: boolean, description: 'true — цена менялась; false — не менялась; не задано — без фильтра (listing_lifecycle)' }
+        has_price_cut: { type: boolean, description: 'true — было снижение цены (price_cuts > 0); false — не было' }
+        lat: { type: number }
+        lon: { type: number }
+        radius_m: { type: integer, minimum: 0, maximum: 100000, description: 'Радиус вокруг lat/lon; без radius_m — точное совпадение H3-ячейки; radius_m без lat/lon — 400' }
+        lat_min: { type: number }
+        lat_max: { type: number }
+        lon_min: { type: number }
+        lon_max: { type: number }
+        only_active: { type: boolean, description: 'Принимается для совместимости; в текущем срезе is_active=1 у всех строк истории (no-op)' }
+        has_coords: { type: boolean }
+        area_valid: { type: boolean, description: 'Площадь >0 и без флагов area_anomaly/invalid_area/area_out_of_range' }
+        quality_min: { type: integer, minimum: 0, maximum: 100, description: 'quality_score >= N (полнота базовых полей 0..100)' }
+        has_anomalies: { type: boolean, description: 'true — только с аномалиями; false — только без аномалий (price/area/rooms-флаги)' }
+        min_score: { type: number, minimum: 0, maximum: 1, description: 'Пост-фильтр по итоговому score; total тогда — число прошедших кандидатов (нижняя граница при truncated)' }
 
     SearchResponse:
       type: object
-      required: [items, watermark_at, algorithm_version, snapshot_at]
+      required: [items, watermark_at, algorithm_version, snapshot_at, total, path]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Observation' } }
         next_cursor: { type: string, nullable: true }
@@ -1045,6 +1256,72 @@ components:
         truncated: { type: boolean, description: 'Набор кандидатов ограничен; результат неполный' }
         candidates: { type: integer }
         limit: { type: integer }
+        total: { type: integer, description: 'Число найденных уникальных объявлений; при total_is_lower_bound=true — нижняя граница (candidates)' }
+        total_is_lower_bound: { type: boolean }
+        path: { type: string, enum: [history], description: 'Путь исполнения: history (listings_history без FINAL, дедупликация в Go)' }
+        slow: { type: boolean, description: 'true, если запрос выполнялся дольше 2 с' }
+
+    SearchMapRequest:
+      type: object
+      required: [domain]
+      additionalProperties: false
+      properties:
+        domain: { enum: [real_estate, vehicle, equipment, machinery] }
+        scope: { enum: [all, system, tenant], default: all }
+        filters: { $ref: '#/components/schemas/SearchFilters' }
+        zoom: { type: integer, minimum: 0, maximum: 22, default: 10, description: 'Slippy-map zoom; клампится в 4..13; resolution: <=5→4, 6–7→5, 8→6, 9→7, 10–11→8, >=12→9' }
+        bbox:
+          type: object
+          additionalProperties: false
+          description: 'Альтернатива filters.lat_min/lat_max/lon_min/lon_max (нельзя одновременно в обоих местах)'
+          properties:
+            min_lat: { type: number }
+            max_lat: { type: number }
+            min_lon: { type: number }
+            max_lon: { type: number }
+        limit: { type: integer, minimum: 1, maximum: 2000, default: 500, description: 'Максимум H3-ячеек в ответе (не объявлений)' }
+
+    SearchMapResponse:
+      type: object
+      required: [resolution, cells, total, truncated, algorithm_version]
+      properties:
+        resolution: { type: integer, minimum: 4, maximum: 9, description: 'Разрешение H3' }
+        cells:
+          type: array
+          items: { $ref: '#/components/schemas/MapCell' }
+        total: { type: integer, description: 'Число уникальных объявлений с валидными координатами (сумма count по всем ячейкам)' }
+        total_cells: { type: integer, description: 'Число различных H3-ячеек по всей выборке (до усечения по limit)' }
+        truncated: { type: boolean }
+        limit: { type: integer }
+        bounds: { $ref: '#/components/schemas/MapBounds' }
+        path: { type: string, enum: [history] }
+        slow: { type: boolean }
+        algorithm_version: { type: string }
+        snapshot_at: { type: string, format: date-time }
+        watermark_at: { type: string, format: date-time }
+
+    MapCell:
+      type: object
+      required: [key, lat, lon, count]
+      properties:
+        key: { type: string, description: 'H3 index в десятичной записи (например 612800331744542719)' }
+        lat: { type: number, description: 'Широта центра H3-ячейки' }
+        lon: { type: number, description: 'Долгота центра H3-ячейки' }
+        count: { type: integer, description: 'Число уникальных объявлений в ячейке' }
+        median_price: { type: number, nullable: true, description: 'Медиана цены предложения (сырые price, NULL игнорируются)' }
+        median_unit_price: { type: number, nullable: true, description: 'Медиана price_per_m2' }
+        p25_unit_price: { type: number, nullable: true }
+        p75_unit_price: { type: number, nullable: true }
+
+    MapBounds:
+      type: object
+      nullable: true
+      description: Границы возвращённых ячеек (по центрам)
+      properties:
+        min_lat: { type: number }
+        max_lat: { type: number }
+        min_lon: { type: number }
+        max_lon: { type: number }
 
     AnalyticsRequest:
       type: object
@@ -1128,3 +1405,226 @@ components:
         name: { type: string }
         level: { enum: [country, region, city, district] }
         distance_m: { type: number }
+
+    ObjectCardAttribute:
+      type: object
+      required: [key, value]
+      properties:
+        key: { type: string }
+        value: { type: string }
+        group: { type: string }
+
+    ObjectCardParam:
+      type: object
+      required: [key, value]
+      properties:
+        key: { type: string }
+        value: { type: string }
+
+    ObjectCardObject:
+      type: object
+      required: [listing_id, observation_id, source_code, title, description, currency, property_type,
+                 deal_type, rent_period, photos, attributes, additional_params]
+      properties:
+        listing_id: { type: string, examples: ['ads:1:1021192411'] }
+        observation_id: { type: string, examples: ['ads_0bb953a716de92a8591cfa691db2cbb4'] }
+        source_code: { type: string, examples: ['ads:avito'] }
+        source_url: { type: string }
+        title: { type: string }
+        description: { type: string }
+        price: { type: string, nullable: true, description: 'Decimal-строка, например "20500000.00"' }
+        price_per_m2: { type: string, nullable: true }
+        unit_price: { type: string, nullable: true, description: 'Цена за единицу по price_unit (analytics v2)' }
+        price_unit:
+          type: string
+          enum: ['', RUB_PER_M2, RUB_PER_SOTKA, RUB_PER_MONTH, RUB_PER_DAY]
+        currency: { type: string, examples: [RUB] }
+        property_type: { type: string, examples: [apartment] }
+        deal_type: { type: string, examples: [sale] }
+        rent_period:
+          type: string
+          enum: ['', daily, long, unknown]
+        category: { type: string, examples: ['Квартиры'] }
+        address: { type: string }
+        region: { type: string }
+        city: { type: string }
+        district: { type: string }
+        lat: { type: number, nullable: true }
+        lon: { type: number, nullable: true }
+        published_at: { type: string, format: date-time, nullable: true }
+        observed_at: { type: string, format: date-time }
+        updated_at:
+          type: string
+          format: date-time
+          description: 'source_updated_at версии; если источник не отдал — observed_at'
+        is_active: { type: boolean, nullable: true }
+        last_checked_at: { type: string, format: date-time, nullable: true }
+        floor: { type: integer, nullable: true }
+        floors_total: { type: integer, nullable: true }
+        rooms: { type: integer, nullable: true }
+        area_m2: { type: string, nullable: true }
+        year_built: { type: integer, nullable: true }
+        wall_material: { type: string }
+        condition: { type: string }
+        photos: { type: array, items: { type: string, format: uri } }
+        attributes: { type: array, items: { $ref: '#/components/schemas/ObjectCardAttribute' } }
+        additional_params: { type: array, items: { $ref: '#/components/schemas/ObjectCardParam' } }
+
+    ObjectCardHistoryItem:
+      type: object
+      required: [observation_id, observed_at, title, address, source_url]
+      properties:
+        observation_id: { type: string }
+        observed_at: { type: string, format: date-time }
+        price: { type: string, nullable: true }
+        area_m2: { type: string, nullable: true }
+        rooms: { type: integer, nullable: true }
+        floor: { type: integer, nullable: true }
+        title: { type: string }
+        address: { type: string }
+        is_active: { type: boolean, nullable: true, description: 'Флаг api_is_actual версии (справочно)' }
+        source_url: { type: string }
+
+    ObjectCardPricePoint:
+      type: object
+      required: [date]
+      properties:
+        date: { type: string, format: date-time }
+        price: { type: string, nullable: true }
+        price_per_m2: { type: string, nullable: true }
+
+    ObjectCardChange:
+      type: object
+      required: [field, observed_at]
+      properties:
+        field: { type: string, examples: [price] }
+        from: { type: string, nullable: true }
+        to: { type: string, nullable: true }
+        observed_at: { type: string, format: date-time }
+
+    ObjectCardCheck:
+      type: object
+      required: [checked_at, is_actual]
+      properties:
+        checked_at: { type: string, format: date-time }
+        is_actual: { type: boolean }
+
+    ObjectCardActuality:
+      type: object
+      required: [status, source, note, checks]
+      properties:
+        is_active: { type: boolean, nullable: true }
+        status:
+          type: string
+          enum: [confirmed_active, confirmed_inactive, api_flag_active, api_flag_inactive, unknown]
+        last_checked_at: { type: string, format: date-time, nullable: true }
+        source:
+          type: string
+          enum: [ads_actual_checks, ads_listings, ads_versions, none]
+        note: { type: string }
+        checks:
+          type: array
+          description: Последние проверки ads_actual_checks (до 20, новые первыми)
+          items: { $ref: '#/components/schemas/ObjectCardCheck' }
+
+    ObjectCardDuplicate:
+      type: object
+      required: [listing_id, title, address, source_code, reason, score]
+      properties:
+        listing_id: { type: string }
+        title: { type: string }
+        price: { type: string, nullable: true }
+        area_m2: { type: string, nullable: true }
+        rooms: { type: integer, nullable: true }
+        address: { type: string }
+        source_code: { type: string }
+        distance_m: { type: number, nullable: true }
+        reason: { type: string, description: 'Человекочитаемое объяснение эвристики (не подтверждение дубля)' }
+        score: { type: number, minimum: 0, maximum: 1 }
+
+    ObjectCardPriceStats:
+      type: object
+      properties:
+        changes: { type: integer }
+        cuts: { type: integer }
+        ups: { type: integer }
+        max_cut_pct: { type: number }
+        min_price: { type: string, nullable: true }
+        max_price: { type: string, nullable: true }
+
+    ObjectCardMeta:
+      type: object
+      required: [fetched_at, data_sources, warnings, photo_policy, disclaimer]
+      properties:
+        fetched_at: { type: string, format: date-time }
+        data_sources: { type: array, items: { type: string } }
+        warnings: { type: array, items: { type: string } }
+        photo_policy: { type: string }
+        disclaimer: { type: string }
+        first_observed_at: { type: string, format: date-time, nullable: true }
+        last_observed_at: { type: string, format: date-time, nullable: true }
+        versions_count: { type: integer }
+        requested_id: { type: string }
+        resolved_by: { type: string, enum: [listing_id, observation_id] }
+        price_stats: { $ref: '#/components/schemas/ObjectCardPriceStats' }
+
+    ObjectCard:
+      type: object
+      required: [object, history, price_history, changes, actuality, duplicates, meta]
+      properties:
+        object: { $ref: '#/components/schemas/ObjectCardObject' }
+        history: { type: array, items: { $ref: '#/components/schemas/ObjectCardHistoryItem' } }
+        price_history: { type: array, items: { $ref: '#/components/schemas/ObjectCardPricePoint' } }
+        changes: { type: array, items: { $ref: '#/components/schemas/ObjectCardChange' } }
+        actuality: { $ref: '#/components/schemas/ObjectCardActuality' }
+        duplicates: { type: array, items: { $ref: '#/components/schemas/ObjectCardDuplicate' } }
+        meta: { $ref: '#/components/schemas/ObjectCardMeta' }
+
+    ObjectCardBatchRequest:
+      type: object
+      required: [ids]
+      additionalProperties: false
+      properties:
+        ids:
+          type: array
+          minItems: 1
+          maxItems: 500
+          items: { type: string, maxLength: 128 }
+          description: listing_id вида ads:<source_id>:<avitoid>
+        limit: { type: integer, minimum: 1, maximum: 50, default: 50 }
+
+    ObjectCardBatchItem:
+      type: object
+      required: [listing_id, title, source_code, source_url, observed_at, photo_count, property_type, deal_type]
+      properties:
+        listing_id: { type: string }
+        title: { type: string }
+        price: { type: string, nullable: true }
+        price_per_m2: { type: string, nullable: true }
+        area_m2: { type: string, nullable: true }
+        rooms: { type: integer, nullable: true }
+        floor: { type: integer, nullable: true }
+        address: { type: string }
+        region: { type: string }
+        city: { type: string }
+        district: { type: string }
+        lat: { type: number, nullable: true }
+        lon: { type: number, nullable: true }
+        source_code: { type: string }
+        source_url: { type: string }
+        published_at: { type: string, format: date-time, nullable: true }
+        observed_at: { type: string, format: date-time }
+        is_active: { type: boolean, nullable: true }
+        main_photo: { type: string, format: uri, nullable: true }
+        photo_count: { type: integer, minimum: 0 }
+        property_type: { type: string }
+        deal_type: { type: string }
+
+    ObjectCardBatchResponse:
+      type: object
+      required: [items, missing]
+      properties:
+        items: { type: array, items: { $ref: '#/components/schemas/ObjectCardBatchItem' } }
+        missing: { type: array, items: { type: string } }
+        truncated: { type: boolean }
+        unprocessed: { type: array, items: { type: string } }

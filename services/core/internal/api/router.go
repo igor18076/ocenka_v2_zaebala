@@ -209,6 +209,7 @@ func (s *Server) routes() []Route {
 		{Method: "POST", Path: "/api/v1/market/ads/control", Perm: "market.ads", Handler: (*Server).proxyMarket},
 		{Method: "POST", Path: "/api/v1/market/ads/jobs", Perm: "market.ads", Handler: (*Server).proxyMarket},
 		{Method: "POST", Path: "/api/v1/market/search", Perm: "market.read", Handler: (*Server).proxyMarket},
+		{Method: "POST", Path: "/api/v1/market/search/map", Perm: "market.read", Handler: (*Server).proxyMarket},
 		{Method: "POST", Path: "/api/v1/market/analytics", Perm: "market.read", Handler: (*Server).proxyMarket},
 		{Method: "POST", Path: "/api/v1/market/analytics/export", Perm: "market.read", Handler: (*Server).proxyMarket},
 		{Method: "POST", Path: "/api/v1/market/analytics/districts", Perm: "market.read", Handler: (*Server).proxyMarket},
@@ -231,6 +232,9 @@ func (s *Server) routes() []Route {
 		{Method: "PATCH", Path: "/api/v1/projects/{id}/comparables/{comparable_id}", Perm: "comparable.approve", Handler: (*Server).handleDecideComparable},
 		{Method: "POST", Path: "/api/v1/projects/{id}/comparables/bulk", Perm: "comparable.approve", Handler: (*Server).handleBulkComparables},
 		{Method: "POST", Path: "/api/v1/projects/{id}/comparables/finish", Perm: "comparable.approve", Handler: (*Server).handleFinishComparables},
+		{Method: "POST", Path: "/api/v1/projects/{id}/comparables/from-object", Perm: "comparable.write", Handler: (*Server).handleCreateComparableFromObject},
+		{Method: "GET", Path: "/api/v1/projects/{id}/objects/{object_id}", Perm: "project.read", Handler: (*Server).handleProjectObject},
+		{Method: "POST", Path: "/api/v1/projects/{id}/objects/batch", Perm: "project.read", Handler: (*Server).handleProjectObjectsBatch},
 		{Method: "POST", Path: "/api/v1/projects/{id}/readiness", Perm: "project.read", Handler: (*Server).handleProjectReadiness},
 		{Method: "PUT", Path: "/api/v1/projects/{id}/method", Perm: "project.write", Handler: (*Server).handleSetProjectMethod},
 

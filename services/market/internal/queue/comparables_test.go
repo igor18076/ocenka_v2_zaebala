@@ -54,5 +54,5 @@ func TestCandidateFromHitIncludesSelectionAttributes(t *testing.T) {
 	require.Equal(t, float64(16), decoded["floor"])
 	require.Equal(t, float64(24), decoded["floors_total"])
 	require.Equal(t, float64(2005), decoded["year_built"])
-	require.Equal(t, "baseline-v2", decoded["explanation"].(map[string]any)["algorithm_version"])
+	require.Equal(t, search.AlgorithmVersion, decoded["explanation"].(map[string]any)["algorithm_version"])
 }

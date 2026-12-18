@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"strconv"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -69,6 +70,19 @@ func (s *Store) ProjectChecklist(ctx context.Context, p Principal, projectID uui
 			if err != nil {
 				return err
 			}
+			// Аналоги: требование зависит от выбранной методики. Нерассмотренные
+			// кандидаты (proposed/selected) не блокируют готовность к отчёту;
+			// для методик без аналогов (cost/income, combined с applied.comp=false)
+			// пункт считается выполненным без аналогов.
+			methodCode, _ := resolveMethod(project, "", 0)
+			cmpRequired, minCmp, cmpRule := comparablesRequirement(methodCode, project.MethodParameters)
+			comparablesDone := !cmpRequired || comparablesApproved >= minCmp
+			comparablesHint := "Утверждено аналогов: " + strconv.Itoa(comparablesApproved) + " (требуется ≥" + strconv.Itoa(minCmp) + "). Нерассмотренные кандидаты не блокируют: завершите подбор, чтобы отметить их как «не использован»."
+			if !cmpRequired {
+				comparablesHint = "Выбранная методика не требует аналогов: " + cmpRule + ". Аналоги в отчёт могут быть включены справочно, если утверждены."
+			} else if !comparablesDone {
+				comparablesHint = "Недостаточно утверждённых аналогов: " + strconv.Itoa(comparablesApproved) + " из " + strconv.Itoa(minCmp) + " минимально требуемых. " + cmpRule
+			}
 
 			items := []ChecklistItem{
 				{Code: "assignment", Title: "Задание на оценку", Done: hasAssignment, Required: true,
@@ -78,9 +92,9 @@ func (s *Store) ProjectChecklist(ctx context.Context, p Principal, projectID uui
 				{Code: "evidence", Title: "Факты утверждены",
 					Done: evidenceApproved > 0 && evidencePending == 0, Required: true,
 					Hint: "Нужен хотя бы один факт; конфликты и предложения должны быть рассмотрены"},
-				{Code: "comparables", Title: "Аналоги утверждены",
-					Done: comparablesApproved > 0 && comparablesProposed == 0, Required: true,
-					Hint: "Запустите подбор и утвердите (или отклоните) всех кандидатов"},
+				{Code: "comparables", Title: "Аналоги для методики достаточны",
+					Done: comparablesDone, Required: true,
+					Hint: comparablesHint},
 				{Code: "calculation", Title: "Расчёт утверждён", Done: hasCalculation, Required: true,
 					Hint: "Выполните расчёт по методике и утвердите его"},
 				{Code: "draft", Title: "Черновик отчёта готов", Done: hasDraft, Required: true,

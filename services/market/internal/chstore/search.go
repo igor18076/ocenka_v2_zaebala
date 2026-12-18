@@ -3,6 +3,7 @@ package chstore
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -56,7 +57,41 @@ func (b *FilterBuilder) Where() (string, []any) {
 	return strings.Join(b.conds, " AND "), b.args
 }
 
-// BuildFilter строит общее условие поиска/аналитики/экспорта.
+// anomalyFlags — подмножество quality_flags, которое считается аномалией
+// значения (а не просто признаком неполноты/конвертации). Совпадает с
+// семантикой analytics v2 (price/area/rooms аномалии и выход за диапазон).
+var anomalyFlags = []string{
+	"price_anomaly", "price_per_m2_anomaly", "area_anomaly", "area_out_of_range",
+	"invalid_area", "invalid_rooms", "rooms_anomaly",
+}
+
+// areaValidSQL — площадь присутствует, положительна и не помечена аномальной.
+const areaValidSQL = `(area_m2 IS NOT NULL AND area_m2 > 0 AND NOT hasAny(quality_flags, ['area_anomaly', 'invalid_area', 'area_out_of_range']))`
+
+// marketSegmentSQL — сегмент новостройка/вторичка по тем же правилам, что
+// analytics v2 (chstore.v2DerivedSQL): attributes['Вид объекта'] + признаки
+// новостройки (срок сдачи / ЖК). Для нежилых типов — not_applicable.
+const marketSegmentSQL = `multiIf(property_type IN ('apartment', 'house', 'room'), if(attributes['Вид объекта'] = 'Новостройка', 'new', if(attributes['Вид объекта'] = 'Вторичка', 'secondary', if(attributes['Срок сдачи'] != '' OR attributes['Название ЖК'] != '', 'new', 'unknown'))), 'not_applicable')`
+
+// attrNumberSQL возвращает SQL-выражение «положительное число из
+// строкового атрибута»: запятая → точка, прочие символы отбрасываются.
+// Пустое/нечисловое/нулевое значение → NULL (0 в данных означает «не задано»).
+// Ключ атрибута — константа из кода, не пользовательский ввод.
+func attrNumberSQL(key string) string {
+	return fmt.Sprintf(`toFloat64OrNull(replaceAll(replaceRegexpAll(attributes['%s'], '[^0-9.,]', ''), ',', '.'))`, key)
+}
+
+func anomalyListSQL() string {
+	quoted := make([]string, len(anomalyFlags))
+	for i, f := range anomalyFlags {
+		quoted[i] = "'" + f + "'"
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
+}
+
+// BuildFilter строит общее условие поиска/аналитики/экспорта. Условия
+// применяются к строкам market.listings_history (без FINAL; дедупликация и
+// проверка актуальной версии — в SearchCandidates / analytics-запросах).
 func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	if len(req.ScopeKeys) == 0 {
 		return nil, fmt.Errorf("scope is required")
@@ -91,11 +126,35 @@ func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	if req.Filters.ObservedFrom != nil {
 		b.Add("observed_at >= ?", req.Filters.ObservedFrom.UTC())
 	}
+	// Дата публикации: в отличие от observed_at не обрезается as_of — это
+	// свойство объявления; фильтр по дате оценки к ней не применяется.
+	if req.Filters.PublishedFrom != nil {
+		b.Add("published_at >= ?", req.Filters.PublishedFrom.UTC())
+	}
+	if req.Filters.PublishedTo != nil {
+		b.Add("published_at <= ?", req.Filters.PublishedTo.UTC())
+	}
 	if req.Filters.RegionCode != "" {
 		b.Add("upper(region_code) = ?", strings.ToUpper(req.Filters.RegionCode))
 	}
 	if req.Filters.City != "" {
-		b.Add("city = ?", req.Filters.City)
+		// Регистронезависимое сравнение: в данных «Иркутск», пользователь
+		// может прислать «иркутск». upper() в ClickHouse не работает с
+		// кириллицей — используем lowerUTF8.
+		b.Add("lowerUTF8(city) = lowerUTF8(?)", req.Filters.City)
+	}
+	if req.Filters.District != "" {
+		b.Add("positionCaseInsensitiveUTF8(district, ?) > 0", req.Filters.District)
+	}
+	// В данных нет отдельной колонки street: адрес хранится одной строкой
+	// (address), поэтому street и address — один и тот же подстрочный фильтр.
+	if req.Filters.Address != "" {
+		b.Add("positionCaseInsensitiveUTF8(address, ?) > 0", req.Filters.Address)
+	}
+	if req.Filters.Metro != "" {
+		// attributes['metro']: в Москве/СПб — станция метро, в Иркутске
+		// источник кладёт туда район города (см. ANALOG_SEARCH.md).
+		b.Add("positionCaseInsensitiveUTF8(attributes['metro'], ?) > 0", req.Filters.Metro)
 	}
 	if req.Filters.PropertyType != "" {
 		b.Add("property_type = ?", req.Filters.PropertyType)
@@ -118,14 +177,131 @@ func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	if req.Filters.PriceMax != nil {
 		b.Add("price <= ?", *req.Filters.PriceMax)
 	}
+	if req.Filters.PricePerM2Min != nil {
+		b.Add("price_per_m2 >= ?", *req.Filters.PricePerM2Min)
+	}
+	if req.Filters.PricePerM2Max != nil {
+		b.Add("price_per_m2 <= ?", *req.Filters.PricePerM2Max)
+	}
 	if req.Filters.AreaMin != nil {
 		b.Add("area_m2 >= ?", *req.Filters.AreaMin)
 	}
 	if req.Filters.AreaMax != nil {
 		b.Add("area_m2 <= ?", *req.Filters.AreaMax)
 	}
+	if req.Filters.AreaLivingMin != nil || req.Filters.AreaLivingMax != nil {
+		expr := attrNumberSQL("Жилая площадь")
+		b.Add(expr+" > 0")
+		if req.Filters.AreaLivingMin != nil {
+			b.Add(expr+" >= ?", req.Filters.AreaLivingMin.InexactFloat64())
+		}
+		if req.Filters.AreaLivingMax != nil {
+			b.Add(expr+" <= ?", req.Filters.AreaLivingMax.InexactFloat64())
+		}
+	}
+	if req.Filters.AreaKitchenMin != nil || req.Filters.AreaKitchenMax != nil {
+		expr := attrNumberSQL("Площадь кухни")
+		b.Add(expr+" > 0")
+		if req.Filters.AreaKitchenMin != nil {
+			b.Add(expr+" >= ?", req.Filters.AreaKitchenMin.InexactFloat64())
+		}
+		if req.Filters.AreaKitchenMax != nil {
+			b.Add(expr+" <= ?", req.Filters.AreaKitchenMax.InexactFloat64())
+		}
+	}
+	if req.Filters.RoomsMin != nil {
+		b.Add("rooms >= ?", *req.Filters.RoomsMin)
+	}
+	if req.Filters.RoomsMax != nil {
+		b.Add("rooms <= ?", *req.Filters.RoomsMax)
+	}
+	if req.Filters.FloorMin != nil {
+		b.Add("floor >= ?", *req.Filters.FloorMin)
+	}
+	if req.Filters.FloorMax != nil {
+		b.Add("floor <= ?", *req.Filters.FloorMax)
+	}
+	if req.Filters.FloorsTotalMin != nil {
+		b.Add("floors_total >= ?", *req.Filters.FloorsTotalMin)
+	}
+	if req.Filters.FloorsTotalMax != nil {
+		b.Add("floors_total <= ?", *req.Filters.FloorsTotalMax)
+	}
+	if req.Filters.WallMaterial != "" {
+		// wall_material и attributes['Тип дома'] в данных совпадают (0
+		// расхождений на 14.8M строк), поэтому house_type — тот же фильтр.
+		b.Add("lowerUTF8(wall_material) = lowerUTF8(?)", req.Filters.WallMaterial)
+	}
+	if req.Filters.MarketSegment != "" {
+		b.Add("("+marketSegmentSQL+") = ?", req.Filters.MarketSegment)
+	}
+	if req.Filters.HasPriceChange != nil && *req.Filters.HasPriceChange {
+		b.Add("listing_id IN (SELECT listing_id FROM market.listing_lifecycle WHERE scope_key IN ("+placeholders(len(req.ScopeKeys))+") AND domain = ? AND price_changes > 0)",
+			append(scopeArgs(req.ScopeKeys), req.Domain)...)
+	}
+	if req.Filters.HasPriceCut != nil && *req.Filters.HasPriceCut {
+		b.Add("listing_id IN (SELECT listing_id FROM market.listing_lifecycle WHERE scope_key IN ("+placeholders(len(req.ScopeKeys))+") AND domain = ? AND price_cuts > 0)",
+			append(scopeArgs(req.ScopeKeys), req.Domain)...)
+	}
+	// first/last observed — по текущей витрине listing_lifecycle (одна строка
+	// на объявление, пересобирается из всей истории; не time-travel: при
+	// as_of/периоде это НЕ «первое/последнее наблюдение на дату оценки»).
+	lcConds := make([]string, 0, 6)
+	var lcArgs []any
+	if req.Filters.FirstObservedFrom != nil {
+		lcConds = append(lcConds, "first_observed_at >= ?")
+		lcArgs = append(lcArgs, req.Filters.FirstObservedFrom.UTC())
+	}
+	if req.Filters.FirstObservedTo != nil {
+		lcConds = append(lcConds, "first_observed_at <= ?")
+		lcArgs = append(lcArgs, req.Filters.FirstObservedTo.UTC())
+	}
+	if req.Filters.LastObservedFrom != nil {
+		lcConds = append(lcConds, "last_observed_at >= ?")
+		lcArgs = append(lcArgs, req.Filters.LastObservedFrom.UTC())
+	}
+	if req.Filters.LastObservedTo != nil {
+		lcConds = append(lcConds, "last_observed_at <= ?")
+		lcArgs = append(lcArgs, req.Filters.LastObservedTo.UTC())
+	}
+	if len(lcConds) > 0 {
+		args := append(scopeArgs(req.ScopeKeys), req.Domain)
+		args = append(args, lcArgs...)
+		b.Add("listing_id IN (SELECT listing_id FROM market.listing_lifecycle WHERE scope_key IN ("+
+			placeholders(len(req.ScopeKeys))+") AND domain = ? AND "+strings.Join(lcConds, " AND ")+")", args...)
+	}
 	if req.Filters.OnlyActive != nil && *req.Filters.OnlyActive {
+		// Честно: в текущем срезе is_active = 1 у ВСЕХ строк истории (см.
+		// ANALOG_SEARCH.md); условие оставлено для совместимости контракта.
 		b.Add("is_active = 1")
+	}
+	if req.Filters.HasCoords != nil {
+		if *req.Filters.HasCoords {
+			b.Add("lat IS NOT NULL AND lon IS NOT NULL")
+		} else {
+			b.Add("(lat IS NULL OR lon IS NULL)")
+		}
+	}
+	if req.Filters.AreaValid != nil {
+		if *req.Filters.AreaValid {
+			b.Add(areaValidSQL)
+		} else {
+			b.Add("NOT " + areaValidSQL)
+		}
+	}
+	if req.Filters.QualityMin != nil {
+		b.Add("quality_score >= ?", *req.Filters.QualityMin)
+	}
+	if req.Filters.HasAnomalies != nil {
+		if *req.Filters.HasAnomalies {
+			b.Add("hasAny(quality_flags, " + anomalyListSQL() + ")")
+		} else {
+			b.Add("NOT hasAny(quality_flags, " + anomalyListSQL() + ")")
+		}
+	}
+	if req.Filters.LatMin != nil && req.Filters.LatMax != nil && req.Filters.LonMin != nil && req.Filters.LonMax != nil {
+		b.Add("lat >= ? AND lat <= ? AND lon >= ? AND lon <= ?",
+			*req.Filters.LatMin, *req.Filters.LatMax, *req.Filters.LonMin, *req.Filters.LonMax)
 	}
 	if req.Filters.Lat != nil && req.Filters.Lon != nil {
 		lat, lon := *req.Filters.Lat, *req.Filters.Lon
@@ -158,6 +334,18 @@ func BuildFilter(req domain.SearchRequest) (*FilterBuilder, error) {
 	return b, nil
 }
 
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func scopeArgs(keys []string) []any {
+	out := make([]any, len(keys))
+	for i, k := range keys {
+		out[i] = k
+	}
+	return out
+}
+
 const searchColumns = `
 	observation_id, listing_id, scope_key, scope_kind, tenant_id, domain, source_code,
 	external_id, source_url, observed_at, published_at, ingested_at, batch_id,
@@ -171,7 +359,9 @@ type rowScanner interface {
 	Scan(dest ...any) error
 }
 
-func scanObservation(sc rowScanner, withDescription bool) (domain.Observation, error) {
+// scanObservation читает строку searchColumns (+ attributes, если withAttrs,
+// + description, если withDescription).
+func scanObservation(sc rowScanner, withAttrs, withDescription bool) (domain.Observation, error) {
 	var (
 		o            domain.Observation
 		price        *decimal.Decimal
@@ -200,8 +390,11 @@ func scanObservation(sc rowScanner, withDescription bool) (domain.Observation, e
 		&derived, &area, &o.AreaUnit, &rooms, &floor, &floorsTotal, &yearBuilt,
 		&o.WallMaterial, &o.Condition, &qualityScore, &flags, &isActive,
 	}
+	if withAttrs || withDescription {
+		dest = append(dest, &attrs)
+	}
 	if withDescription {
-		dest = append(dest, &attrs, &description)
+		dest = append(dest, &description)
 	}
 	if err := sc.Scan(dest...); err != nil {
 		return domain.Observation{}, err
@@ -243,23 +436,41 @@ func scanObservation(sc rowScanner, withDescription bool) (domain.Observation, e
 }
 
 // SearchCandidates возвращает ограниченный набор кандидатов для ранжирования в
-// Go. Сортировка кандидатов фиксирована (observed_at DESC) — итоговый порядок
+// Go. Порядок кандидатов фиксирован (observed_at DESC) — итоговый порядок
 // определяет детерминированный score/выбранный sort. LIMIT не даёт выгрузить
 // рынок в приложение.
 //
-// Поиск двухфазный:
-//  1. узкий отбор только observation_id/listing_id (без FINAL и без широких
-//     строковых колонок) — на 10M+ это десятки мегабайт вместо гигабайт: FINAL
-//     с полным набором колонок упирался в лимит памяти;
-//  2. чтение деталей по отобранным id (<= candidateLimit строк, FINAL здесь
-//     дешёвый и не нужен вовсе: id уникален, дубли возможны только при
-//     повторной загрузке и отсекаются дедупликацией на шаге 1).
+// Поиск двухфазный и БЕЗ FINAL (замерено на 14.7M, 18.12.2026):
+//
+//	key query с FINAL: 5.66 с → без FINAL: 0.45 с;
+//	detail query 2000 id с FINAL: 4.59 с → без FINAL + LIMIT 1 BY: 0.70–0.90 с.
+//
+// FINAL на listings_history — главная статья расходов: он сливает все версии
+// по (scope_key, observation_id) до фильтрации. Без FINAL дедупликация
+// выполняется здесь:
+//  1. ключи: SELECT observation_id, listing_id ... WHERE <фильтры>
+//     ORDER BY observed_at DESC, ingested_at DESC, observation_id DESC
+//     LIMIT candidateLimit*10. Первое вхождение observation_id — самая свежая
+//     версия (max ingested_at), первое вхождение listing_id — самая свежая
+//     версия объявления; остальные пропускаются;
+//  2. детали: по отобранным id берётся последняя версия каждого
+//     observation_id (ORDER BY observation_id, ingested_at DESC,
+//     observed_at DESC LIMIT 1 BY observation_id), после чего к ней повторно
+//     применяются ВСЕ фильтры (внешний WHERE поверх подзапроса). Это
+//     гарантирует, что старая строка, случайно прошедшая фильтр, не вернёт
+//     объект, чья актуальная версия фильтру уже не соответствует.
+//
+// Отличие от FINAL-семантики: raw-строки повторно загруженных наблюдений
+// (≈0.7% строк в срезе «Москва, квартиры, sale»: 9443 raw vs 8386 FINAL)
+// участвуют в отборе ключей, но detail возвращает последнюю версию, а
+// внешний WHERE её проверяет; на уникальные объявления это влияет в пределах
+// 0.03% (8004 raw vs 8002 FINAL). total считается по raw-строкам
+// (uniqExact(listing_id)) — расхождение задокументировано в ANALOG_SEARCH.md.
 //
 // Кандидаты дедуплицируются не только по observation_id, но и по listing_id:
 // у объявления может быть несколько месячных версий, и в выборку попадает
-// только самая свежая (порядок observed_at DESC). История версий остаётся
-// доступной через HistoryForListing; для подбора аналогов/поиска дубли одного
-// объявления не нужны. Ключей читаем с запасом (searchKeyScanFactor), потому
+// только самая свежая. История версий остаётся доступной через
+// HistoryForListing. Ключей читаем с запасом (searchKeyScanFactor), потому
 // что старые версии тех же объявлений занимают место в top-N.
 func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, candidateLimit int) ([]domain.Observation, bool, error) {
 	if candidateLimit <= 0 {
@@ -271,19 +482,14 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	}
 	where, args := fb.Where()
 
-	// Шаг 1: ключи. Берём с запасом: без FINAL один observation_id может
-	// встретиться в нескольких партах, а у listing_id — несколько месячных
-	// версий в top-N. Дедупликация идёт по (observation_id) и (listing_id):
-	// остаётся самая свежая версия объявления.
+	// Шаг 1: ключи. Без FINAL один observation_id может встретиться
+	// несколько раз (повторная загрузка), а у listing_id — несколько
+	// месячных версий в top-N. Дедупликация идёт по (observation_id) и
+	// (listing_id): остаётся самая свежая версия объявления.
 	const searchKeyScanFactor = 10
 	keyLimit := candidateLimit * searchKeyScanFactor
-	// FINAL: после 0014/0015/0016 ключ сортировки не включает payload_sha256,
-	// observed_at и регион/город/тип; партиции — по месяцу версии (МСК), ORDER BY
-	// (scope_key, observation_id). Один observation_id = одна строка истории
-	// (последняя по ingested_at), даже если инкремент изменил город/регион;
-	// фильтры применяются к актуальной строке, detail не вернёт устаревшую.
-	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id FROM market.listings_history FINAL
-		WHERE %s ORDER BY observed_at DESC, observation_id DESC LIMIT %d`,
+	keyQuery := fmt.Sprintf(`SELECT observation_id, listing_id, observed_at, ingested_at FROM market.listings_history
+		WHERE %s ORDER BY observed_at DESC, ingested_at DESC, observation_id DESC LIMIT %d`,
 		where, keyLimit)
 	keys, err := s.conn.Query(ctx, keyQuery, args...)
 	if err != nil {
@@ -295,7 +501,8 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	keysScanned := 0
 	for keys.Next() {
 		var id, listingID string
-		if err := keys.Scan(&id, &listingID); err != nil {
+		var observedAt, ingestedAt time.Time
+		if err := keys.Scan(&id, &listingID, &observedAt, &ingestedAt); err != nil {
 			keys.Close()
 			return nil, false, err
 		}
@@ -324,31 +531,25 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	}
 
 	// Шаг 2: детали по id. Порядок восстанавливаем по ids (IN не сохраняет его).
-	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
-	detailArgs := make([]any, len(ids))
-	for i, id := range ids {
-		detailArgs[i] = id
+	//
+	// Внутренний запрос: последняя версия каждого observation_id (max
+	// ingested_at; при равенстве — max observed_at) — аналог FINAL.
+	// Внешний запрос: те же предикаты BuildFilter, что и на шаге 1, но уже
+	// к выбранной последней строке (защита от устаревшей строки, см. выше).
+	// attributes нужны внешнему WHERE (metro, жилая/кухня, вид объекта) и
+	// читаются только для <=2000 строк (≈+0.3 с).
+	idPlaceholders := placeholders(len(ids))
+	detailArgs := make([]any, 0, len(ids)+len(req.ScopeKeys)+len(args))
+	for _, id := range ids {
+		detailArgs = append(detailArgs, id)
 	}
-	// Второй шаг обязан отсекаться теми же предикатами, что и первый, иначе
-	// ClickHouse читает все партиции: поиск по region_code ограничивает выборку
-	// ключей, а выборка деталей по observation_id без этих условий сканирует
-	// всю историю (замерено: 168,5 млн строк и ~1,6 с на запрос).
-	detailWhere := fmt.Sprintf("observation_id IN (%s)", placeholders)
-	scopePlaceholders := strings.TrimSuffix(strings.Repeat("?,", len(req.ScopeKeys)), ",")
-	detailWhere += " AND scope_key IN (" + scopePlaceholders + ")"
-	for _, scope := range req.ScopeKeys {
-		detailArgs = append(detailArgs, scope)
-	}
-	if req.Filters.RegionCode != "" {
-		detailWhere += " AND upper(region_code) = ?"
-		detailArgs = append(detailArgs, strings.ToUpper(req.Filters.RegionCode))
-	}
-	// FINAL + LIMIT 1 BY observation_id: даже если строки одного observation_id
-	// ещё не слиты (разные парты), берём самую свежую по observed_at, затем
-	// ingested_at — так же, как PG хранит каноническую версию месяца.
-	detailQuery := fmt.Sprintf(`SELECT %s FROM market.listings_history FINAL
-		WHERE %s ORDER BY observation_id, observed_at DESC, ingested_at DESC LIMIT 1 BY observation_id`,
-		searchColumns, detailWhere)
+	detailArgs = append(detailArgs, scopeArgs(req.ScopeKeys)...)
+	inner := fmt.Sprintf(`SELECT %s, attributes FROM market.listings_history
+		WHERE observation_id IN (%s) AND scope_key IN (%s)
+		ORDER BY observation_id, ingested_at DESC, observed_at DESC LIMIT 1 BY observation_id`,
+		searchColumns, idPlaceholders, placeholders(len(req.ScopeKeys)))
+	detailArgs = append(detailArgs, args...)
+	detailQuery := fmt.Sprintf(`SELECT %s, attributes FROM (%s) WHERE %s`, searchColumns, inner, where)
 	rows, err := s.conn.Query(ctx, detailQuery, detailArgs...)
 	if err != nil {
 		return nil, false, fmt.Errorf("search candidate details: %w", err)
@@ -356,7 +557,7 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 	defer rows.Close()
 	byID := make(map[string]domain.Observation, len(ids))
 	for rows.Next() {
-		o, err := scanObservation(rows, false)
+		o, err := scanObservation(rows, true, false)
 		if err != nil {
 			return nil, false, err
 		}
@@ -371,8 +572,172 @@ func (s *Store) SearchCandidates(ctx context.Context, req domain.SearchRequest, 
 			out = append(out, o)
 		}
 	}
-	truncated := len(out) >= candidateLimit || keysScanned >= keyLimit
+	truncated := len(out) >= candidateLimit || keysScanned >= keyLimit || len(ids) >= candidateLimit
 	return out, truncated, nil
+}
+
+// SearchTotal — точное число уникальных объявлений (listing_id), проходящих
+// фильтры. Без FINAL: 0.40 с (Москва, квартиры, sale), 0.63 с (Иркутская
+// область), для 24-месячного окна 0.35–0.39 с. Семантика: объявление
+// учитывается, если хотя бы одна его строка проходит фильтры. Расхождение с
+// FINAL-семантикой (фильтр по последней версии наблюдения) — 0.03% (8004 vs
+// 8002 для Москвы); для Иркутска 352935 = 352935.
+func (s *Store) SearchTotal(ctx context.Context, req domain.SearchRequest) (int64, error) {
+	fb, err := BuildFilter(req)
+	if err != nil {
+		return 0, err
+	}
+	where, args := fb.Where()
+	query := fmt.Sprintf(`SELECT toInt64(uniqExact(listing_id)) FROM market.listings_history WHERE %s`, where)
+	var total int64
+	if err := s.conn.QueryRow(ctx, query, args...).Scan(&total); err != nil {
+		return 0, fmt.Errorf("search total: %w", err)
+	}
+	return total, nil
+}
+
+// SearchMap — серверная агрегация для карты аналогов: H3-ячейки разрешения
+// по zoom, только агрегаты (без выгрузки точек в браузер). Использует те же
+// фильтры, что и поиск (BuildFilter), и тот же источник — listings_history
+// без FINAL. Объявления дедуплицируются по listing_id: берётся самая свежая
+// версия, прошедшая фильтры; метрики считаются по этой версии.
+//
+// Замеры (18.12.2026, read-only CH): Москва apt sale res 8 — 0.48 с + total
+// 0.40 с; Иркутск apt sale res 8 — 1.16 с + total 0.64 с; Иркутск land sale —
+// 0.93 с. Итого < 2 с на типичных фильтрах (цель < 3 с).
+//
+// zoom → resolution: <=5→4, 6–7→5, 8→6, 9→7, 10–11→8, >=12→9 (geoResolution,
+// та же таблица, что analytics v2). zoom клампится в 4..13.
+//
+// total = число уникальных объявлений с валидными координатами, прошедших
+// фильтры (равно сумме count по всем ячейкам); totalCells — число различных
+// H3-ячеек (по всем, не только возвращённым). Медианы — описательные, по
+// «сырым» price/price_per_m2 (без IQR-фильтра analytics v2), NULL-значения
+// игнорируются; при отсутствии значений поле null.
+func (s *Store) SearchMap(ctx context.Context, req domain.SearchRequest, zoom, limit int) (domain.MapAggregate, error) {
+	if zoom <= 0 {
+		zoom = 10
+	}
+	if zoom < 4 {
+		zoom = 4
+	}
+	if zoom > 13 {
+		zoom = 13
+	}
+	res := geoResolution(zoom)
+	if limit <= 0 {
+		limit = 500
+	}
+	if limit > 2000 {
+		limit = 2000
+	}
+	out := domain.MapAggregate{Resolution: res, Cells: make([]domain.MapCell, 0, 64)}
+	fb, err := BuildFilter(req)
+	if err != nil {
+		return out, err
+	}
+	where, args := fb.Where()
+	// Карта показывает только точки с валидными координатами; (0,0) —
+	// типичный признак отсутствия координат (см. normalize/geo).
+	where += " AND lat IS NOT NULL AND lon IS NOT NULL AND abs(lat) <= 90 AND abs(lon) <= 180 AND NOT (lat = 0 AND lon = 0)"
+
+	// Агрегация по H3: geoToH3 + h3ToGeo(центр). Внутренний подзапрос
+	// дедуплицирует объявления по listing_id (самая свежая версия, прошедшая
+	// фильтры), как и поиск. LIMIT limit+1 — чтобы отличить «ровно limit» от
+	// «есть ещё».
+	cellQuery := fmt.Sprintf(`
+		SELECT geoToH3(assumeNotNull(lon), assumeNotNull(lat), %d) AS cell,
+		       tupleElement(h3ToGeo(cell), 1) AS lon_c,
+		       tupleElement(h3ToGeo(cell), 2) AS lat_c,
+		       toInt64(count()) AS cnt,
+		       quantileExactIf(0.5)(toFloat64(assumeNotNull(price)), price IS NOT NULL) AS med_price,
+		       quantileExactIf(0.5)(toFloat64(assumeNotNull(price_per_m2)), price_per_m2 IS NOT NULL) AS med_ppm,
+		       quantileExactIf(0.25)(toFloat64(assumeNotNull(price_per_m2)), price_per_m2 IS NOT NULL) AS p25_ppm,
+		       quantileExactIf(0.75)(toFloat64(assumeNotNull(price_per_m2)), price_per_m2 IS NOT NULL) AS p75_ppm
+		FROM (
+			SELECT listing_id, lat, lon, price, price_per_m2
+			FROM market.listings_history
+			WHERE %s
+			ORDER BY listing_id, observed_at DESC, ingested_at DESC
+			LIMIT 1 BY listing_id
+		)
+		GROUP BY cell ORDER BY cnt DESC, cell ASC LIMIT %d`, res, where, limit+1)
+	rows, err := s.conn.Query(ctx, cellQuery, args...)
+	if err != nil {
+		return out, fmt.Errorf("search map cells: %w", err)
+	}
+	for rows.Next() {
+		var (
+			cell                      uint64
+			lonC, latC                float64
+			cnt                       int64
+			medPrice, medUnit         float64
+			p25Unit, p75Unit          float64
+		)
+		if err := rows.Scan(&cell, &lonC, &latC, &cnt, &medPrice, &medUnit, &p25Unit, &p75Unit); err != nil {
+			rows.Close()
+			return out, err
+		}
+		out.Cells = append(out.Cells, domain.MapCell{
+			Key:             strconv.FormatUint(cell, 10),
+			Lat:             latC,
+			Lon:             lonC,
+			Count:           cnt,
+			MedianPrice:     positivePtr(medPrice),
+			MedianUnitPrice: positivePtr(medUnit),
+			P25UnitPrice:    positivePtr(p25Unit),
+			P75UnitPrice:    positivePtr(p75Unit),
+		})
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return out, err
+	}
+	rows.Close()
+
+	// total и общее число ячеек — одним запросом (uniqExact по listing_id и по
+	// H3-ячейке). Для Иркутска apt sale это +0.64 с.
+	totalQuery := fmt.Sprintf(`SELECT toInt64(uniqExact(listing_id)),
+		toInt64(uniqExact(geoToH3(assumeNotNull(lon), assumeNotNull(lat), %d)))
+		FROM market.listings_history WHERE %s`, res, where)
+	var total, totalCells int64
+	if err := s.conn.QueryRow(ctx, totalQuery, args...).Scan(&total, &totalCells); err != nil {
+		return out, fmt.Errorf("search map totals: %w", err)
+	}
+	if len(out.Cells) > limit {
+		out.Cells = out.Cells[:limit]
+	}
+	out.Total = total
+	out.TotalCells = int(totalCells)
+	out.Truncated = totalCells > int64(len(out.Cells))
+	if len(out.Cells) > 0 {
+		b := &domain.MapBounds{MinLat: out.Cells[0].Lat, MaxLat: out.Cells[0].Lat, MinLon: out.Cells[0].Lon, MaxLon: out.Cells[0].Lon}
+		for _, c := range out.Cells[1:] {
+			if c.Lat < b.MinLat {
+				b.MinLat = c.Lat
+			}
+			if c.Lat > b.MaxLat {
+				b.MaxLat = c.Lat
+			}
+			if c.Lon < b.MinLon {
+				b.MinLon = c.Lon
+			}
+			if c.Lon > b.MaxLon {
+				b.MaxLon = c.Lon
+			}
+		}
+		out.Bounds = b
+	}
+	return out, nil
+}
+
+// positivePtr возвращает указатель на положительное значение; NaN/0/отрицательные
+// (результат quantileExactIf на пустом множестве) → nil.
+func positivePtr(v float64) *float64 {
+	if !(v > 0) {
+		return nil
+	}
+	return &v
 }
 
 // GetObservation возвращает одно наблюдение в видимых scope.
@@ -389,7 +754,7 @@ func (s *Store) GetObservation(ctx context.Context, scopeKeys []string, observat
 	query := fmt.Sprintf(`SELECT %s, attributes, description FROM market.listings_history FINAL
 		WHERE scope_key IN (%s) AND observation_id = ? ORDER BY observed_at DESC, ingested_at DESC LIMIT 1`, searchColumns, placeholders)
 	row := s.conn.QueryRow(ctx, query, args...)
-	o, err := scanObservation(row, true)
+	o, err := scanObservation(row, true, true)
 	if err != nil {
 		return domain.Observation{}, fmt.Errorf("get observation: %w", err)
 	}
@@ -420,7 +785,7 @@ func (s *Store) HistoryForListing(ctx context.Context, scopeKeys []string, listi
 	defer rows.Close()
 	var out []domain.Observation
 	for rows.Next() {
-		o, err := scanObservation(rows, false)
+		o, err := scanObservation(rows, false, false)
 		if err != nil {
 			return nil, err
 		}

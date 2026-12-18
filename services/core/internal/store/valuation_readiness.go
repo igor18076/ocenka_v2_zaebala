@@ -324,14 +324,17 @@ func (s *Store) evaluateReadinessCore(ctx context.Context, tx pgx.Tx, p Principa
 		readiness.Conditions = append(readiness.Conditions, makeCondition("subject_area", "Площадь объекта оценки указана", areaOK, true, areaDetail))
 	}
 
-	// 5. evidence review completeness (наличие фактов не обязательно; важна
-	// отсутствие нерассмотренных — иначе расчёт опирался бы на спорные данные).
+	// 5. evidence review completeness. Факты не входят во вход расчёта
+	// (valuation получает asset/comparables/parameters), поэтому
+	// нерассмотренные факты — предупреждение, а не блокер расчёта: их можно
+	// утвердить до формирования отчёта. Это соответствует принципу
+	// независимых требований методик и не создаёт искусственных препятствий.
 	factsOK := ev.Pending == 0
 	factsDetail := fmt.Sprintf("Утверждено фактов: %d; нерассмотренных нет.", ev.Approved)
 	if !factsOK {
-		factsDetail = fmt.Sprintf("Есть нерассмотренные факты: %d (предложено %d, конфликтов %d). Утвердите или отклоните их перед расчётом.", ev.Pending, ev.Proposed, ev.Conflict)
+		factsDetail = fmt.Sprintf("Есть нерассмотренные факты: %d (предложено %d, конфликтов %d). Они не входят в расчёт; утвердите или отклоните их до формирования отчёта.", ev.Pending, ev.Proposed, ev.Conflict)
 	}
-	readiness.Conditions = append(readiness.Conditions, makeCondition("facts_reviewed", "Нет нерассмотренных фактов", factsOK, true, factsDetail))
+	readiness.Conditions = append(readiness.Conditions, makeCondition("facts_reviewed", "Факты рассмотрены (не блокирует расчёт)", factsOK, false, factsDetail))
 
 	// 6. method parameters
 	missing := missingMethodParams(code, params)
@@ -422,6 +425,9 @@ func (s *Store) evaluateReadinessCore(ctx context.Context, tx pgx.Tx, p Principa
 		}
 		if cmpRequired && cmp.Proposed+cmp.Selected > 0 {
 			readiness.Warnings = append(readiness.Warnings, fmt.Sprintf("Нерассмотренных кандидатов: %d. Они не блокируют расчёт и не входят в него; завершите подбор, чтобы зафиксировать их как «не использован».", cmp.Proposed+cmp.Selected))
+		}
+		if ev.Pending > 0 {
+			readiness.Warnings = append(readiness.Warnings, fmt.Sprintf("Нерассмотренных фактов: %d. Они не входят в расчёт, но должны быть утверждены или отклонены до формирования отчёта.", ev.Pending))
 		}
 		if !cmpRequired && cmp.Total > 0 {
 			readiness.Warnings = append(readiness.Warnings, "В проекте есть аналоги, но выбранная методика их не использует; они не влияют на расчёт.")
@@ -606,14 +612,7 @@ func ApplyValuationValidation(readiness *CalculationReadiness, valid bool, warni
 // утверждённых аналогов не требуется; нерассмотренные кандидаты не блокируют.
 func requireApprovedEvidenceAndComparablesForMethod(ctx context.Context, tx pgx.Tx, tenantID, projectID uuid.UUID,
 	methodCode string, params map[string]any) error {
-	ev, err := readinessEvidenceCounts(ctx, tx, tenantID, projectID)
-	if err != nil {
-		return err
-	}
-	if ev.Pending > 0 {
-		return httpx.Conflict("evidence_not_approved",
-			fmt.Sprintf("Есть неподтверждённые факты (%d). Утвердите или отклоните их", ev.Pending))
-	}
+	// Факты не входят во вход расчёта и не блокируют его (см. readiness).
 	required, min, _ := comparablesRequirement(methodCode, params)
 	if !required {
 		return nil

@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -69,6 +70,9 @@ func (s *Store) CreateComparable(ctx context.Context, p Principal, projectID uui
 			if project.Status == domain.StatusArchived {
 				return httpx.Conflict("project_archived", "Проект в архиве: изменения запрещены")
 			}
+			if in.ExpectedRevision != nil && *in.ExpectedRevision != project.Revision {
+				return revisionConflict(*in.ExpectedRevision, project.Revision)
+			}
 			source := "manual"
 			if raw, ok := in.Snapshot["source"].(string); ok && raw != "" {
 				source = raw
@@ -83,12 +87,25 @@ func (s *Store) CreateComparable(ctx context.Context, p Principal, projectID uui
 				WHERE tenant_id = $1 AND project_id = $2`, p.TenantID, project.ID).Scan(&rank); err != nil {
 				return err
 			}
+			var sourceURL any
+			if s, ok := in.Snapshot["source_url"].(string); ok && s != "" {
+				sourceURL = s
+			}
+			var observedAt any
+			if s, ok := in.Snapshot["observed_at"].(string); ok && s != "" {
+				for _, layout := range []string{time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05Z"} {
+					if t, perr := time.Parse(layout, s); perr == nil {
+						observedAt = t.UTC()
+						break
+					}
+				}
+			}
 			comp, err := scanComparable(tx.QueryRow(ctx, `
 				INSERT INTO comparable_snapshots (tenant_id, project_id, status, rank, observation_id,
-					source, snapshot, selection_reason, created_by)
-				VALUES ($1, $2, 'proposed', $3, $4, $5, $6, $7, $8)
+					source, source_url, observed_at, snapshot, selection_reason, created_by)
+				VALUES ($1, $2, 'proposed', $3, $4, $5, $6, $7, $8, $9, $10)
 				RETURNING `+comparableColumns,
-				p.TenantID, project.ID, rank, observation, source,
+				p.TenantID, project.ID, rank, observation, source, sourceURL, observedAt,
 				mustJSON(in.Snapshot), in.SelectionReason, p.ActorID))
 			if err != nil {
 				if isUniqueViolation(err) {
@@ -161,6 +178,7 @@ func (s *Store) DecideComparable(ctx context.Context, p Principal, projectID, co
 		} else {
 			comp, err = scanComparable(tx.QueryRow(ctx, `
 				UPDATE comparable_snapshots SET status = 'rejected',
+					approved_by = NULL, approved_at = NULL,
 					selection_reason = COALESCE($4, selection_reason)
 				WHERE id = $1 AND tenant_id = $2 AND project_id = $3
 				RETURNING `+comparableColumns,

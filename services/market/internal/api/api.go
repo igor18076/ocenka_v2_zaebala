@@ -103,7 +103,8 @@ func (a *API) routes() []routeSpec {
 		{"GET", "/internal/v1/imports/{id}/errors", read(a.handleImportErrors)},
 		{"GET", "/internal/v1/imports/{id}/manifest", read(a.handleImportManifest)},
 
-		{"POST", "/internal/v1/search", read(a.handleSearch)},
+	{"POST", "/internal/v1/search", read(a.handleSearch)},
+	{"POST", "/internal/v1/search/map", read(a.handleSearchMap)},
 		{"POST", "/internal/v1/analytics", read(a.handleAnalytics)},
 		{"POST", "/internal/v1/analytics/export", read(a.handleAnalyticsExport)},
 		{"POST", "/internal/v1/analytics/districts", read(a.handleDistrictRanges)},
@@ -120,6 +121,11 @@ func (a *API) routes() []routeSpec {
 		{"POST", "/internal/v1/analytics/v2/export", read(a.handleAnalyticsV2Export)},
 		{"GET", "/internal/v1/observations/{id}", read(a.handleGetObservation)},
 		{"GET", "/internal/v1/listings/{id}/history", read(a.handleListingHistory)},
+		// Полная карточка объекта по локальным данным ADS (PG + точечно CH) и
+		// краткий батч для таблицы поиска. id содержит двоеточия (ads:1:...),
+		// Go 1.22+ ServeMux корректно матчит их в одном сегменте {id}.
+		{"GET", "/internal/v1/objects/{id}", read(a.handleGetObjectCard)},
+		{"POST", "/internal/v1/objects/batch", read(a.handleObjectCardBatch)},
 
 		{"POST", "/internal/v1/datasets", imp(a.handleCreateDataset)},
 		{"GET", "/internal/v1/datasets", read(a.handleListDatasets)},

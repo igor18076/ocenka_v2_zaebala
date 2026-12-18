@@ -125,14 +125,16 @@ func h3String(cell uint64) string {
 
 // searchRequest — тело запроса поиска (allowlist; неизвестные поля отклоняются).
 type searchRequest struct {
-	Domain      string         `json:"domain"`
-	Scope       string         `json:"scope,omitempty"`
-	Filters     searchFilters  `json:"filters,omitempty"`
-	Subject     *searchSubject `json:"subject,omitempty"`
-	Sort        []string       `json:"sort,omitempty"`
-	Limit       int            `json:"limit,omitempty"`
-	Cursor      string         `json:"cursor,omitempty"`
-	AllowFuture bool           `json:"allow_future_observations,omitempty"`
+	Domain      string             `json:"domain"`
+	Scope       string             `json:"scope,omitempty"`
+	Filters     searchFilters      `json:"filters,omitempty"`
+	Subject     *searchSubject     `json:"subject,omitempty"`
+	Sort        []string           `json:"sort,omitempty"`
+	Limit       int                `json:"limit,omitempty"`
+	Cursor      string             `json:"cursor,omitempty"`
+	AllowFuture bool               `json:"allow_future_observations,omitempty"`
+	Count       bool               `json:"count,omitempty"`
+	Weights     map[string]float64 `json:"weights,omitempty"`
 }
 
 type searchSubject struct {
@@ -141,26 +143,76 @@ type searchSubject struct {
 	AreaM2       *decimal.Decimal `json:"area_m2,omitempty"`
 	PropertyType *string          `json:"property_type,omitempty"`
 	RadiusM      *int             `json:"radius_m,omitempty"`
+	Rooms        *int             `json:"rooms,omitempty"`
+	Price        *decimal.Decimal `json:"price,omitempty"`
+	Floor        *int             `json:"floor,omitempty"`
+	FloorsTotal  *int             `json:"floors_total,omitempty"`
+	YearBuilt    *int             `json:"year_built,omitempty"`
+	WallMaterial *string          `json:"wall_material,omitempty"`
+	Condition    *string          `json:"condition,omitempty"`
 }
 
+// searchFilters — тело фильтров. ВАЖНО: набор и порядок полей должны
+// совпадать с search.Filters (analytics_filters.go делает прямое
+// преобразование search.Filters(body.Filters)); см. compile-тест
+// TestSearchFiltersMirrorSearchFilters.
 type searchFilters struct {
 	PropertyType *string          `json:"property_type,omitempty"`
 	DealType     *string          `json:"deal_type,omitempty"`
 	RegionCode   *string          `json:"region_code,omitempty"`
 	City         *string          `json:"city,omitempty"`
+	District     *string          `json:"district,omitempty"`
+	Address      *string          `json:"address,omitempty"`
+	Street       *string          `json:"street,omitempty"`
+	Metro        *string          `json:"metro,omitempty"`
 	SourceCode   *string          `json:"source_code,omitempty"`
 	Currency     *string          `json:"currency,omitempty"`
 	ObservedFrom *time.Time       `json:"observed_from,omitempty"`
 	ObservedTo   *time.Time       `json:"observed_to,omitempty"`
 	AsOf         *time.Time       `json:"as_of,omitempty"`
+
+	PublishedFrom     *time.Time `json:"published_from,omitempty"`
+	PublishedTo       *time.Time `json:"published_to,omitempty"`
+	FirstObservedFrom *time.Time `json:"first_observed_from,omitempty"`
+	FirstObservedTo   *time.Time `json:"first_observed_to,omitempty"`
+	LastObservedFrom  *time.Time `json:"last_observed_from,omitempty"`
+	LastObservedTo    *time.Time `json:"last_observed_to,omitempty"`
+
 	PriceMin     *decimal.Decimal `json:"price_min,omitempty"`
 	PriceMax     *decimal.Decimal `json:"price_max,omitempty"`
+	PricePerM2Min *decimal.Decimal `json:"price_per_m2_min,omitempty"`
+	PricePerM2Max *decimal.Decimal `json:"price_per_m2_max,omitempty"`
+	PriceDeviationPct *float64     `json:"price_deviation_pct,omitempty"`
 	AreaMin      *decimal.Decimal `json:"area_min,omitempty"`
 	AreaMax      *decimal.Decimal `json:"area_max,omitempty"`
+	AreaLivingMin *decimal.Decimal `json:"area_living_min,omitempty"`
+	AreaLivingMax *decimal.Decimal `json:"area_living_max,omitempty"`
+	AreaKitchenMin *decimal.Decimal `json:"area_kitchen_min,omitempty"`
+	AreaKitchenMax *decimal.Decimal `json:"area_kitchen_max,omitempty"`
+	RoomsMin     *int             `json:"rooms_min,omitempty"`
+	RoomsMax     *int             `json:"rooms_max,omitempty"`
+	FloorMin     *int             `json:"floor_min,omitempty"`
+	FloorMax     *int             `json:"floor_max,omitempty"`
+	FloorsTotalMin *int           `json:"floors_total_min,omitempty"`
+	FloorsTotalMax *int           `json:"floors_total_max,omitempty"`
+	WallMaterial *string          `json:"wall_material,omitempty"`
+	HouseType    *string          `json:"house_type,omitempty"`
+	MarketSegment *string         `json:"market_segment,omitempty"`
+	HasPriceChange *bool          `json:"has_price_change,omitempty"`
+	HasPriceCut  *bool            `json:"has_price_cut,omitempty"`
 	Lat          *float64         `json:"lat,omitempty"`
 	Lon          *float64         `json:"lon,omitempty"`
 	RadiusM      *int             `json:"radius_m,omitempty"`
+	LatMin       *float64         `json:"lat_min,omitempty"`
+	LatMax       *float64         `json:"lat_max,omitempty"`
+	LonMin       *float64         `json:"lon_min,omitempty"`
+	LonMax       *float64         `json:"lon_max,omitempty"`
 	OnlyActive   *bool            `json:"only_active,omitempty"`
+	HasCoords    *bool            `json:"has_coords,omitempty"`
+	AreaValid    *bool            `json:"area_valid,omitempty"`
+	QualityMin   *int             `json:"quality_min,omitempty"`
+	HasAnomalies *bool            `json:"has_anomalies,omitempty"`
+	MinScore     *float64         `json:"min_score,omitempty"`
 }
 
 func (a *API) handleSearch(w http.ResponseWriter, r *http.Request) {
@@ -180,31 +232,12 @@ func (a *API) handleSearch(w http.ResponseWriter, r *http.Request) {
 		Limit:       body.Limit,
 		Cursor:      body.Cursor,
 		AllowFuture: body.AllowFuture,
-		Filters: search.Filters{
-			PropertyType: body.Filters.PropertyType,
-			DealType:     body.Filters.DealType,
-			RegionCode:   body.Filters.RegionCode,
-			City:         body.Filters.City,
-			SourceCode:   body.Filters.SourceCode,
-			Currency:     body.Filters.Currency,
-			ObservedFrom: body.Filters.ObservedFrom,
-			ObservedTo:   body.Filters.ObservedTo,
-			AsOf:         body.Filters.AsOf,
-			PriceMin:     body.Filters.PriceMin,
-			PriceMax:     body.Filters.PriceMax,
-			AreaMin:      body.Filters.AreaMin,
-			AreaMax:      body.Filters.AreaMax,
-			Lat:          body.Filters.Lat,
-			Lon:          body.Filters.Lon,
-			RadiusM:      body.Filters.RadiusM,
-			OnlyActive:   body.Filters.OnlyActive,
-		},
+		Count:       body.Count || countRequested(r),
+		Weights:     body.Weights,
+		Filters:     search.Filters(body.Filters),
 	}
 	if body.Subject != nil {
-		req.Subject = &search.SubjectInput{
-			Lat: body.Subject.Lat, Lon: body.Subject.Lon, AreaM2: body.Subject.AreaM2,
-			PropertyType: body.Subject.PropertyType, RadiusM: body.Subject.RadiusM,
-		}
+		req.Subject = toSearchSubject(body.Subject)
 	}
 	res, err := a.Search.Search(ctx, p.TenantID, nil, req)
 	if err != nil {
@@ -232,7 +265,33 @@ func (a *API) handleSearch(w http.ResponseWriter, r *http.Request) {
 		"truncated":         res.Truncated,
 		"candidates":        res.Candidates,
 		"limit":             limit,
+		"total":             res.Total,
+		"total_is_lower_bound": res.TotalIsLowerBound,
+		"path":              res.Path,
+		"slow":              res.Slow,
 	})
+}
+
+// countRequested — count=true в теле либо ?count=1|true в query.
+func countRequested(r *http.Request) bool {
+	switch strings.ToLower(queryParam(r, "count")) {
+	case "1", "true", "yes":
+		return true
+	}
+	return false
+}
+
+// toSearchSubject переносит subject без потерь.
+func toSearchSubject(in *searchSubject) *search.SubjectInput {
+	if in == nil {
+		return nil
+	}
+	return &search.SubjectInput{
+		Lat: in.Lat, Lon: in.Lon, AreaM2: in.AreaM2, PropertyType: in.PropertyType,
+		RadiusM: in.RadiusM, Rooms: in.Rooms, Price: in.Price, Floor: in.Floor,
+		FloorsTotal: in.FloorsTotal, YearBuilt: in.YearBuilt,
+		WallMaterial: in.WallMaterial, Condition: in.Condition,
+	}
 }
 
 func nullIfEmpty(s string) any {
@@ -263,29 +322,11 @@ func (a *API) handleAnalytics(w http.ResponseWriter, r *http.Request) {
 
 	// Нормализация фильтров и проверка allowlist переиспользуются поиском.
 	searchReq := search.Request{
-		Domain: body.Domain,
-		Scope:  body.Scope,
-		Sort:   []string{"observed_at_desc"},
-		Limit:  1,
-		Filters: search.Filters{
-			PropertyType: body.Filters.PropertyType,
-			DealType:     body.Filters.DealType,
-			RegionCode:   body.Filters.RegionCode,
-			City:         body.Filters.City,
-			SourceCode:   body.Filters.SourceCode,
-			Currency:     body.Filters.Currency,
-			ObservedFrom: body.Filters.ObservedFrom,
-			ObservedTo:   body.Filters.ObservedTo,
-			AsOf:         body.Filters.AsOf,
-			PriceMin:     body.Filters.PriceMin,
-			PriceMax:     body.Filters.PriceMax,
-			AreaMin:      body.Filters.AreaMin,
-			AreaMax:      body.Filters.AreaMax,
-			Lat:          body.Filters.Lat,
-			Lon:          body.Filters.Lon,
-			RadiusM:      body.Filters.RadiusM,
-			OnlyActive:   body.Filters.OnlyActive,
-		},
+		Domain:  body.Domain,
+		Scope:   body.Scope,
+		Sort:    []string{"observed_at_desc"},
+		Limit:   1,
+		Filters: search.Filters(body.Filters),
 	}
 	domainReq, scopeKeys, err := a.Search.BuildAnalyticsRequest(ctx, p.TenantID, searchReq)
 	if err != nil {
