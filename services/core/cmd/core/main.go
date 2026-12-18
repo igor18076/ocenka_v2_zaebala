@@ -11,10 +11,12 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/google/uuid"
+	"golang.org/x/sync/singleflight"
 
 	"ocenka/libs/go/evt"
 	"ocenka/libs/go/obs"
@@ -156,7 +158,7 @@ func runServe() int {
 		Config: cfg, Store: st, Blobs: blobs,
 		Control: controlClient, Market: marketClient, Valuation: valuationClient,
 		Intelligence: intelligenceClient, Report: reportClient,
-		Sessions:   controlSessionResolver{client: controlClient},
+		Sessions:   newControlSessionResolver(controlClient, 5*time.Second),
 		Authorizer: controlAuthorizer{client: controlClient},
 		OIDC:       oidcProvider,
 		Logger:     logger,
@@ -189,11 +191,69 @@ func runServe() int {
 	return 0
 }
 
-// controlSessionResolver Р°РґР°РїС‚РёСЂСѓРµС‚ РєР»РёРµРЅС‚ control Рє api.SessionResolver.
-type controlSessionResolver struct{ client *clients.Client }
+// controlSessionResolver адаптирует клиент control к api.SessionResolver и
+// сглаживает всплески: одна страница рабочего места делает несколько
+// параллельных запросов, каждый из которых иначе валидировал бы сессию в
+// control отдельной транзакцией (пул control = 10 → очередь/500 → breaker
+// core открывался и все запросы получали 503). Кэш на 5 с + singleflight
+// схлопывают параллельные проверки одного токена; отзыв сессии применяется
+// с задержкой не более TTL (logout дополнительно вызывает RevokeSession).
+type sessionCacheEntry struct {
+	session *clients.Session
+	expires time.Time
+}
 
-func (r controlSessionResolver) Validate(ctx context.Context, token string) (*clients.Session, error) {
-	return r.client.ValidateSession(ctx, token, "", "")
+type controlSessionResolver struct {
+	client *clients.Client
+	ttl    time.Duration
+	mu     sync.Mutex
+	cache  map[string]sessionCacheEntry
+	sf     singleflight.Group
+}
+
+func newControlSessionResolver(client *clients.Client, ttl time.Duration) *controlSessionResolver {
+	return &controlSessionResolver{client: client, ttl: ttl, cache: map[string]sessionCacheEntry{}}
+}
+
+func (r *controlSessionResolver) Validate(ctx context.Context, token string) (*clients.Session, error) {
+	now := time.Now()
+	r.mu.Lock()
+	if e, ok := r.cache[token]; ok && now.Before(e.expires) {
+		s := *e.session
+		r.mu.Unlock()
+		return &s, nil
+	}
+	r.mu.Unlock()
+	v, err, _ := r.sf.Do(token, func() (any, error) {
+		r.mu.Lock()
+		if e, ok := r.cache[token]; ok && time.Now().Before(e.expires) {
+			s := *e.session
+			r.mu.Unlock()
+			return &s, nil
+		}
+		r.mu.Unlock()
+		s, err := r.client.ValidateSession(ctx, token, "", "")
+		if err != nil {
+			return nil, err
+		}
+		r.mu.Lock()
+		// Ограничиваем размер кэша: удаляем истёкшие записи.
+		if len(r.cache) > 512 {
+			for k, e := range r.cache {
+				if time.Now().After(e.expires) {
+					delete(r.cache, k)
+				}
+			}
+		}
+		r.cache[token] = sessionCacheEntry{session: s, expires: time.Now().Add(r.ttl)}
+		r.mu.Unlock()
+		return s, nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	s := *(v.(*clients.Session))
+	return &s, nil
 }
 
 // controlAuthorizer Р°РґР°РїС‚РёСЂСѓРµС‚ РєР»РёРµРЅС‚ control Рє api.Authorizer.

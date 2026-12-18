@@ -154,6 +154,7 @@ services:
       OIDC_ISSUER: ${OIDC_ISSUER:-http://localhost:8080/dex}
       OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:-ocenka-web}
       SESSION_TTL: 8h
+      DB_MAX_CONNS: ${CONTROL_DB_MAX_CONNS:-30}
     depends_on:
       postgres: { condition: service_healthy }
       rabbitmq: { condition: service_healthy }

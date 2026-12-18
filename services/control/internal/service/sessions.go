@@ -301,8 +301,16 @@ func (s *Service) ValidateSession(ctx context.Context, in ValidateSessionInput) 
 			return nil, internalErr(err)
 		}
 
-		if _, err := tx.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1::uuid`, sess.ID); err != nil {
-			return nil, internalErr(fmt.Errorf("touch session: %w", err))
+		// last_seen_at — не чаще раза в 30 с: каждый validate иначе делает
+		// UPDATE одной и той же строки сессии, и параллельные запросы страницы
+		// (несколько вкладок/виджетов) сериализуются на блокировке, занимая
+		// соединения пула control. Это ускоряет всплески и снижает нагрузку на PG.
+		lastSeen := sess.LastSeenAt
+		if now.Sub(sess.LastSeenAt) > 30*time.Second {
+			if _, err := tx.Exec(ctx, `UPDATE sessions SET last_seen_at = now() WHERE id = $1::uuid`, sess.ID); err != nil {
+				return nil, internalErr(fmt.Errorf("touch session: %w", err))
+			}
+			lastSeen = now
 		}
 		memberships, err := s.membershipsForUser(ctx, tx, sess.UserID)
 		if err != nil {
@@ -311,7 +319,6 @@ func (s *Service) ValidateSession(ctx context.Context, in ValidateSessionInput) 
 
 		tenantV := tenantView(tenant, planCode, seats)
 		expires := sess.ExpiresAt
-		lastSeen := now
 		return &SessionValidation{
 			Valid:         true,
 			Reason:        "ok",
