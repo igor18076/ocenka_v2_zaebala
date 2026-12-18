@@ -634,3 +634,35 @@ bytes/row; прогона на 1B не было — AC30 остаётся «вы
 production-масштаб, а не стенд для приёмки. Для **приёмки 160M** достаточно
 одной ноды (§ «Топология» в `STAND_160M.md`): SLO проверяется на объёме,
 а шардирование проверяется отдельно на 1B при внедрении.
+
+## Аналитика рынка v2 (18.12.2026)
+
+Поверх `listings_history/current` добавлены производные витрины (миграции
+`services/market/migrations/clickhouse/0017..0021`):
+
+| Витрина | Ключ/зерно | Назначение |
+|---|---|---|
+| `market.listings_latest` | `(scope_key, domain, listing_id)` | текущий срез: одна последняя версия объявления; derived deal/rent/segment/unit/price_unit/IQR, узкие колонки |
+| `market.analytics_monthly_v2` | `(scope_key, domain, month, ...измерения)` | clean-цены/квантили P10–P90 по месяцам (одна последняя версия `listing_id` в месяце; IQR и quality_flags исключены) |
+| `market.analytics_monthly_counts_v2` | `(scope_key, domain, month, ...измерения)` | все версии и уникальные объявления по месяцам (включая строки без цены/площади) |
+| `market.analytics_current_v2` | `(scope_key, domain, observed_month, ...измерения)` | агрегированный текущий срез: counts, суммы, t-digest-состояния; для overview/meta/geo-территорий |
+| `market.listing_lifecycle` | `(scope_key, domain, listing_id)` | first/last наблюдение, длительность, изменения/снижения цены, first/last price, rooms, last_area, last_is_active |
+
+**Пересборка:** `market rebuild-analytics-v2 [YYYY-MM ...]` (все месяцы +
+latest + lifecycle + counts + current); флаги `--current-only`, `--counts-only`.
+Порядок: месяцы (clean + counts) → latest → lifecycle → current. Витрины —
+`ReplacingMergeTree(rebuilt_at)`, только INSERT; исходная история не меняется.
+Ограничение памяти пересборки — 25 GiB (`max_memory_usage`), тяжёлые чтения
+истории — без `attributes` на всей истории (см. аудит).
+
+**Потоки чтения:** overview/meta/geo-территории — `analytics_current_v2`
+(fallback на `listings_latest` при price/area/rooms/bbox-фильтрах); trends —
+`analytics_monthly_v2` + `analytics_monthly_counts_v2` + `listing_lifecycle`;
+compare/geo-ячейки/quality/liquidity — `listings_latest`/`listing_lifecycle`
+(`FINAL`). Период для current/counts/monthly округляется до месяца.
+
+**Факты 18.12.2026:** 14,65M версий; latest 4 851 309; lifecycle 4 853 214;
+monthly 382 878; counts 532 628; current 367 442. Полный прогон без
+counts/current — 6 мин (месяцы 129 с, latest 54 с, lifecycle 179 с); counts
+76 с; current 12 с. Отчёт, формулы, ограничения и perf:
+[`../audit/ANALYTICS_REWORK_REPORT_20261218.md`](../audit/ANALYTICS_REWORK_REPORT_20261218.md).

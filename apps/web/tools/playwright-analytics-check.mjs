@@ -63,6 +63,7 @@ const report = {
   console_errors: [],
   http_errors: [],
   request_failures: [],
+  aborted_requests: [],
   v2_responses: [],
   v2_requests: [],
   screens: {},
@@ -121,7 +122,14 @@ function attach(page) {
   });
   page.on('requestfailed', (request) => {
     if (!request.url().includes('/market/analytics/v2/')) return;
-    report.request_failures.push({ url: request.url().replace(base, ''), failure: (request.failure() || {}).errorText || '' });
+    const failure = (request.failure() || {}).errorText || '';
+    // AbortController штатно отменяет устаревшие запросы при смене фильтров —
+    // это не ошибка backend; учитываем отдельно и не валим проверку.
+    if (failure === 'net::ERR_ABORTED') {
+      report.aborted_requests.push({ url: request.url().replace(base, ''), failure });
+      return;
+    }
+    report.request_failures.push({ url: request.url().replace(base, ''), failure });
   });
 }
 
@@ -1153,7 +1161,7 @@ try {
   const serverErrors = report.http_errors.filter((e) => e.status >= 500);
   check('нет ошибок в консоли браузера', report.console_errors.length === 0, report.console_errors.slice(0, 5).join(' | '));
   check('нет 5xx ответов', serverErrors.length === 0, serverErrors.slice(0, 5).map((e) => e.status + ' ' + e.url).join(' | '));
-  check('нет ошибок v2 API (4xx/5xx)', v2Errors.length === 0 && report.request_failures.length === 0, v2Errors.concat(report.request_failures.map((f) => ({ status: 'failed', url: f.url }))).slice(0, 5).map((e) => e.status + ' ' + e.url).join(' | '));
+  check('нет ошибок v2 API (4xx/5xx)', v2Errors.length === 0 && report.request_failures.length === 0, v2Errors.concat(report.request_failures.map((f) => ({ status: 'failed', url: f.url }))).slice(0, 5).map((e) => e.status + ' ' + e.url).join(' | ') + (report.aborted_requests.length ? ` (aborted by UI: ${report.aborted_requests.length})` : ''));
 } catch (error) {
   if (error instanceof BackendNotReady || (error && error.name === 'BackendNotReady')) {
     report.backend_ready = false;

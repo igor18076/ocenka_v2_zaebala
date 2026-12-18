@@ -1,0 +1,481 @@
+{
+  "at": "2026-12-18T14:07:26.540Z",
+  "base": "http://192.168.0.28:8080",
+  "failed": 0,
+  "total": 78,
+  "results": [
+    {
+      "name": "meta 200",
+      "ok": true,
+      "detail": "200"
+    },
+    {
+      "name": "meta: 51 месяц витрины",
+      "ok": true,
+      "detail": "51"
+    },
+    {
+      "name": "meta: типы/сделки/сегменты/источники/регионы заполнены",
+      "ok": true,
+      "detail": "{\"property_types\":7,\"deal_types\":5,\"market_segments\":4,\"sources\":7,\"regions\":102,\"units\":4}"
+    },
+    {
+      "name": "meta: 4 единицы",
+      "ok": true,
+      "detail": "[\"RUB_PER_M2\",\"RUB_PER_SOTKA\",\"RUB_PER_MONTH\",\"RUB_PER_DAY\"]"
+    },
+    {
+      "name": "meta: backfill/coverage заполнены",
+      "ok": true,
+      "detail": "{\"b\":{\"p\":6.948161428571428,\"rows\":14591139,\"failed\":0,\"paused\":false},\"c\":{\"months\":51,\"complete\":false,\"warnings\":1}}"
+    },
+    {
+      "name": "meta: предупреждение о неполном backfill",
+      "ok": true,
+      "detail": "[\"Полная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк). Исторические периоды неполны; сравнение периодов и территорий может быть смещено.\"]"
+    },
+    {
+      "name": "meta: города сужены регионом",
+      "ok": true,
+      "detail": "[\"Иркутск\",\"Ангарск\",\"Иркутский район\",\"Иркутский муниципальный округ\",\"Братск\",\"Усть-Илимск\",\"Хомутово\",\"Маркова\"]"
+    },
+    {
+      "name": "meta: районы сужены регионом+городом и не пусты",
+      "ok": true,
+      "detail": "[\"Октябрьский\",\"Свердловский\",\"Правобережный\",\"Ленинский\",\"р-н Октябрьский\",\"р-н Свердловский\",\"р-н Правобережный\",\"р-н Ленинский\"]"
+    },
+    {
+      "name": "overview 200 / comparable / unit",
+      "ok": true,
+      "detail": "{\"st\":200,\"c\":true,\"u\":\"RUB_PER_M2\"}"
+    },
+    {
+      "name": "overview: есть объявления и ценовая выборка",
+      "ok": true,
+      "detail": "{\"listings\":6567,\"versions\":6571,\"priced\":6567,\"area_valid\":6567,\"price_sample\":6567,\"unit_price_sample\":6242}"
+    },
+    {
+      "name": "overview: quantile ordering unit",
+      "ok": true,
+      "detail": "{\"avg_price\":41043456.7761535,\"median_price\":26074386,\"p10_price\":14565148,\"p25_price\":18578718,\"p50_price\":26074386,\"p75_price\":40572464,\"p90_price\":70039328,\"avg_unit_price\":522041.2212650422,\"median_unit_price\":492637.28125,\"p10_unit_price\":332311.1875,\"p25_unit_price\":395277.3125,\"p50_unit_price\":492637.28125,\"p75_unit_price\":628802,\"p90_unit_price\":763759.9375,\"iqr_unit_price\":233524.6875}"
+    },
+    {
+      "name": "overview: median_unit == p50_unit, IQR == p75-p25",
+      "ok": true,
+      "detail": "{\"med\":492637.28125,\"p50\":492637.28125,\"iqr\":233524.6875}"
+    },
+    {
+      "name": "overview: quantile ordering price",
+      "ok": true,
+      "detail": "{\"avg_price\":41043456.7761535,\"median_price\":26074386,\"p10_price\":14565148,\"p25_price\":18578718,\"p50_price\":26074386,\"p75_price\":40572464,\"p90_price\":70039328,\"avg_unit_price\":522041.2212650422,\"median_unit_price\":492637.28125,\"p10_unit_price\":332311.1875,\"p25_unit_price\":395277.3125,\"p50_unit_price\":492637.28125,\"p75_unit_price\":628802,\"p90_unit_price\":763759.9375,\"iqr_unit_price\":233524.6875}"
+    },
+    {
+      "name": "overview: распределение P10..P90 = 5 точек",
+      "ok": true,
+      "detail": "[{\"key\":\"P10\",\"value\":332311.1875},{\"key\":\"P25\",\"value\":395277.3125},{\"key\":\"P50\",\"value\":492637.28125},{\"key\":\"P75\",\"value\":628802},{\"key\":\"P90\",\"value\":763759.9375}]"
+    },
+    {
+      "name": "overview: segments sum == totals.listings",
+      "ok": true,
+      "detail": "{\"segSum\":6567,\"total\":6567}"
+    },
+    {
+      "name": "overview: top territories не пусты, цены только у sufficient",
+      "ok": true,
+      "detail": "[{\"key\":\"МОСКВА\",\"label\":\"МОСКВА\",\"region_code\":\"МОСКВА\",\"listings\":6567,\"sample_size\":6242,\"median_price\":26074386,\"median_unit_price\":492637.28125,\"sufficient\":true}]"
+    },
+    {
+      "name": "overview: versions >= listings",
+      "ok": true,
+      "detail": "{\"v\":6571,\"l\":6567}"
+    },
+    {
+      "name": "overview: coverage warning про backfill",
+      "ok": true,
+      "detail": "[\"Полная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк). Исторические периоды неполны; сравнение периодов и территорий может быть смещено.\"]"
+    },
+    {
+      "name": "overview: нет NaN/undefined в JSON",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "overview mixed: comparable=false, unit пуст, KPI null",
+      "ok": true,
+      "detail": "{\"c\":false,\"u\":\"\",\"k\":null}"
+    },
+    {
+      "name": "overview mixed: нет цен в распределении и топе",
+      "ok": true,
+      "detail": "{\"dist\":[],\"top\":{\"key\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"label\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"region_code\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"listings\":399398,\"sample_size\":339821,\"median_price\":null,\"median_unit_price\":null,\"sufficient\":true}}"
+    },
+    {
+      "name": "overview mixed: сообщение и сегменты",
+      "ok": true,
+      "detail": "{\"msg\":\"Выбран смешанный набор сегментов (все типы/сделки): ценовые показатели не агрегируются, чтобы не смешивать несопоставимые единицы. Выберите тип объекта и тип сделки (sale / rent_long / rent_daily).\",\"seg\":21}"
+    },
+    {
+      "name": "overview mixed: сумма сегментов == listings",
+      "ok": true,
+      "detail": "{\"listings\":919020,\"versions\":1788665,\"priced\":914006,\"area_valid\":915732,\"price_sample\":914006,\"unit_price_sample\":779763}"
+    },
+    {
+      "name": "land: unit RUB_PER_SOTKA и comparable",
+      "ok": true,
+      "detail": "{\"u\":\"RUB_PER_SOTKA\",\"l\":\"₽/сотка\",\"c\":true}"
+    },
+    {
+      "name": "land: unit_price_sample < price_sample (непроверенная площадь исключена)",
+      "ok": true,
+      "detail": "{\"listings\":31281,\"versions\":47669,\"priced\":30984,\"area_valid\":31271,\"price_sample\":30984,\"unit_price_sample\":25193}"
+    },
+    {
+      "name": "land: медиана за сотку положительна и не равна цене за м²",
+      "ok": true,
+      "detail": "{\"price\":1377436.125,\"unit\":98279.625}"
+    },
+    {
+      "name": "rent rent_long: RUB_PER_MONTH",
+      "ok": true,
+      "detail": "{\"st\":200,\"c\":true,\"u\":\"RUB_PER_MONTH\",\"l\":\"₽/мес\",\"tot\":{\"listings\":53809,\"versions\":67120,\"priced\":53808,\"area_valid\":53780,\"price_sample\":53808,\"unit_price_sample\":50069},\"med\":25027.900390625}"
+    },
+    {
+      "name": "rent rent_daily: RUB_PER_DAY",
+      "ok": true,
+      "detail": "{\"st\":200,\"c\":true,\"u\":\"RUB_PER_DAY\",\"l\":\"₽/сутки\",\"tot\":{\"listings\":24996,\"versions\":148548,\"priced\":24994,\"area_valid\":24994,\"price_sample\":24994,\"unit_price_sample\":23576},\"med\":3000}"
+    },
+    {
+      "name": "segment new: 200, >0, comparable",
+      "ok": true,
+      "detail": "{\"st\":200,\"n\":48391}"
+    },
+    {
+      "name": "segment secondary: 200, >0, comparable",
+      "ok": true,
+      "detail": "{\"st\":200,\"n\":96855}"
+    },
+    {
+      "name": "trends 200, month, series >= 20",
+      "ok": true,
+      "detail": "{\"st\":200,\"n\":25}"
+    },
+    {
+      "name": "trends: возрастание start",
+      "ok": true,
+      "detail": "[\"2024-12-01\",\"2025-01-01\",\"2025-02-01\",\"2025-03-01\",\"2025-04-01\"]"
+    },
+    {
+      "name": "trends: versions/listings положительны и >= price_sample",
+      "ok": true,
+      "detail": "{\"start\":\"2024-12-01\",\"label\":\"2024-12\",\"versions\":15182,\"listings\":15181,\"new_listings\":4166,\"price_sample\":14807,\"median_price\":5784506,\"avg_price\":6678897.327615317,\"p10_price\":3034270.75,\"p25_price\":4166715.75,\"p50_price\":5784506,\"p75_price\":8012272,\"p90_price\":11194813,\"median_unit_price\":123764.890625,\"avg_unit_price\":127682.86616744389,\"p10_unit_price\":65982.6484375,\"p25_unit_price\":95613.4609375,\"p50_unit_price\":123764.890625,\"p75_unit_price\":156693.34375,\"p90_unit_price\":196245.34375}"
+    },
+    {
+      "name": "trends: квантили упорядочены",
+      "ok": true,
+      "detail": "{\"start\":\"2024-12-01\",\"label\":\"2024-12\",\"versions\":15182,\"listings\":15181,\"new_listings\":4166,\"price_sample\":14807,\"median_price\":5784506,\"avg_price\":6678897.327615317,\"p10_price\":3034270.75,\"p25_price\":4166715.75,\"p50_price\":5784506,\"p75_price\":8012272,\"p90_price\":11194813,\"median_unit_price\":123764.890625,\"avg_unit_price\":127682.86616744389,\"p10_unit_price\":65982.6484375,\"p25_unit_price\":95613.4609375,\"p50_unit_price\":123764.890625,\"p75_unit_price\":156693.34375,\"p90_unit_price\":196245.34375}"
+    },
+    {
+      "name": "trends: new_listings <= listings",
+      "ok": true,
+      "detail": "{\"start\":\"2024-12-01\",\"label\":\"2024-12\",\"versions\":15182,\"listings\":15181,\"new_listings\":4166,\"price_sample\":14807,\"median_price\":5784506,\"avg_price\":6678897.327615317,\"p10_price\":3034270.75,\"p25_price\":4166715.75,\"p50_price\":5784506,\"p75_price\":8012272,\"p90_price\":11194813,\"median_unit_price\":123764.890625,\"avg_unit_price\":127682.86616744389,\"p10_unit_price\":65982.6484375,\"p25_unit_price\":95613.4609375,\"p50_unit_price\":123764.890625,\"p75_unit_price\":156693.34375,\"p90_unit_price\":196245.34375}"
+    },
+    {
+      "name": "trends: предупреждение о составе выборки",
+      "ok": true,
+      "detail": "[\"Полная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк). Исторические периоды неполны; сравнение периодов и территорий может быть смещено.\",\"Изменение медианы может отражать изменение состава выборки (новые/исчезнувшие объявления), а не изменение стоимости того же объекта.\"]"
+    },
+    {
+      "name": "trends quarter: < month count, sum versions == month",
+      "ok": true,
+      "detail": "{\"q\":9,\"m\":25}"
+    },
+    {
+      "name": "trends year: 2-3 года",
+      "ok": true,
+      "detail": "[\"2024\",\"2025\",\"2026\"]"
+    },
+    {
+      "name": "compare region: 200, rows=10, total>10",
+      "ok": true,
+      "detail": "{\"st\":200,\"n\":10,\"total\":95}"
+    },
+    {
+      "name": "compare: rows отсортированы по listings убыв.",
+      "ok": true,
+      "detail": "[140849,6565,2779,2708,2598,2164,1991,1907,1863,1825]"
+    },
+    {
+      "name": "compare: offset=10 даёт другую страницу",
+      "ok": true,
+      "detail": "СВЕРДЛОВСКАЯ ОБЛАСТЬ||"
+    },
+    {
+      "name": "compare territories: 2 строки, метки сохранены, Москва >0",
+      "ok": true,
+      "detail": "[{\"key\":\"МОСКВА||\",\"label\":\"Москва\",\"region_code\":\"МОСКВА\",\"listings\":6565,\"sample_size\":6240,\"median_price\":26000000,\"median_unit_price\":492090.4840370752,\"avg_price\":41052160.03792841,\"avg_unit_price\":522103.3211841385,\"p25_price\":18567754,\"p75_price\":40500000,\"p25_unit_price\":395189.0034364261,\"p75_unit_price\":629729.7297297297,\"sufficient\":true},{\"key\":\"ИРКУТСКАЯ ОБЛАСТЬ||\",\"label\":\"Иркутская область\",\"region_code\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"listings\":140849,\"sample_size\":133181,\"median_price\":5998300,\"median_unit_price\":128504.55607476637,\"avg_price\":7210298.305328873,\"avg_unit_price\":128584.56932471141,\"p25_price\":4110000,\"p75_price\":8400000,\"p25_unit_price\":90476.19047619047,\"p75_unit_price\":164000,\"sufficient\":true}]"
+    },
+    {
+      "name": "compare city: строки с city и region",
+      "ok": true,
+      "detail": "{\"key\":\"ИРКУТСКАЯ ОБЛАСТЬ|Иркутск|\",\"label\":\"Иркутск\",\"region_code\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"city\":\"Иркутск\",\"listings\":87513,\"sample_size\":80825,\"median_price\":7200000,\"median_unit_price\":150264.97507929316,\"avg_price\":8647104.578337353,\"avg_unit_price\":152397.4510060145,\"p25_price\":5517600,\"p75_price\":9769600,\"p25_unit_price\":124731.18279569893,\"p75_unit_price\":178750,\"sufficient\":true}"
+    },
+    {
+      "name": "compare district: строки с district",
+      "ok": true,
+      "detail": "[{\"key\":\"ИРКУТСКАЯ ОБЛАСТЬ|Иркутск|\",\"label\":\"не указан\",\"region_code\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"city\":\"Иркутск\",\"listings\":25535,\"sample_size\":23286,\"median_price\":7200000,\"median_unit_price\":150501.67224080267,\"avg_price\":8964484.508698378,\"avg_unit_price\":152586.73235789064,\"p25_price\":5567160,\"p75_price\":9799000,\"p25_unit_price\":125260.96033402924,\"p75_unit_price\":179432.62411347518,\"sufficient\":true},{\"key\":\"ИРКУТСКАЯ ОБЛАСТЬ|Иркутск|Октябрьский\",\"label\":\"Октябрьский\",\"region_code\":\"ИРКУТСКАЯ ОБЛАСТЬ\",\"city\":\"Иркутск\",\"district\":\"Октябрьский\",\"listings\":17073,\"sample_size\":14848,\"median_price\":9345800,\"median_unit_price\":176744.18604651163,\"avg_price\":10831152.156797282,\"avg_unit_price\":175715.42218121476,\"p25_price\":7250000,\"p75_price\":12300000,\"p25_unit_price\":151111.11111111112,\"p75_unit_price\":200000,\"sufficient\":true}]"
+    },
+    {
+      "name": "geo 200, resolution 6, cells>0",
+      "ok": true,
+      "detail": "{\"st\":200,\"res\":6,\"n\":71}"
+    },
+    {
+      "name": "geo: all cells valid lat/lon/key/sample<=listings",
+      "ok": true,
+      "detail": "{\"key\":\"603793130008870911\",\"lat\":55.78765654235661,\"lon\":37.510019939301905,\"listings\":475,\"sample_size\":449,\"median_price\":43129429,\"median_unit_price\":634499.8529411765,\"p25_unit_price\":556122.4489795918,\"p75_unit_price\":744280,\"sufficient\":true}"
+    },
+    {
+      "name": "geo: sum cell listings <= overview listings",
+      "ok": true,
+      "detail": "{\"cells\":6565,\"total\":6567}"
+    },
+    {
+      "name": "geo: territories непусты и цены/координаты без NaN",
+      "ok": true,
+      "detail": "{\"key\":\"МОСКВА|Москва|\",\"label\":\"не указан\",\"region_code\":\"МОСКВА\",\"city\":\"Москва\",\"listings\":3380,\"sample_size\":3298,\"median_price\":25833122,\"median_unit_price\":494703.78125,\"avg_price\":35518845.654733725,\"avg_unit_price\":521740.1106254776,\"p25_price\":19030494,\"p75_price\":36743396,\"p25_unit_price\":401204.875,\"p75_unit_price\":617799.875,\"sufficient\":true}"
+    },
+    {
+      "name": "geo zoom 6 → resolution 5 и меньше ячеек",
+      "ok": true,
+      "detail": "{\"res\":5,\"n\":17}"
+    },
+    {
+      "name": "geo bbox (filters.bbox + top-level): 200, меньше ячеек/объявлений",
+      "ok": true,
+      "detail": "{\"st\":200,\"n\":34}"
+    },
+    {
+      "name": "geo пустой регион: 200, cells=[]",
+      "ok": true,
+      "detail": "{\"c\":0,\"t\":0}"
+    },
+    {
+      "name": "liquidity 200, insufficient при однократных наблюдениях",
+      "ok": true,
+      "detail": "{\"st\":200,\"ins\":true,\"multi\":4,\"n\":4}"
+    },
+    {
+      "name": "liquidity: buckets sum == listings",
+      "ok": true,
+      "detail": "{\"d\":[{\"key\":\"0–7 дней\",\"count\":0},{\"key\":\"8–30 дней\",\"count\":0},{\"key\":\"31–90 дней\",\"count\":0},{\"key\":\"91–180 дней\",\"count\":0},{\"key\":\"более 180 дней\",\"count\":4}],\"c\":[{\"key\":\"без снижения\",\"count\":2},{\"key\":\"до 5%\",\"count\":1},{\"key\":\"5–10%\",\"count\":1},{\"key\":\"более 10%\",\"count\":0}],\"n\":4}"
+    },
+    {
+      "name": "liquidity Иркутск: есть повторные наблюдения, insufficient=false",
+      "ok": true,
+      "detail": "{\"multi\":55985,\"n\":55985,\"ins\":false,\"med\":64.15929398148148,\"avg\":133.94537255969686}"
+    },
+    {
+      "name": "liquidity: доли 0..100, дисклеймер, single-наблюдения исключены с предупреждением",
+      "ok": true,
+      "detail": "{\"cut\":27.51451281593284,\"cohort\":140849,\"n\":55985,\"single\":84864,\"disc\":\"Наблюдение за объявлением: исчезновение объявления не является подтверждённой пр\"}"
+    },
+    {
+      "name": "quality 200, listings ≈ overview (снапшоты summary/latest, допуск на активный backfill), months=51",
+      "ok": true,
+      "detail": "{\"st\":200,\"l\":6565,\"ov\":6567,\"m\":51}"
+    },
+    {
+      "name": "quality: missing+priced=deal listings, area_valid+missing_area=listings",
+      "ok": true,
+      "detail": "{\"l\":6565,\"priced\":6565,\"mp\":0,\"av\":6565,\"ma\":0}"
+    },
+    {
+      "name": "quality: coord valid/missing/invalid непротиворечивы",
+      "ok": true,
+      "detail": "{\"valid\":6565,\"miss\":0,\"inv\":0}"
+    },
+    {
+      "name": "quality: предупреждение про актуальность is_active",
+      "ok": true,
+      "detail": "[\"Полная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк).\",\"Стены/состояние не заполнены в источнике — соответствующие срезы недос\",\"Актуальность (is_active) в ClickHouse не подтверждает снятие объявлени\",\"Аномалии: правило-флаги 80, IQR-выбросы 246 — исключены из ценовых агр\"]"
+    },
+    {
+      "name": "quality: backfill/coverage/дубли/iqr заполнены",
+      "ok": true,
+      "detail": "{\"p\":6.948161428571428,\"dup\":0,\"iqr\":246,\"src\":4}"
+    },
+    {
+      "name": "quality: есть предупреждение о неполной выгрузке",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "empty region overview: 200, listings=0, segments/top пусты, цены null",
+      "ok": true,
+      "detail": "{\"st\":200,\"tot\":{\"listings\":0,\"versions\":0,\"priced\":0,\"area_valid\":0,\"price_sample\":0,\"unit_price_sample\":0},\"seg\":0,\"k\":null}"
+    },
+    {
+      "name": "empty region quality: listings=0 без ошибок",
+      "ok": true,
+      "detail": "{\"l\":0}"
+    },
+    {
+      "name": "validation: bad deal_type → 422",
+      "ok": true,
+      "detail": "{\"st\":422,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unprocessable Entity\\\",\\\"status\\\":422,\\\"detail\\\":\\\"неподдерживаемый deal_type \\\\\\\"bogus\\\\\\\" (sale|rent_long|rent_daily|rent)\\\",\\\"code\\\":\\\"inval\"}"
+    },
+    {
+      "name": "validation: reversed dates → 422",
+      "ok": true,
+      "detail": "{\"st\":422,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unprocessable Entity\\\",\\\"status\\\":422,\\\"detail\\\":\\\"observed_from не может быть позже observed_to\\\",\\\"code\\\":\\\"invalid_analytics_request\\\",\\\"t\"}"
+    },
+    {
+      "name": "validation: rooms 99 → 422",
+      "ok": true,
+      "detail": "{\"st\":422,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unprocessable Entity\\\",\\\"status\\\":422,\\\"detail\\\":\\\"rooms должно быть 0..20\\\",\\\"code\\\":\\\"invalid_analytics_request\\\",\\\"trace_id\\\":\\\"086a4bfb-ec7\"}"
+    },
+    {
+      "name": "validation: bad currency → 422",
+      "ok": true,
+      "detail": "{\"st\":422,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unprocessable Entity\\\",\\\"status\\\":422,\\\"detail\\\":\\\"currency должна быть трёхбуквенным кодом\\\",\\\"code\\\":\\\"invalid_analytics_request\\\",\\\"trace_\"}"
+    },
+    {
+      "name": "validation: bad bbox → 422",
+      "ok": true,
+      "detail": "{\"st\":422,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Unprocessable Entity\\\",\\\"status\\\":422,\\\"detail\\\":\\\"некорректный bbox\\\",\\\"code\\\":\\\"invalid_analytics_request\\\",\\\"trace_id\\\":\\\"f83985c9-01d4-4178\"}"
+    },
+    {
+      "name": "validation: unknown field → 400",
+      "ok": true,
+      "detail": "{\"st\":400,\"body\":\"{\\\"type\\\":\\\"about:blank\\\",\\\"title\\\":\\\"Bad Request\\\",\\\"status\\\":400,\\\"detail\\\":\\\"invalid request body: json: unknown field \\\\\\\"evil\\\\\\\"\\\",\\\"code\\\":\\\"invalid_json\\\",\\\"trace_id\\\":\\\"88fcd3e\"}"
+    },
+    {
+      "name": "security: overview без сессии → 401",
+      "ok": true,
+      "detail": "401"
+    },
+    {
+      "name": "CSV overview: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":27,\"head\":\"metric;value\"}"
+    },
+    {
+      "name": "CSV overview: unit и median_unit_price присутствуют",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "CSV trends: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":6,\"head\":\"start;label;versions;listings;new_listings;price_sample;median_price;avg_price;p10_price;p\"}"
+    },
+    {
+      "name": "CSV compare: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":96,\"head\":\"key;label;region_code;city;district;listings;sample_size;median_price;median_unit_price;av\"}"
+    },
+    {
+      "name": "CSV compare: >50 строк (полный экспорт, не только страница)",
+      "ok": true,
+      "detail": "96"
+    },
+    {
+      "name": "CSV geo: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":117,\"head\":\"type;key;lat;lon;region_code;city;district;listings;sample_size;median_price;median_unit_p\"}"
+    },
+    {
+      "name": "CSV liquidity: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":22,\"head\":\"metric;value\"}"
+    },
+    {
+      "name": "CSV quality: 200, text/csv, BOM, есть строки, без NaN/undefined",
+      "ok": true,
+      "detail": "{\"st\":200,\"ct\":\"text/csv; charset=utf-8\",\"bom\":true,\"lines\":30,\"head\":\"metric;value\"}"
+    }
+  ],
+  "performance_ms": {
+    "meta": {
+      "runs": [
+        2005,
+        2137,
+        2301
+      ],
+      "median": 2137,
+      "p95": 2301
+    },
+    "overview": {
+      "runs": [
+        1539,
+        1685,
+        1695
+      ],
+      "median": 1685,
+      "p95": 1695
+    },
+    "overview_all": {
+      "runs": [
+        1486,
+        1660,
+        1692
+      ],
+      "median": 1660,
+      "p95": 1692
+    },
+    "trends": {
+      "runs": [
+        1869,
+        1993,
+        2027
+      ],
+      "median": 1993,
+      "p95": 2027
+    },
+    "compare": {
+      "runs": [
+        1704,
+        1979,
+        2296
+      ],
+      "median": 1979,
+      "p95": 2296
+    },
+    "compare_terr": {
+      "runs": [
+        2565,
+        2601,
+        2787
+      ],
+      "median": 2601,
+      "p95": 2787
+    },
+    "geo": {
+      "runs": [
+        2222,
+        2284,
+        2582
+      ],
+      "median": 2284,
+      "p95": 2582
+    },
+    "liquidity": {
+      "runs": [
+        1798,
+        1885,
+        2018
+      ],
+      "median": 1885,
+      "p95": 2018
+    },
+    "quality": {
+      "runs": [
+        5571,
+        5659,
+        6108
+      ],
+      "median": 5659,
+      "p95": 6108
+    }
+  }
+}

@@ -709,3 +709,36 @@ state `/mnt/ocenka-data/backups/ocenka/state/capacity-forecast.env` (0600, 18:20
   `/` до 220–240M; внешний диск ≥500–600 ГБ для off-host full; P0/P1 производительность
   (dedup без FINAL, витрина/регион, overview, observed_from/rooms и др.); разбор transient
   500 vehicle analytics; B9/аренда/year_built как ранее; финальный отчёт после 16/16.
+
+## Итерация 18.12.2026 — три роли и Аналитика рынка v2
+
+Отдельный итоговый отчёт итерации (включая отчётную часть §13 ТЗ по аналитике):
+[`ANALYTICS_REWORK_REPORT_20261218.md`](ANALYTICS_REWORK_REPORT_20261218.md).
+
+- **Роли:** 3 (`platform_admin`, `org_admin`, `appraiser`); миграция control
+  `0006_three_roles`; `reviewer` объединён с `appraiser` (18 прав), учётки/
+  членства/лицензии сохранены (6/7/4), reviewer@ — appraiser в обеих
+  организациях; живой OIDC + `/api/v1/me` проверены. Сценарии:
+  [`../runbooks/MANUAL_ROLE_SCENARIOS.md`](../runbooks/MANUAL_ROLE_SCENARIOS.md).
+- **Аналитика:** аудит [`MARKET_ANALYTICS_AUDIT.md`](MARKET_ANALYTICS_AUDIT.md);
+  CH 0017–0021 (`listings_latest`, `analytics_monthly_v2`,
+  `analytics_monthly_counts_v2`, `analytics_current_v2`, `listing_lifecycle`);
+  rebuild CLI; 8 эндпоинтов `/api/v1/market/analytics/v2/*`; 6 подразделов UI
+  (обзор, H3-гео, динамика, сравнение, ликвидность, качество); CSV; покрытие/
+  предупреждения backfill; смешанные сегменты без цен.
+- **Проверки:** API-верификация 78/78; Playwright UI real backend 92/92;
+  legacy UX 63/63; Go unit/contract PASS; сверка с CH: counts/сегменты/типы/
+  единицы совпадают, t-digest-медианы 0,1–0,7%.
+- **Производительность (14,65M):** overview 1,69 с p95 (было 5,1–5,3), meta
+  2,30 с (было 9–10), trends 2,03 с, geo 2,58 с, liquidity 2,02 с, compare
+  2,30 с, quality 6,11 с. Цели compare<1 с и quality<5 с не достигнуты;
+  первый экран ~3,8–4,0 с; 210M не тестировались.
+- **Состояние:** backfill не остановлен — 14 652 465 версий, 6,948% плана,
+  done 8 / running 1 / pending 7 / failed 0, paused=false, heartbeat
+  14:09:12Z; 6/6 прикладных healthy; `/` 25%, HDD 4%. Orphans 0 по verify
+  18:29; тяжёлый повторный NOT EXISTS отменён (не нагружали PG).
+- **Ограничения:** фактическая актуальность `is_active` из PG не протянута
+  (фильтр справочный, quality предупреждает); 210M не загружены; t-digest
+  приближённый; серверного TTL-кэша нет (кэш UI 2 мин + витрины); снапшоты
+  overview (current) и quality (latest) могут расходиться на единицы строк
+  при активном backfill. Полный список и рекомендации — в отчёте итерации.

@@ -188,13 +188,19 @@ func (q V2Filter) where(mode string) (string, []any) {
 			args = append(args, time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"))
 		}
 	} else if mode == "monthly" {
+		// Месячные витрины/счётчики хранят Date первого числа месяца, поэтому
+		// границы периода округляются до месяца (как в current-витрине); иначе
+		// month=2024-12-01 < observed_from=2024-12-18 и пограничный месяц
+		// выпадал бы из трендов/счётчиков, оставаясь в new_listings.
 		if q.ObservedFrom != nil {
+			t := q.ObservedFrom.UTC()
 			conds = append(conds, "month >= toDate(?)")
-			args = append(args, q.ObservedFrom.UTC().Format("2006-01-02"))
+			args = append(args, time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"))
 		}
 		if q.ObservedTo != nil {
+			t := q.ObservedTo.UTC()
 			conds = append(conds, "month <= toDate(?)")
-			args = append(args, q.ObservedTo.UTC().Format("2006-01-02"))
+			args = append(args, time.Date(t.Year(), t.Month(), 1, 0, 0, 0, 0, time.UTC).Format("2006-01-02"))
 		}
 	} else {
 		if q.ObservedFrom != nil {
@@ -999,7 +1005,7 @@ func latestTerritoryStats(ctx context.Context, s *Store, where string, args []an
 		ifNull(quantileExactIf(0.25)(ifNull(unit_price, 0), unit_price_clean = 1), 0) AS p25_unit,
 		ifNull(quantileExactIf(0.75)(ifNull(unit_price, 0), unit_price_clean = 1), 0) AS p75_unit
 		FROM market.listings_latest FINAL WHERE ` + where + `
-		GROUP BY ` + keys + ` ORDER BY listings DESC LIMIT 1000`
+		GROUP BY ` + keys + ` ORDER BY listings DESC LIMIT 5000`
 	rows, err := s.conn.Query(ctx, q, args...)
 	if err != nil {
 		return nil, err
@@ -1051,8 +1057,8 @@ func (s *Store) V2Compare(ctx context.Context, q V2Filter, terr []V2TerritorySpe
 	if limit <= 0 {
 		limit = 10
 	}
-	if limit > 50 {
-		limit = 50
+	if limit > 5000 {
+		limit = 5000
 	}
 	if offset < 0 {
 		offset = 0
@@ -1255,6 +1261,9 @@ func (s *Store) V2Geo(ctx context.Context, q V2Filter, zoom, limit int) (V2GeoCo
 	if err != nil {
 		return out, err
 	}
+	if trows == nil {
+		trows = []V2TerritoryStat{}
+	}
 	if !out.Comparable {
 		for i := range trows {
 			trows[i].MedianPrice, trows[i].MedianUnitPrice, trows[i].AvgPrice, trows[i].AvgUnitPrice = nil, nil, nil, nil
@@ -1290,7 +1299,7 @@ func summaryDistrictStats(ctx context.Context, s *Store, q V2Filter) ([]V2Territ
 		return nil, err
 	}
 	defer rows.Close()
-	var out []V2TerritoryStat
+	out := []V2TerritoryStat{}
 	for rows.Next() {
 		var x V2TerritoryStat
 		var sample int64
@@ -1323,51 +1332,62 @@ type V2Bucket struct {
 }
 
 type V2LiquidityCore struct {
-	Listings                 int64      `json:"listings"`
-	AvgDurationDays          *float64   `json:"avg_duration_days"`
-	MedianDurationDays       *float64   `json:"median_duration_days"`
-	P25DurationDays          *float64   `json:"p25_duration_days"`
-	P75DurationDays          *float64   `json:"p75_duration_days"`
-	PriceChangedListings     int64      `json:"price_changed_listings"`
-	PriceChangedShare        *float64   `json:"price_changed_share"`
-	PriceCutListings         int64      `json:"price_cut_listings"`
-	PriceCutShare            *float64   `json:"price_cut_share"`
-	AvgCutPct                *float64   `json:"avg_cut_pct"`
-	MedianCutPct             *float64   `json:"median_cut_pct"`
-	DurationBuckets          []V2Bucket `json:"duration_buckets"`
-	CutBuckets               []V2Bucket `json:"cut_buckets"`
-	Insufficient             bool       `json:"insufficient"`
-	MultiObservationListings int64      `json:"multi_observation_listings"`
+	Listings                  int64      `json:"listings"`
+	AvgDurationDays           *float64   `json:"avg_duration_days"`
+	MedianDurationDays        *float64   `json:"median_duration_days"`
+	P25DurationDays           *float64   `json:"p25_duration_days"`
+	P75DurationDays           *float64   `json:"p75_duration_days"`
+	PriceChangedListings      int64      `json:"price_changed_listings"`
+	PriceChangedShare         *float64   `json:"price_changed_share"`
+	PriceCutListings          int64      `json:"price_cut_listings"`
+	PriceCutShare             *float64   `json:"price_cut_share"`
+	AvgCutPct                 *float64   `json:"avg_cut_pct"`
+	MedianCutPct              *float64   `json:"median_cut_pct"`
+	DurationBuckets           []V2Bucket `json:"duration_buckets"`
+	CutBuckets                []V2Bucket `json:"cut_buckets"`
+	Insufficient              bool       `json:"insufficient"`
+	MultiObservationListings  int64      `json:"multi_observation_listings"`
+	CohortListings            int64      `json:"cohort_listings"`
+	SingleObservationListings int64      `json:"single_observation_listings"`
 }
 
 func (s *Store) V2Liquidity(ctx context.Context, q V2Filter) (V2LiquidityCore, error) {
 	out := V2LiquidityCore{DurationBuckets: []V2Bucket{}, CutBuckets: []V2Bucket{}}
 	where, args := q.where("lifecycle")
-	var n, changed, cuts, multi int64
+	var cohort, n, changed, cuts int64
 	var avgDur, medDur, p25Dur, p75Dur, avgCut, medCut float64
 	var b0, b1, b2, b3, b4, c0, c1, c2, c3 int64
 	err := s.conn.QueryRow(ctx, `
-		SELECT toInt64(count()),
-		       ifNull(avg(duration_days), 0), ifNull(quantile(0.5)(duration_days), 0),
-		       ifNull(quantile(0.25)(duration_days), 0), ifNull(quantile(0.75)(duration_days), 0),
-		       toInt64(countIf(price_changes > 0)), toInt64(countIf(price_cuts > 0)),
-		       ifNull(avgIf(max_cut_pct, price_cuts > 0), 0), ifNull(quantileIf(0.5)(max_cut_pct, price_cuts > 0), 0),
-		       toInt64(countIf(duration_days <= 7)), toInt64(countIf(duration_days > 7 AND duration_days <= 30)),
-		       toInt64(countIf(duration_days > 30 AND duration_days <= 90)), toInt64(countIf(duration_days > 90 AND duration_days <= 180)),
-		       toInt64(countIf(duration_days > 180)),
-		       toInt64(countIf(price_cuts = 0)),
-		       toInt64(countIf(max_cut_pct > 0 AND max_cut_pct <= 5)),
-		       toInt64(countIf(max_cut_pct > 5 AND max_cut_pct <= 10)),
-		       toInt64(countIf(max_cut_pct > 10)), toInt64(countIf(observations > 1))
+		SELECT toInt64(count()) AS cohort, toInt64(countIf(observations > 1)) AS n,
+		       ifNull(avgIf(duration_days, observations > 1), 0),
+		       ifNull(quantileIf(0.5)(duration_days, observations > 1), 0),
+		       ifNull(quantileIf(0.25)(duration_days, observations > 1), 0),
+		       ifNull(quantileIf(0.75)(duration_days, observations > 1), 0),
+		       toInt64(countIf(observations > 1 AND price_changes > 0)),
+		       toInt64(countIf(observations > 1 AND price_cuts > 0)),
+		       ifNull(avgIf(max_cut_pct, observations > 1 AND price_cuts > 0), 0),
+		       ifNull(quantileIf(0.5)(max_cut_pct, observations > 1 AND price_cuts > 0), 0),
+		       toInt64(countIf(observations > 1 AND duration_days <= 7)),
+		       toInt64(countIf(observations > 1 AND duration_days > 7 AND duration_days <= 30)),
+		       toInt64(countIf(observations > 1 AND duration_days > 30 AND duration_days <= 90)),
+		       toInt64(countIf(observations > 1 AND duration_days > 90 AND duration_days <= 180)),
+		       toInt64(countIf(observations > 1 AND duration_days > 180)),
+		       toInt64(countIf(observations > 1 AND price_cuts = 0)),
+		       toInt64(countIf(observations > 1 AND max_cut_pct > 0 AND max_cut_pct <= 5)),
+		       toInt64(countIf(observations > 1 AND max_cut_pct > 5 AND max_cut_pct <= 10)),
+		       toInt64(countIf(observations > 1 AND max_cut_pct > 10))
 		FROM (
 			SELECT *, dateDiff('second', first_observed_at, last_observed_at) / 86400.0 AS duration_days
 			FROM market.listing_lifecycle FINAL WHERE `+where+`
-		)`, args...).Scan(&n, &avgDur, &medDur, &p25Dur, &p75Dur, &changed, &cuts, &avgCut, &medCut,
-		&b0, &b1, &b2, &b3, &b4, &c0, &c1, &c2, &c3, &multi)
+		)`, args...).Scan(&cohort, &n, &avgDur, &medDur, &p25Dur, &p75Dur, &changed, &cuts, &avgCut, &medCut,
+		&b0, &b1, &b2, &b3, &b4, &c0, &c1, &c2, &c3)
 	if err != nil {
 		return out, fmt.Errorf("v2 liquidity: %w", err)
 	}
+	out.CohortListings = cohort
 	out.Listings = n
+	out.MultiObservationListings = n
+	out.SingleObservationListings = cohort - n
 	if n > 0 {
 		out.AvgDurationDays, out.MedianDurationDays, out.P25DurationDays, out.P75DurationDays = &avgDur, &medDur, &p25Dur, &p75Dur
 		pc := float64(changed) / float64(n) * 100
@@ -1375,7 +1395,6 @@ func (s *Store) V2Liquidity(ctx context.Context, q V2Filter) (V2LiquidityCore, e
 		out.PriceChangedShare, out.PriceCutShare = &pc, &ps
 	}
 	out.PriceChangedListings, out.PriceCutListings = changed, cuts
-	out.MultiObservationListings = multi
 	if cuts > 0 {
 		out.AvgCutPct, out.MedianCutPct = &avgCut, &medCut
 	}
@@ -1384,7 +1403,7 @@ func (s *Store) V2Liquidity(ctx context.Context, q V2Filter) (V2LiquidityCore, e
 	// Ликвидность осмысленна только при повторных наблюдениях: если почти все
 	// объявления наблюдались один раз, duration=0 — цензирование, а не
 	// «мгновенная продажа».
-	out.Insufficient = n < 30 || multi < 30
+	out.Insufficient = n < 30
 	return out, nil
 }
 

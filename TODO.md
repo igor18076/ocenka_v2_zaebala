@@ -17,6 +17,32 @@
 > [`docs/audit/FINAL_REPORT.md`](docs/audit/FINAL_REPORT.md) (§12), runbook —
 > `docs/runbooks/ADS_BACKFILL_COMPLETION.md`.
 
+## Итерация 18.12.2026 — роли и Аналитика рынка v2
+
+- [x] Роли → 3: `platform_admin`, `org_admin`, `appraiser`; миграция 0006
+      (appraiser=18 прав, org_admin=23, platform_admin=5; users/memberships/
+      licenses 6/7/4; reviewer@ → appraiser в обеих организациях); UI/seed/
+      policy/contracts/docs/e2e обновлены; живой OIDC + `/me` проверены.
+- [x] Аудит аналитики (`docs/audit/MARKET_ANALYTICS_AUDIT.md`), v2-витрины
+      (0017–0021), rebuild CLI, 8 API-эндпоинтов, CSV, 6 подразделов UI,
+      H3-гео, фильтры регион→город→район, предупреждения backfill.
+- [x] Проверки: API 78/78, Playwright UI 92/92, legacy UX 63/63, Go tests PASS;
+      отчёт §13 — `docs/audit/ANALYTICS_REWORK_REPORT_20261218.md`.
+- [ ] Дождаться 16/16 backfill → полный `rebuild-analytics-v2` + verify
+      (orphans/extras/агрегаты) + `--current-only`; повторить consistency на
+      полном объёме (сейчас 14,65M, 6,948%).
+- [ ] Актуальность `is_active`/снятие объявлений из PG `ads_actual_checks` →
+      в v2-витрины и фильтр; пока фильтр справочный, quality предупреждает.
+- [ ] Производительность: compare → current-витрина (цель <1 с), quality →
+      current+aggregated дубли (цель <5 с), geo-витрина H3, серверный TTL-кэш
+      30–60 с, партиционирование latest; первый экран ~4 с → <3 с.
+- [ ] 210M: бенчмарк после backfill, отказ от FINAL на тяжёлых чтениях,
+      память/диски; обновить `docs/performance/ANALYTICS_PERF_20261217.md`.
+- [ ] Данные: year_built/condition/walls, rent_unknown, price_kind=demand;
+      улучшить эвристику дублей (координаты/нормализованный адрес).
+- [ ] Эксплуатация: очистить Docker reclaimable (images 19 GB + volumes 56,6 GB
+      + cache 13,7 GB), внешний диск ≥500–600 ГБ, следить за `/` (25%).
+
 ## Инфраструктура сервера
 
 - [x] SSH-подключение `ssh home`, аудит ОС/CPU/RAM/дисков/сети/пакетов/портов

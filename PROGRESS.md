@@ -10,6 +10,41 @@
 > база пополняется в фоне, состояние переживает рестарты. Ниже — детали,
 > а раздел «Сервер/ADS» описывает первую итерацию (текущие цифры выросли).
 
+## Итерация 3 — три роли + переработка «Аналитики рынка» (18.12.2026)
+
+**Сделано и выкачено на сервер (origin/main, коммиты `41dfffa`, `c82bb0e`,
+`6ac3d7f` + финальные исправления):**
+
+- Роли сокращены до `platform_admin`, `org_admin`, `appraiser`; `reviewer`
+  объединён с `appraiser` миграцией 0006 (18 прав у appraiser; 23 у org_admin;
+  5 у platform_admin); users/memberships/licenses 6/7/4; reviewer@ — appraiser
+  в обеих организациях; живой OIDC-вход и `/api/v1/me` проверены. Сценарии:
+  `docs/runbooks/MANUAL_ROLE_SCENARIOS.md`.
+- Аналитика v2: CH 0017–0021 (`listings_latest`, `analytics_monthly_v2`,
+  `analytics_monthly_counts_v2`, `analytics_current_v2`, `listing_lifecycle`),
+  rebuild CLI (`--current-only`, `--counts-only`), 8 эндпоинтов
+  `/api/v1/market/analytics/v2/*`, CSV, покрытие/предупреждения, 6 подразделов
+  UI (обзор, гео H3-карта, динамика, сравнение, ликвидность, качество),
+  deep-link, фильтры регион→город→район, 2-мин клиентский кэш, a11y/mobile.
+- Проверки: API-верификация **78/78**, Playwright UI real backend **92/92**,
+  legacy UX **63/63**, Go unit/contract PASS; прямая сверка с CH — counts/
+  сегменты/единицы совпадают, t-digest-медианы 0,1–0,7%.
+- Производительность (14,65M, 1 прогрев+3): overview 1,69 с p95 (было 5,1–5,3),
+  meta 2,30 с (было 9–10), trends 2,03 с, geo 2,58 с (было 3,1–4,0),
+  liquidity 2,02 с, compare 2,30 с, quality 6,11 с. Цели compare<1 с и
+  quality<5 с не достигнуты; первый экран ~3,8–4,0 с — отражено в отчёте.
+- Backfill **не останавливался**: 14 652 465 версий, 6,948% плана, done 8 /
+  running 1 / pending 7 / failed 0, paused=false, heartbeat 14:09:12Z; orphans 0
+  (verify 18:29; тяжёлый повторный NOT EXISTS отменён). 6/6 прикладных healthy;
+  `/` 108G/466G (25%), HDD 59G/1.8T (4%).
+- **Итоговый отчёт §13:** `docs/audit/ANALYTICS_REWORK_REPORT_20261218.md`
+  (аудит, формулы, архитектура витрин, тесты, perf до/после, ограничения,
+  рекомендации); скриншоты — `docs/screenshots/analytics-v2/`.
+
+**Остаётся:** дождаться 16/16 backfill и повторить полный rebuild/verify;
+актуальность `is_active` из PG; geo-витрина и серверный TTL-кэш; 210M-бенчмарк;
+очистка Docker reclaimable; обновление старых `ANALYTICS_PERF_20261217.md`.
+
 ## Итерация 2 — полная выгрузка всех данных (2026-12-16, в работе)
 
 ### Разведка ADS и объём

@@ -4,6 +4,62 @@
 **Ветка:** `refactor/six-service-platform` (от `main` @ `9f545c1`)  
 **Режим:** фактическая реализация и проверки в dev-окружении на этой машине.
 
+## Итерация 18.12.2026 — три роли и Аналитика рынка v2 (актуальный срез)
+
+> Разделы ниже — исторический срез 26.11.2026; актуальное состояние на
+> 18.12.2026 фиксирует этот блок и
+> [`audit/ANALYTICS_REWORK_REPORT_20261218.md`](audit/ANALYTICS_REWORK_REPORT_20261218.md).
+
+**Роли (3).** Ветка `main`, коммиты `41dfffa` и далее. Миграция
+`0006_three_roles`: `appraiser` получил права `reviewer` (18 прав),
+`membership_roles` reviewer→appraiser, роль/права reviewer удалены; users/
+memberships/licenses сохранены (6/7/4). БД: roles = appraiser, org_admin,
+platform_admin; role_permissions = 18/23/5; reviewer@ — appraiser в обеих
+организациях (живой `/api/v1/me`: 18 permissions). `project_owner`: appraiser
+допущен к проектам коллег своей организации (tenant-изоляция сохранена; core
+передаёт `project_owner_id=nil`). Обновлены seed, policy, контракты, UI
+(`U.ROLE`, приглашения, fallback прав), docs, integration/e2e; временная БД:
+upgrade-тест 0006 и 14/14 integration PASS. Runbook:
+[`runbooks/MANUAL_ROLE_SCENARIOS.md`](runbooks/MANUAL_ROLE_SCENARIOS.md).
+
+**Аналитика рынка v2.** Аудит: [`audit/MARKET_ANALYTICS_AUDIT.md`](audit/MARKET_ANALYTICS_AUDIT.md)
+(502 стр.). Реализовано: CH-миграции 0017–0021 (`listings_latest`,
+`analytics_monthly_v2`, `analytics_monthly_counts_v2`, `analytics_current_v2`,
+`listing_lifecycle`), CLI `rebuild-analytics-v2 [--current-only|--counts-only]`,
+8 эндпоинтов `/api/v1/market/analytics/v2/*` (meta/overview/trends/compare/
+geo/liquidity/quality/export), CSV, покрытие/предупреждения о backfill,
+смешанные сегменты без цен, единицы RUB_PER_M2/SOTKA/MONTH/DAY, сегментация
+по `Вид объекта`, IQR/quality_flags-исключения, H3-агрегаты на сервере,
+ликвидность по multi-observation выборке. UI: 6 подразделов + deep-link,
+фильтры регион→город→район, SVG-графики/карта, серверная пагинация compare,
+2-мин кэш, a11y/mobile.
+
+**Факты на 18.12.2026 14:09 UTC (реальный сервер, 14,65M версий):**
+CH history 14 652 195; latest 4 851 309; lifecycle 4 853 214; monthly_v2
+382 878; counts_v2 532 628; current_v2 367 442; PG versions 14 652 465;
+backfill 14 591 139/210 000 000 = 6,948%, scans done 8 / running 1 / pending 7
+/ failed 0, paused=false, heartbeat 14:09:12Z; ads_actual_checks 6 010 (5 862
+listing_id NULL — норма); 6/6 прикладных healthy; `/` 108G/466G (25%), HDD
+59G/1.8T (4%). Orphans 0 подтверждены verify 18:29 18.12; тяжёлый повторный
+NOT EXISTS-запрос отменён (не нагружали PG), после 16/16 — штатный verify.
+
+**Проверки:** Go unit/contract PASS; API-верификация 78/78; Playwright UI
+92/92 (реальный backend); legacy UX 63/63; syntax 34/34; прямая сверка с CH:
+counts/сегменты/типы/единицы совпадают, t-digest-медианы в пределах 0,1–0,7%.
+Артефакты: [`performance/analytics-v2-verification.json`](performance/analytics-v2-verification.json),
+[`performance/analytics-v2-playwright-report.json`](performance/analytics-v2-playwright-report.json),
+[`screenshots/analytics-v2/`](screenshots/analytics-v2/).
+
+**Не сделано/ограничения:** фактическая актуальность `is_active` из PG не
+протянута (фильтр справочный, quality предупреждает); backfill 6,95% — 210M
+не загружены и не тестировались; compare (2,0–2,8 с) и quality (5,7–6,1 с)
+не достигли целей, первый экран ~3,8–4,0 с; серверного TTL-кэша нет (кэш UI
+2 мин + материализованные витрины); t-digest приближённый; период в
+current/counts/trends округляется до месяца; снапшоты overview (current,
+13:43) и quality (latest) могут расходиться на единицы строк при активном
+backfill; 210M-бенчмарк и полный end-to-end прогон rebuild финальной версии —
+в рекомендациях отчёта.
+
 ## 1. Что реально работает (проверено командами)
 
 ### 1.1 Инфраструктура

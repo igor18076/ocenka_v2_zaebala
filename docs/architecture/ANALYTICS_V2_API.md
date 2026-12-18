@@ -173,11 +173,51 @@ latest_observed_at}, warnings:[…]}`.
 метрик/строк и метаданными (generated_at, фильтры, единица, валюта).
 
 ## Кэш/производительность
-- В market — короткий in-memory cache (TTL 30–60 с) по нормализованному
-  ключу запроса (`meta`/`overview`/`quality`); при ошибке/пустом — не кэшировать.
-- Тяжёлые расчёты — по предварительно собранным витринам:
-  `market.listings_latest` (текущий срез), `market.analytics_monthly_v2`
-  (месячная динамика), `market.listing_lifecycle` (ликвидность/новые).
-- Пересборка: `market rebuild-analytics-v2 [YYYY-MM …]`.
-- Ответы содержат `rebuilt_at`/`latest_observed_at`; UI показывает
-  актуальность и предупреждения о незавершённом backfill.
+- **Клиентский кэш:** UI кэширует ответы 2 минуты (namespace
+  пользователь+организация, сброс кнопкой «Обновить»), отменяет устаревшие
+  запросы AbortController'ом.
+- **Серверный TTL-кэш:** в market API **не реализован** (был в плане; см.
+  рекомендации отчёта `docs/audit/ANALYTICS_REWORK_REPORT_20261218.md`).
+  Быстрота достигнута материализованными витринами и заменой тяжёлых сканов:
+  `market.listings_latest` (текущий срез), `market.analytics_current_v2`
+  (агрегаты current по измерениям и месяцу последнего наблюдения — для
+  overview/meta/compare-территорий/geo-территорий),
+  `market.analytics_monthly_v2` (clean-цены/квантили по месяцам),
+  `market.analytics_monthly_counts_v2` (все версии/уникальные объявления),
+  `market.listing_lifecycle` (длительность/новые/снижения).
+- **Пересборка:** `market rebuild-analytics-v2 [YYYY-MM …]`;
+  `--current-only` (12 с), `--counts-only` (76 с на 51 месяц), полный прогон —
+  месяцы + latest (54 с) + lifecycle (179 с) + counts + current.
+- Ответы содержат `coverage` (freshness, backfill progress, warnings) и
+  `backfill`; UI показывает актуальность и предупреждения о незавершённом
+  backfill.
+
+## Уточнения реализации (18.12.2026)
+
+- **Ответы:** `overview` — `comparable, unit, unit_label, currency, totals
+  {listings, versions, priced, area_valid, price_sample, unit_price_sample},
+  kpis {avg/median/P10..P90/IQR для price и unit_price}, segments,
+  top_territories, price_distribution, coverage, message`.
+  `quality` отдаёт поля **плоско** (`price_anomaly`, `price_per_m2_anomaly`,
+  `area_anomaly`, `rooms_anomaly`, `iqr_outliers`, `potential_duplicates`,
+  `duplicate_groups`, ...), а не вложенный объект `anomalies`; добавлены
+  `duplicate_groups`, `cohort_listings`, `single_observation_listings` и др.
+- **Ликвидность:** `listings` = число объявлений с ≥2 наблюдениями (выборка
+  длительности); `cohort_listings` = все с последним наблюдением в периоде;
+  `single_observation_listings` = исключённые цензурированные; `insufficient =
+  listings < 30`; доли — в процентах 0–100.
+- **Периоды:** `observed_from/to` для current-витрины, counts и monthly-мартов
+  округляются до месяца (включительно); точные даты — в `listings_latest`/
+  `listing_lifecycle` (quality/liquidity/fallback overview).
+- **Meta:** справочники глобальные по scope/domain; `cities` сужаются
+  `region_code`, `districts` — `region_code`+`city`; остальные фильтры на
+  справочник не влияют.
+- **BBox:** принимается и в `filters.bbox`, и top-level `bbox`; валидируется.
+- **Лимиты:** `compare.limit` до 5000 (для CSV; UI 10); `geo.limit` до 20000
+  (по умолчанию 3000); `geo` zoom→resolution 4…9.
+- **Квантили:** current/trends/geo-территории — t-digest (приближённо);
+  compare/geo-ячейки — `quantileExact`; IQR-флаги — exact-порог в rebuild.
+  Ошибка t-digest на контрольной выборке 0,1–0,7%.
+- **Ограничения:** `is_active` не подтверждает снятие (PG-актуальность не
+  протянута); `rent_unknown`/`unknown` — только в counts/segments; дубли —
+  эвристика; 210M не тестировались. Полный перечень — отчёт итерации.

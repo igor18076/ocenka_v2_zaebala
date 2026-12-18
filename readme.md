@@ -53,10 +53,15 @@ RabbitMQ и Dex с ожиданием healthcheck, создаёт бакеты S
 | Пользователь | Роль | Организация |
 |---|---|---|
 | `appraiser@ocenka.local` | appraiser | Оценка-Столица |
-| `reviewer@ocenka.local` | reviewer | Оценка-Столица |
+| `reviewer@ocenka.local` | appraiser (учётка сохранена; бывшая роль reviewer объединена с appraiser) | БалтЭксперт / Оценка-Столица |
 | `orgadmin@ocenka.local` | org_admin | Оценка-Столица |
 | `appraiser2@ocenka.local` | appraiser | БалтЭксперт |
-| `platform@ocenka.local` | platform_admin | — |
+| `platform@ocenka.local` | platform_admin | Платформа Ocenka |
+
+Ролей три: `platform_admin`, `org_admin`, `appraiser`. `reviewer` удалён
+миграцией `0006_three_roles`; права рецензента перенесены оценщику, учётки,
+членства и лицензии сохранены. Сценарии — в
+[`docs/runbooks/MANUAL_ROLE_SCENARIOS.md`](docs/runbooks/MANUAL_ROLE_SCENARIOS.md).
 
 Пароль всех dev-пользователей печатает запуск (значение
 `OIDC_DEV_USER_PASSWORD` в `.env`).
@@ -283,3 +288,26 @@ docs/{audit,architecture,adr,runbooks,performance}/
   узкое место — `FINAL` в ClickHouse; рекомендации P0/P1.
 - Orphan fix: `UpsertChecks` больше не создаёт listings для неизвестных checkfeed-объявлений;
   `scripts/server/ocenka-cleanup-orphans.sh`, проверка в `ocenka-backfill-verify.sh`.
+
+## 18.12.2026 — три роли и Аналитика рынка v2
+
+- **Роли:** `platform_admin`, `org_admin`, `appraiser`; `reviewer` объединён с
+  `appraiser` миграцией
+  [`0006_three_roles.sql`](services/control/migrations/0006_three_roles.sql).
+  `reviewer@ocenka.local` — `appraiser` в обеих организациях, лицензии и
+  членства сохранены; сценарии — в
+  [`MANUAL_ROLE_SCENARIOS.md`](docs/runbooks/MANUAL_ROLE_SCENARIOS.md).
+- **Аналитика:** 6 подразделов UI, 8 эндпоинтов
+  `/api/v1/market/analytics/v2/*`, витрины `analytics_monthly_v2`,
+  `analytics_monthly_counts_v2`, `analytics_current_v2`, `listing_lifecycle`,
+  `listings_latest`; CSV по всем разделам; предупреждения о неполном backfill
+  и смешанных сегментах.
+- **Отчёт итерации:** [`ANALYTICS_REWORK_REPORT_20261218.md`](docs/audit/ANALYTICS_REWORK_REPORT_20261218.md)
+  (аудит, формулы, тесты, производительность до/после, ограничения).
+- **Проверки:** Playwright UI — **92/92**, API-верификация — **78/78**,
+  legacy UX — **63/63**; Go unit/contract — PASS. Артефакты:
+  [`analytics-v2-playwright-report.json`](docs/performance/analytics-v2-playwright-report.json),
+  [`analytics-v2-verification.json`](docs/performance/analytics-v2-verification.json),
+  [`docs/screenshots/analytics-v2/`](docs/screenshots/analytics-v2/).
+- **Backfill не остановлен:** на 14:09 UTC 14 652 465 версий, 6,948% плана,
+  running=1, failed=0, heartbeat 14:09:12Z. 210M не загружены.

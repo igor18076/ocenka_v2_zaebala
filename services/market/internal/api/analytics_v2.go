@@ -70,6 +70,7 @@ type v2Request struct {
 	Zoom        int                       `json:"zoom"`
 	Territories []chstore.V2TerritorySpec `json:"territories"`
 	Kind        string                    `json:"kind"`
+	BBox        *chstore.V2BBox           `json:"bbox"`
 }
 
 func parseV2Time(s string, endOfDay bool) (*time.Time, error) {
@@ -198,8 +199,12 @@ func (a *API) prepareV2(r *http.Request, body v2Request) (chstore.V2Filter, erro
 		}
 		f.Rooms = body.Filters.Rooms
 	}
-	if body.Filters.BBox != nil {
-		b := body.Filters.BBox
+	bbox := body.Filters.BBox
+	if bbox == nil {
+		bbox = body.BBox
+	}
+	if bbox != nil {
+		b := bbox
 		if b.MinLat > b.MaxLat || b.MinLon > b.MaxLon || b.MinLat < -90 || b.MaxLat > 90 || b.MinLon < -180 || b.MaxLon > 180 {
 			return f, fmt.Errorf("некорректный bbox")
 		}
@@ -547,8 +552,11 @@ func (a *API) handleAnalyticsV2Liquidity(w http.ResponseWriter, r *http.Request)
 	}
 	cov, _ := a.v2CoverageInfo(ctx, f)
 	warns := append([]string{}, cov.Warnings...)
+	if core.SingleObservationListings > 0 {
+		warns = append(warns, fmt.Sprintf("Из расчёта длительности исключены %d объявлений с единственным наблюдением (цензурирование): в выборке %d объявлений с повторными наблюдениями.", core.SingleObservationListings, core.Listings))
+	}
 	if core.Insufficient {
-		warns = append(warns, fmt.Sprintf("Недостаточно данных для оценки ликвидности: %d объявлений (нужно ≥30).", core.Listings))
+		warns = append(warns, fmt.Sprintf("Недостаточно данных для оценки ликвидности: %d объявлений с повторными наблюдениями (нужно ≥30).", core.Listings))
 	}
 	resp := v2LiquidityResponse{
 		V2LiquidityCore: core, AlgorithmVersion: "analytics-v2.0", GeneratedAt: v2Now(), Coverage: cov, Warnings: warns,

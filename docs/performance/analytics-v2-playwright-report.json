@@ -1,0 +1,1517 @@
+{
+  "started_at": "2026-12-18T14:15:59.111Z",
+  "base": "http://192.168.0.28:8080",
+  "backend_ready": true,
+  "backend_statuses": [
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    }
+  ],
+  "checks": [
+    {
+      "name": "страница: ровно один видимый h1 «Аналитика рынка»",
+      "ok": true,
+      "detail": "[\"Аналитика рынка\"]"
+    },
+    {
+      "name": "вкладки: 6 подразделов с role=tab и aria-selected",
+      "ok": true,
+      "detail": "Обзор рынка | Геоаналитика | Динамика цен | Сравнение территорий | Ликвидность | Качество данных"
+    },
+    {
+      "name": "вкладка «Обзор рынка» активна по умолчанию",
+      "ok": true,
+      "detail": "{\"label\":\"Обзор рынка\",\"selected\":\"true\",\"controls\":\"analytics-panel\",\"tabindex\":0}"
+    },
+    {
+      "name": "фильтры: все 10 полей существуют",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "фильтры: у всех select есть label",
+      "ok": true,
+      "detail": "analytics-property-type=\"Тип объекта\" | analytics-deal-type=\"Тип сделки\" | analytics-market-segment=\"Сегмент рынка\" | analytics-region-code=\"Регион\" | analytics-city=\"Город\" | analytics-district=\"Район\" | analytics-source-code=\"Источник\" | analytics-is-active=\"Актуальность\" | analytics-period=\"Период\" | analytics-currency=\"Валюта\""
+    },
+    {
+      "name": "фильтры по умолчанию: apartment + sale + RUB + 24 мес",
+      "ok": true,
+      "detail": "{\"property\":\"apartment\",\"deal\":\"sale\",\"currency\":\"RUB\",\"period\":\"24\"}"
+    },
+    {
+      "name": "есть aria-live регионы",
+      "ok": true,
+      "detail": "aria-live=2"
+    },
+    {
+      "name": "есть раскрывающаяся методика/формулы",
+      "ok": true,
+      "detail": "Формулы и методика расчёта — что именно показывают графики и таблицыЦены предложения, а не сделки. Все ценовые показатели — заявленные цены в объявлениях (asking prices). Это не це"
+    },
+    {
+      "name": "шапка: бейджи актуальности (наблюдения и витрина)",
+      "ok": true,
+      "detail": "АКТУАЛЬНОСТЬ | Наблюдения: 18.12.2026 | Витрина: 18.12.2026, 13:21 | Цены предложения, не сделки | Алгоритм analytics-v2.0"
+    },
+    {
+      "name": "шапка: предупреждение о незавершённом backfill",
+      "ok": true,
+      "detail": "Данные неполные: backfill ещё не завершён Заполнение витрин: 6,9%. Сервер отмечает неполное покрытие периода. В очереди: 7. Есть выполняющиеся задачи backfill. Полная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк). Исторические периоды неполны; сравнение периодов и территорий может б"
+    },
+    {
+      "name": "кнопка «Скачать CSV» присутствует и активна",
+      "ok": true,
+      "detail": "disabled=false"
+    },
+    {
+      "name": "обзор: нет ошибок и «NaN/undefined»",
+      "ok": true,
+      "detail": " errorBanners=0"
+    },
+    {
+      "name": "обзор: KPI-карточки (объявлений, версий, медианы, средняя, P25/P75)",
+      "ok": true,
+      "detail": "Объявлений | Версий | Медиана цены | Медиана уд. цены | Средняя цена | Средняя уд. цена | P25 / P75 цены | P25 / P75 уд. цены"
+    },
+    {
+      "name": "обзор: распределение P10–P90 построено",
+      "ok": true,
+      "detail": "dist=2, tables=1"
+    },
+    {
+      "name": "обзор: блоки «О данных», «Сегменты выборки», «Топ-8 территорий»",
+      "ok": true,
+      "detail": "data=true segments=true top=true"
+    },
+    {
+      "name": "API: overview-запрос содержит scope/domain/filters/as_of",
+      "ok": true,
+      "detail": "{\"scope\":\"system\",\"domain\":\"real_estate\",\"filters\":{\"property_type\":\"apartment\",\"deal_type\":\"sale\",\"currency\":\"RUB\",\"observed_from\":\"2024-12-18\",\"observed_to\":\"2026-12-18\"},\"as_of\":\"2026-12-18\"}"
+    },
+    {
+      "name": "API: период 24 мес рассчитан в observed_from/observed_to (YYYY-MM-DD)",
+      "ok": true,
+      "detail": "2024-12-18 — 2026-12-18"
+    },
+    {
+      "name": "API: meta-запрос уходит первым",
+      "ok": true,
+      "detail": "meta, overview"
+    },
+    {
+      "name": "нет бесконечных/лишних запросов в покое",
+      "ok": true,
+      "detail": "было 2, стало 2"
+    },
+    {
+      "name": "гео: подпись «Схематичная карта: агрегированные H3-ячейки без подложки»",
+      "ok": true,
+      "detail": "Раздел «Геоаналитика» загружен. Сформировано 18.12.2026, 22:16. | Схематичная карта H3 | Схематичная карта: агрегированные H3-ячейки без подложки. Это не географическая карта с улицами: показаны только серверные H3-агрегаты. Цвет — медиана удельной цены, размер — число объявлений. Масштаб меняет zoom и разрешение H3 на сервере. Клик по ячейке открывает детализацию; рамка области задаёт bbox. | zoom 7 · "
+    },
+    {
+      "name": "гео: нет ошибок/NaN",
+      "ok": true,
+      "detail": " error=0"
+    },
+    {
+      "name": "гео: SVG-карта и H3-ячейки из ответа",
+      "ok": true,
+      "detail": "cells=1971, zoom=zoom 7 · H3 res 5"
+    },
+    {
+      "name": "гео: легенда карты присутствует",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "гео: клик по ячейке открывает панель детализации",
+      "ok": true,
+      "detail": "Детализация ячейки | H3 key: 599637456689561599 | ОБЪЯВЛЕНИЙ | 47 568 | ВЫБОРКА | 43 400 | МЕДИАНА УД. ЦЕНЫ | 157 993 ₽/м² | МЕДИАНА ЦЕНЫ | 7 500 000 ₽ | P25 УД. ЦЕНЫ | 131 004 ₽/м² | P75 УД. ЦЕНЫ | 189 000 ₽/м² | КООРДИНАТЫ | 52.21332, 104.22518 | Достаточная выборка"
+    },
+    {
+      "name": "гео: клавиатура — стрелки перемещают фокус, Enter выбирает ячейку",
+      "ok": true,
+      "detail": "first=599000108238897151, moved=599157617574543359, selected=599157617574543359"
+    },
+    {
+      "name": "гео: zoom + меняет zoom/resolution и запрашивает новый срез",
+      "ok": true,
+      "detail": "zoom 7 · H3 res 5 -> zoom 8 · H3 res 6; hash=#/analytics?tab=geo&geo_zoom=8"
+    },
+    {
+      "name": "гео: прямоугольное выделение задаёт bbox (geo_bbox в hash)",
+      "ok": true,
+      "detail": "hash=#/analytics?tab=geo&geo_zoom=8&geo_bbox=40.307896%2C32.716537%2C72.748354%2C125.659388"
+    },
+    {
+      "name": "гео: «Сбросить область» убирает bbox",
+      "ok": true,
+      "detail": "#/analytics?tab=geo&geo_zoom=8"
+    },
+    {
+      "name": "динамика: переключатели гранулярности и метрики",
+      "ok": true,
+      "detail": "gran=3, metrics=true"
+    },
+    {
+      "name": "динамика: нет ошибок/NaN",
+      "ok": true,
+      "detail": " error=0"
+    },
+    {
+      "name": "динамика: столбчатый график объёмов построен",
+      "ok": true,
+      "detail": "countSvg=true"
+    },
+    {
+      "name": "динамика: линейный график медианы с полосой P25–P75 (SVG)",
+      "ok": true,
+      "detail": "hits=25"
+    },
+    {
+      "name": "динамика: клик по точке показывает детализацию периода и значения",
+      "ok": true,
+      "detail": "Детализация периода: 2025-05"
+    },
+    {
+      "name": "динамика: подсказка (readout) соответствует выбранному периоду",
+      "ok": true,
+      "detail": "period=2025-05; readout=2025-05медиана: 131 810 ₽/м²P25–P75: 97 248 ₽/м² – 166 100 ₽/м²среднее: 134 067 ₽/м²ценовая выборка: 14 020"
+    },
+    {
+      "name": "динамика: график доступен с клавиатуры (←/→, Enter), подсказка обновляется",
+      "ok": true,
+      "detail": "2025-01медиана: 126 421 ₽/м²P25–P75: 91 076 ₽/м² – 163 371 ₽/м²среднее: 132 896 ₽/м²ценовая выборка: 15 330"
+    },
+    {
+      "name": "динамика: переключатель метрики (удельная цена → цена объекта)",
+      "ok": true,
+      "detail": "#/analytics?tab=trends&metric=price&geo_zoom=8; Медиана цены объекта, ₽"
+    },
+    {
+      "name": "динамика: гранулярность «квартал» перестраивает график/таблицу",
+      "ok": true,
+      "detail": "{\"hash\":\"#/analytics?tab=trends&granularity=quarter&geo_zoom=8\",\"svg\":true,\"rows\":8}"
+    },
+    {
+      "name": "динамика: поиск по таблице точек работает",
+      "ok": true,
+      "detail": "Найдено: 1 из 25 · показано 1–1"
+    },
+    {
+      "name": "динамика: сортировка таблицы (aria-sort)",
+      "ok": true,
+      "detail": "{\"aria\":\"descending\",\"rows\":8}"
+    },
+    {
+      "name": "динамика: постраничная навигация таблицы (не длинная таблица)",
+      "ok": true,
+      "detail": "Страница 1 из 4 -> Страница 2 из 4"
+    },
+    {
+      "name": "сравнение: контролы режима/группировки и таблица/empty",
+      "ok": true,
+      "detail": "controls=true, table=true, empty=false"
+    },
+    {
+      "name": "сравнение: нет ошибок/NaN",
+      "ok": true,
+      "detail": " error=0"
+    },
+    {
+      "name": "сравнение: таблица и сравнительные бары",
+      "ok": true,
+      "detail": "rows=10, bars=8"
+    },
+    {
+      "name": "сравнение: серверная пагинация (limit/offset + total/has_more)",
+      "ok": true,
+      "detail": "Страница 1 из 10; Строки 1–10 из 95; next=true"
+    },
+    {
+      "name": "сравнение: переход на следующую страницу (серверная пагинация)",
+      "ok": true,
+      "detail": "Страница 1 из 10 -> Страница 2 из 10; rows=10"
+    },
+    {
+      "name": "сравнение: поиск по таблице территорий",
+      "ok": true,
+      "detail": "ИРКУТ: Найдено: 1 из 95"
+    },
+    {
+      "name": "сравнение: сортировка таблицы (aria-sort)",
+      "ok": true,
+      "detail": "ascending"
+    },
+    {
+      "name": "сравнение: добавление территории из строки таблицы → режим выбранных территорий",
+      "ok": true,
+      "detail": "#/analytics?tab=compare&geo_zoom=8&cmp_mode=territories&cmp_territories=%5B%7B%22label%22%3A%22%D0%90%D0%94%D0%AB%D0%93%D0%95%D0%AF%22%2C%22region_code%22%3A%22%D0%90%D0%94%D0%AB%D0%93%D0%95%D0%AF%22%2C%22city%22%3A%22%22%2C%22district%22%3A%22%22%7D%5D; chips=1; rows=1"
+    },
+    {
+      "name": "сравнение: без территорий — empty state и экспорт недоступен",
+      "ok": true,
+      "detail": "{\"empty\":\"Выберите территории для сравнения | Добавьте до четырёх территорий через селекторы выше или выберите режим «По группировке», чтобы сравнить регионы, города или районы автоматически.\",\"chips\":0,\"exportDisabled\":true}"
+    },
+    {
+      "name": "сравнение: выбор территории через селекторы → чип и запрос territories",
+      "ok": true,
+      "detail": "#/analytics?tab=compare&geo_zoom=8&cmp_mode=territories&cmp_territories=%5B%7B%22label%22%3A%22%D0%98%D0%A0%D0%9A%D0%A3%D0%A2%D0%A1%D0%9A%D0%90%D0%AF%20%D0%9E%D0%91%D0%9B%D0%90%D0%A1%D0%A2%D0%AC%22%2C%22region_code%22%3A%22%D0%98%D0%A0%D0%9A%D0%A3%D0%A2%D0%A1%D0%9A%D0%90%D0%AF%20%D0%9E%D0%91%D0%9B%D0%90%D0%A1%D0%A2%D0%AC%22%2C%22city%22%3A%22%22%2C%22district%22%3A%22%22%7D%5D; chips=1; rows=1"
+    },
+    {
+      "name": "сравнение: group_by=city переключает группировку и пагинацию",
+      "ok": true,
+      "detail": "{\"hash\":\"#/analytics?tab=compare&geo_zoom=8&cmp_group=city\",\"rows\":10,\"pager\":\"Страница 1 из 211\",\"empty\":false}"
+    },
+    {
+      "name": "CSV сравнения: POST export уходит с kind=compare и group_by",
+      "ok": true,
+      "detail": "{\"kind\":\"compare\",\"scope\":\"system\",\"domain\":\"real_estate\",\"filters\":{\"property_type\":\"apartment\",\"deal_type\":\"sale\",\"currency\":\"RUB\",\"observed_from\":\"2024-12-18\",\"observed_to\":\"2026-12-18\"},\"as_of\":\"2026-12-18\",\"group_by\":\"region\",\"limit\":5000}"
+    },
+    {
+      "name": "CSV сравнения: ответ 200 text/csv и непустой файл",
+      "ok": true,
+      "detail": "status=200, ct=text/csv; charset=utf-8, bytes=20270, download=true"
+    },
+    {
+      "name": "ликвидность: дисклеймер «наблюдение, не подтверждённая продажа»",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "ликвидность: нет ошибок/NaN",
+      "ok": true,
+      "detail": " error=0"
+    },
+    {
+      "name": "ликвидность: KPI (объявления, длительность, доля снижения, изменения)",
+      "ok": true,
+      "detail": "kpis=6, priceCut=true"
+    },
+    {
+      "name": "ликвидность: гистограмма duration_buckets или empty",
+      "ok": true,
+      "detail": "hist=true"
+    },
+    {
+      "name": "ликвидность: таблица корзин (с пагинацией) или empty",
+      "ok": true,
+      "detail": "table=true"
+    },
+    {
+      "name": "качество: нет ошибок/NaN",
+      "ok": true,
+      "detail": " error=0"
+    },
+    {
+      "name": "качество: 7 карточек полноты (price/area/coords/rooms/year/walls/condition)",
+      "ok": true,
+      "detail": "count=7; Цена | 100% | Заполнено: 228 707 из 228 707 | Пропущено: 0 || Площадь | 100% | Заполнено: 228 683 из 228 707 | Пропущено: 24 || Координаты | 100% | Заполнено: 228 705 из 228 707 | Пропущено: 0 || Комнатность | 99,2% | Заполнено: 226 974 из 228 707 | Пропущено: 1 733 || Год постройки | 0% | Заполнено: 0 из 228 707 | Пропущено: 228 707 || Стены | 58,7% | Заполнено: 134 212 из 228 707 | Пропущено: 94 495 || Состояние | 0% | Заполнено: 0 из 228 707 | Пропущено: 228 707"
+    },
+    {
+      "name": "качество: разделы «Полнота», «Аномалии», «Дубли», «Охват», «Backfill», «Предупреждения»",
+      "ok": true,
+      "detail": "Полнота полей, Аномалии, Дубли, Охват источников, Backfill, Предупреждения"
+    },
+    {
+      "name": "качество: null-поля показываются как «нет данных» (если такие есть), без подмены нулём",
+      "ok": true,
+      "detail": "есть «нет данных»"
+    },
+    {
+      "name": "вкладки: клавиатура ←/→/Home/End переключает раздел и сохраняет фокус",
+      "ok": true,
+      "detail": "{\"hash\":\"#/analytics?tab=geo&geo_zoom=8\",\"focus\":\"analytics-tab-geo\",\"selected\":\"analytics-tab-geo\",\"section\":\"geo\"}"
+    },
+    {
+      "name": "фильтры: выбор региона запрашивает зависимые списки из meta",
+      "ok": true,
+      "detail": "region=ИРКУТСКАЯ ОБЛАСТЬ; meta-запрос=true"
+    },
+    {
+      "name": "фильтры: регион/город/район применяются и попадают в hash",
+      "ok": true,
+      "detail": "#/analytics?tab=overview&region_code=ИРКУТСКАЯ ОБЛАСТЬ&city=Иркутск&district=Октябрьский&geo_zoom=8"
+    },
+    {
+      "name": "фильтры: применённая выборка отражена в интерфейсе",
+      "ok": true,
+      "detail": "Квартира · Продажа · ИРКУТСКАЯ ОБЛАСТЬ · Иркутск · Октябрьский · 24 мес. (18.12.2024–18.12.2026) · RUB"
+    },
+    {
+      "name": "фильтры: «Сбросить фильтры» возвращает defaults и убирает параметры",
+      "ok": true,
+      "detail": "{\"hash\":\"#/analytics?tab=overview&geo_zoom=8\",\"property\":\"apartment\",\"deal\":\"sale\",\"region\":\"\"}"
+    },
+    {
+      "name": "смешанный набор: пояснение «ценовые показатели не рассчитываются...»",
+      "ok": true,
+      "detail": "Смешанные сегменты: цены не рассчитываются\nЦеновые показатели не рассчитываются для смешанных сегментов — выберите один тип объекта и один тип сделки (продажа, долгосрочная или посуточная аренда). Показаны количества и разбивка по сегментам."
+    },
+    {
+      "name": "смешанный набор: нет смешанных цен в KPI/распределении",
+      "ok": true,
+      "detail": "priceKpi=false, dist=0, kpis=Объявлений | Версий | Ценовых наблюдений | Удельная цена рассчитана | Цена указана | С площадью"
+    },
+    {
+      "name": "смешанный набор: количества/разбивка сегментов доступны или empty state",
+      "ok": true,
+      "detail": "segmentsRows=6, empty=true"
+    },
+    {
+      "name": "смешанный набор: property_type=&deal_type= в hash",
+      "ok": true,
+      "detail": "#/analytics?tab=overview&property_type=&deal_type=&geo_zoom=8"
+    },
+    {
+      "name": "смешанный набор: в динамике ценовой график не рисуется, есть сообщение и объёмы",
+      "ok": true,
+      "detail": "{\"priceSvg\":false,\"countSvg\":true,\"message\":true,\"hash\":\"#/analytics?tab=trends&property_type=&deal_type=&geo_zoom=8\"}"
+    },
+    {
+      "name": "смешанный набор: сброс восстанавливает apartment + sale",
+      "ok": true,
+      "detail": "{\"prop\":\"apartment\",\"deal\":\"sale\",\"hash\":\"#/analytics?tab=trends&geo_zoom=8\"}"
+    },
+    {
+      "name": "фильтр типа объекта: применён в hash и в запросе overview",
+      "ok": true,
+      "detail": "#/analytics?tab=overview&property_type=land; body={\"property_type\":\"land\",\"deal_type\":\"sale\",\"currency\":\"RUB\",\"observed_from\":\"2024-12-18\",\"observed_to\":\"2026-12-18\"}"
+    },
+    {
+      "name": "reload: состояние фильтров восстанавливается из hash",
+      "ok": true,
+      "detail": "{\"prop\":\"land\",\"deal\":\"sale\",\"hash\":\"#/analytics?tab=overview&property_type=land\"}"
+    },
+    {
+      "name": "Back: возвращает предыдущее состояние фильтра (apartment, sale)",
+      "ok": true,
+      "detail": "{\"prop\":\"apartment\",\"deal\":\"sale\",\"hash\":\"#/analytics\"}"
+    },
+    {
+      "name": "CSV: POST /market/analytics/v2/export уходит, kind=overview, body с filters",
+      "ok": true,
+      "detail": "{\"kind\":\"overview\",\"scope\":\"system\",\"domain\":\"real_estate\",\"filters\":{\"property_type\":\"apartment\",\"deal_type\":\"sale\",\"currency\":\"RUB\",\"observed_from\":\"2024-12-18\",\"observed_to\":\"2026-12-18\"},\"as_of\":\"2026-12-18\"}"
+    },
+    {
+      "name": "CSV: ответ 200 и Content-Type text/csv",
+      "ok": true,
+      "detail": "status=200, contentType=text/csv; charset=utf-8"
+    },
+    {
+      "name": "CSV: браузер скачал файл market-analytics-overview.csv непустого размера",
+      "ok": true,
+      "detail": "filename=market-analytics-overview.csv, bytes=618"
+    },
+    {
+      "name": "CSV: файл начинается с BOM и содержит данные",
+      "ok": true,
+      "detail": "﻿metric;value | algorithm_version;analytics-v2.0 | generated_at;2026-12-18T14:17:45Z | unit;RUB_PER_M2 | unit_label;₽/м² | currency;RUB | comparable;true | listings;228707 | versions;416387 | priced;228652 | price_sample;228"
+    },
+    {
+      "name": "mobile 390: «overview» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "mobile 390: 6 вкладок и нет ошибок",
+      "ok": true,
+      "detail": "tabs=6, error=0"
+    },
+    {
+      "name": "mobile 390: все видимые controls имеют hit-target ≥44px",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "mobile 390: font-size инпутов/селектов ≥16px",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "mobile 390: «geo» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "mobile 390: «trends» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "mobile 390: «compare» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "mobile 390: «liquidity» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "mobile 390: «quality» без горизонтального overflow",
+      "ok": true,
+      "detail": "doc=0, main=0"
+    },
+    {
+      "name": "нет ошибок в консоли браузера",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "нет 5xx ответов",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "нет ошибок v2 API (4xx/5xx)",
+      "ok": true,
+      "detail": " (aborted by UI: 4)"
+    }
+  ],
+  "issues": [],
+  "skipped": [],
+  "console_errors": [],
+  "http_errors": [],
+  "request_failures": [],
+  "aborted_requests": [
+    {
+      "url": "/api/v1/market/analytics/v2/meta",
+      "failure": "net::ERR_ABORTED"
+    },
+    {
+      "url": "/api/v1/market/analytics/v2/meta",
+      "failure": "net::ERR_ABORTED"
+    },
+    {
+      "url": "/api/v1/market/analytics/v2/meta",
+      "failure": "net::ERR_ABORTED"
+    },
+    {
+      "url": "/api/v1/market/analytics/v2/meta",
+      "failure": "net::ERR_ABORTED"
+    }
+  ],
+  "v2_responses": [
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "geo",
+      "status": 200
+    },
+    {
+      "kind": "geo",
+      "status": 200
+    },
+    {
+      "kind": "geo",
+      "status": 200
+    },
+    {
+      "kind": "trends",
+      "status": 200
+    },
+    {
+      "kind": "trends",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "export",
+      "status": 200
+    },
+    {
+      "kind": "liquidity",
+      "status": 200
+    },
+    {
+      "kind": "quality",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "trends",
+      "status": 200
+    },
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "export",
+      "status": 200
+    },
+    {
+      "kind": "meta",
+      "status": 200
+    },
+    {
+      "kind": "overview",
+      "status": 200
+    },
+    {
+      "kind": "geo",
+      "status": 200
+    },
+    {
+      "kind": "trends",
+      "status": 200
+    },
+    {
+      "kind": "compare",
+      "status": 200
+    },
+    {
+      "kind": "liquidity",
+      "status": 200
+    },
+    {
+      "kind": "quality",
+      "status": 200
+    }
+  ],
+  "v2_requests": [
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {}
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "geo",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "zoom": 7,
+        "limit": 5000
+      }
+    },
+    {
+      "kind": "geo",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "zoom": 8,
+        "limit": 5000
+      }
+    },
+    {
+      "kind": "geo",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18",
+          "bbox": {
+            "min_lat": 40.307896,
+            "min_lon": 32.716537,
+            "max_lat": 72.748354,
+            "max_lon": 125.659388
+          }
+        },
+        "as_of": "2026-12-18",
+        "zoom": 8,
+        "limit": 5000,
+        "bbox": {
+          "min_lat": 40.307896,
+          "min_lon": 32.716537,
+          "max_lat": 72.748354,
+          "max_lon": 125.659388
+        }
+      }
+    },
+    {
+      "kind": "trends",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "granularity": "month"
+      }
+    },
+    {
+      "kind": "trends",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "granularity": "quarter"
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "group_by": "region",
+        "limit": 100
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "group_by": "region",
+        "limit": 10,
+        "offset": 10
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "territories": [
+          {
+            "label": "АДЫГЕЯ",
+            "region_code": "АДЫГЕЯ",
+            "city": "",
+            "district": ""
+          }
+        ]
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "territories": [
+          {
+            "label": "ИРКУТСКАЯ ОБЛАСТЬ",
+            "region_code": "ИРКУТСКАЯ ОБЛАСТЬ",
+            "city": "",
+            "district": ""
+          }
+        ]
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "group_by": "city",
+        "limit": 100
+      }
+    },
+    {
+      "kind": "export",
+      "body": {
+        "kind": "compare",
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "group_by": "region",
+        "limit": 5000
+      }
+    },
+    {
+      "kind": "liquidity",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "quality",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ"
+        }
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ"
+        }
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ",
+          "city": "Иркутск"
+        }
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ"
+        }
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ",
+          "city": "Иркутск",
+          "district": "Октябрьский",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "region_code": "ИРКУТСКАЯ ОБЛАСТЬ",
+          "city": "Иркутск"
+        }
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "trends",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "granularity": "month"
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {}
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "land",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {}
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "land",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "export",
+      "body": {
+        "kind": "overview",
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "meta",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {}
+      }
+    },
+    {
+      "kind": "overview",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "geo",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "zoom": 7,
+        "limit": 5000
+      }
+    },
+    {
+      "kind": "trends",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "granularity": "month"
+      }
+    },
+    {
+      "kind": "compare",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18",
+        "group_by": "region",
+        "limit": 100
+      }
+    },
+    {
+      "kind": "liquidity",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    },
+    {
+      "kind": "quality",
+      "body": {
+        "scope": "system",
+        "domain": "real_estate",
+        "filters": {
+          "property_type": "apartment",
+          "deal_type": "sale",
+          "currency": "RUB",
+          "observed_from": "2024-12-18",
+          "observed_to": "2026-12-18"
+        },
+        "as_of": "2026-12-18"
+      }
+    }
+  ],
+  "screens": {
+    "desktop-overview": {
+      "h1": [
+        "Аналитика рынка"
+      ],
+      "tabs": [
+        {
+          "label": "Обзор рынка",
+          "selected": "true",
+          "controls": "analytics-panel",
+          "tabindex": 0
+        },
+        {
+          "label": "Геоаналитика",
+          "selected": "false",
+          "controls": "analytics-panel",
+          "tabindex": -1
+        },
+        {
+          "label": "Динамика цен",
+          "selected": "false",
+          "controls": "analytics-panel",
+          "tabindex": -1
+        },
+        {
+          "label": "Сравнение территорий",
+          "selected": "false",
+          "controls": "analytics-panel",
+          "tabindex": -1
+        },
+        {
+          "label": "Ликвидность",
+          "selected": "false",
+          "controls": "analytics-panel",
+          "tabindex": -1
+        },
+        {
+          "label": "Качество данных",
+          "selected": "false",
+          "controls": "analytics-panel",
+          "tabindex": -1
+        }
+      ],
+      "filterInfo": [
+        {
+          "id": "analytics-property-type",
+          "exists": true,
+          "label": "Тип объекта",
+          "value": "apartment",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-deal-type",
+          "exists": true,
+          "label": "Тип сделки",
+          "value": "sale",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-market-segment",
+          "exists": true,
+          "label": "Сегмент рынка",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-region-code",
+          "exists": true,
+          "label": "Регион",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-city",
+          "exists": true,
+          "label": "Город",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-district",
+          "exists": true,
+          "label": "Район",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-source-code",
+          "exists": true,
+          "label": "Источник",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-is-active",
+          "exists": true,
+          "label": "Актуальность",
+          "value": "",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-period",
+          "exists": true,
+          "label": "Период",
+          "value": "24",
+          "tag": "SELECT"
+        },
+        {
+          "id": "analytics-currency",
+          "exists": true,
+          "label": "Валюта",
+          "value": "RUB",
+          "tag": "SELECT"
+        }
+      ],
+      "defaults": {
+        "property": "apartment",
+        "deal": "sale",
+        "currency": "RUB",
+        "period": "24"
+      },
+      "kpis": 8,
+      "kpiLabels": [
+        "Объявлений",
+        "Версий",
+        "Медиана цены",
+        "Медиана уд. цены",
+        "Средняя цена",
+        "Средняя уд. цена",
+        "P25 / P75 цены",
+        "P25 / P75 уд. цены"
+      ],
+      "empty": false,
+      "errorBanners": 0,
+      "liveRegions": 2,
+      "formulaDetails": true,
+      "formulaText": "Формулы и методика расчёта — что именно показывают графики и таблицыЦены предложения, а не сделки. Все ценовые показатели — заявленные цены в объявлениях (asking prices). Это не цены совершённых сделок и не подтверждённые результаты продаж.Удельная цена. Для продажи квартир, комнат, домов, коммерческой недвижимости и гаражей: unit_price = price / area_m2. Для земли: unit_price = price / (area_m2 / 100), то есть цена за сотку. Для долгосрочной аренды price_unit = RUB_PER_MONTH (цена объекта в месяц), для посуточной — RUB_PER_DAY (в сутки).Медианы, перцентили и полоса. Медиана — 50-й перцентиль (P50) распределения. P10, P25, P75 и P90 — соответствующие перцентили; полоса на графике динамики — диапазон P25–P75 (межквартильный). Среднее — арифметическое среднее значений. Перцентили считаются сервером (t-digest) по очищенной выборке.Сопоставимость. Ценовые агрегаты рассчитываются только для одного типа объекта и одного вида сделки (продажа, долгосрочная или посуточная аренда) в одной валюте. Для смешанного набора ценовые показатели не считаются: показываются количества и разбивка по сегментам.Аномалии и IQR. Выбросы определяются по удельной цене внутри группы (регион, тип объекта, сделка, сегмент, единица, валюта) правилом Q1 − 1.5·IQR … Q3 + 1.5·IQR, где IQR = Q3 − Q1. Группы меньше 8 наблюдений или с IQR = 0 не фильтруются. Исходные наблюдения не удаляются; счётчики аномалий доступны в разделе «Качество данных».Ликвидность. Это наблюдение за объявлениями: длительность присутствия и изменения цены в когорте по первому наблюдению в периоде. Исчезновение объявления не равно подтверждённой продаже.Период, backfill и актуальность. Период 12/24/36/60 месяцев пересчитывается в observed_from и observed_to от последней даты данных (date_max / latest_observed_at) и включает observed_to. «Всё время» не ограничивает даты. Backfill — заполнение витрин; при незавершённом backfill данные могут быть неполными. latest_observed_at — последнее наблюдение, mart_rebuilt_at — пересборка витрин.",
+      "actuality": "АКТУАЛЬНОСТЬ | Наблюдения: 18.12.2026 | Витрина: 18.12.2026, 13:21 | Цены предложения, не сделки | Алгоритм analytics-v2.0",
+      "csvButton": true,
+      "csvDisabled": false,
+      "tableCount": 1,
+      "distribution": 2,
+      "segmentsText": true,
+      "dataText": true,
+      "topText": true,
+      "backfillText": "Данные неполные: backfill ещё не завершён\nЗаполнение витрин: 6,9%. Сервер отмечает неполное покрытие периода. В очереди: 7. Есть выполняющиеся задачи backfill.\nПолная выгрузка ADS не завершена: 6.95% (14591139 из 210000000 строк). Исторические периоды неполны; сравнение периодов и территорий может б",
+      "badTokens": [],
+      "bodyText": "Раздел «Обзор рынка» загружен. Сформировано 18.12.2026, 22:16. | Объявлений | 233 399 | уникальных объявлений в текущем срезе | Версий | 416 387 | все наблюдения (версии) в выборке | Медиана цены | 6 546 289 ₽ | цена предложения · выборка: 233 344 | Медиана уд. цены | 136 295 ₽/м² | ₽/м² · выборка: 221 006 | Средняя цена | 8 770 045 ₽ | арифметическое среднее · выборка: 233 344 | Средняя уд. цена | 150 743 ₽/м² | арифметическое среднее · ₽/м² | P25 / P75 цены | 4 535 602 ₽ / 9 439 788 ₽ | 25-й / 75-й перцентили · RUB | P25 / P75 уд. цены | "
+    },
+    "desktop-geo": {
+      "hash": "#/analytics?tab=geo",
+      "svg": true,
+      "cells": 1971,
+      "empty": false,
+      "emptyText": "",
+      "note": true,
+      "legend": true,
+      "tableRows": 8,
+      "error": 0,
+      "badTokens": [],
+      "zoom": "zoom 7 · H3 res 5",
+      "text": "Раздел «Геоаналитика» загружен. Сформировано 18.12.2026, 22:16. | Схематичная карта H3 | Схематичная карта: агрегированные H3-ячейки без подложки. Это не географическая карта с улицами: показаны только серверные H3-агрегаты. Цвет — медиана удельной цены, размер — число объявлений. Масштаб меняет zoom и разрешение H3 на сервере. Клик по ячейке открывает детализацию; рамка области задаёт bbox. | zoom 7 · "
+    },
+    "desktop-trends": {
+      "hash": "#/analytics?tab=trends&geo_zoom=8",
+      "priceSvg": true,
+      "countSvg": true,
+      "priceHits": 25,
+      "tableRows": 8,
+      "empty": false,
+      "emptyText": "",
+      "comparableMessage": false,
+      "metrics": true,
+      "granularities": 3,
+      "solidBadge": true,
+      "error": 0,
+      "badTokens": [],
+      "tableSearch": true,
+      "pager": "Страница 1 из 4"
+    },
+    "desktop-compare": {
+      "hash": "#/analytics?tab=compare&geo_zoom=8",
+      "controls": true,
+      "table": true,
+      "rows": 10,
+      "bars": 8,
+      "empty": false,
+      "emptyText": "",
+      "pager": "Страница 1 из 10",
+      "meta": "Строки 1–10 из 95",
+      "addButtons": 10,
+      "serverNote": true,
+      "error": 0,
+      "badTokens": [],
+      "modeButtons": 2,
+      "nextEnabled": true,
+      "exportDisabled": false
+    },
+    "desktop-liquidity": {
+      "disclaimer": true,
+      "kpis": 6,
+      "hist": true,
+      "priceCut": true,
+      "insufficient": false,
+      "empty": false,
+      "emptyText": "",
+      "error": 0,
+      "badTokens": [],
+      "table": true
+    },
+    "desktop-quality": {
+      "count": 7,
+      "cards": [
+        "Цена | 100% | Заполнено: 228 707 из 228 707 | Пропущено: 0",
+        "Площадь | 100% | Заполнено: 228 683 из 228 707 | Пропущено: 24",
+        "Координаты | 100% | Заполнено: 228 705 из 228 707 | Пропущено: 0",
+        "Комнатность | 99,2% | Заполнено: 226 974 из 228 707 | Пропущено: 1 733",
+        "Год постройки | 0% | Заполнено: 0 из 228 707 | Пропущено: 228 707",
+        "Стены | 58,7% | Заполнено: 134 212 из 228 707 | Пропущено: 94 495",
+        "Состояние | 0% | Заполнено: 0 из 228 707 | Пропущено: 228 707"
+      ],
+      "allHaveNumberOrNoData": true,
+      "hasNoData": true,
+      "text": "Раздел «Качество данных» загружен. Сформировано 18.12.2026, 22:17. | Полнота полей | Доля заполненных = число известных значений / число объявлений в выборке (listings). Если сервер не вернул поле, показывается «нет данных», а не 0. Карточки не подменяют отсутствующие данные. | Цена | 100% | Заполнено: 228 707 из 228 707 | Пропущено: 0 | Площадь | 100% | Заполнено: 228 683 из 228 707 | Пропущено: 24 | Координаты | 100% | Заполнено: 228 705 из 228 707 | Пропущено: 0 | Комнатность | 99,2% | Заполнено: 226 974 из 228 707 | Пропущено: 1 733 | Год постройки | 0% | Заполнено: 0 из 228 707 | Пропущено: 228 707 | Стены | 58,7% | Заполнено: 134 212 ",
+      "sections": [
+        "Полнота полей",
+        "Аномалии",
+        "Дубли",
+        "Охват источников",
+        "Backfill",
+        "Предупреждения"
+      ],
+      "error": 0,
+      "empty": false,
+      "emptyText": "",
+      "badTokens": [],
+      "buttons": 7
+    },
+    "desktop-mixed": {
+      "hash": "#/analytics?tab=overview&property_type=&deal_type=&geo_zoom=8",
+      "notice": "Смешанные сегменты: цены не рассчитываются\nЦеновые показатели не рассчитываются для смешанных сегментов — выберите один тип объекта и один тип сделки (продажа, долгосрочная или посуточная аренда). Показаны количества и разбивка по сегментам.",
+      "kpis": [
+        "Объявлений",
+        "Версий",
+        "Ценовых наблюдений",
+        "Удельная цена рассчитана",
+        "Цена указана",
+        "С площадью"
+      ],
+      "distribution": 0,
+      "priceKpi": false,
+      "empty": true,
+      "segmentsRows": 6,
+      "segmentsText": true
+    },
+    "mobile-overview": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Обзор рынка» загружен. Сформировано 18.12.2026, 22:17. | Объявлений | 233 399 | уникальн"
+    },
+    "mobile-geo": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Геоаналитика» загружен. Сформировано 18.12.2026, 22:17. | Схематичная карта H3 | Схема"
+    },
+    "mobile-trends": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Динамика цен» загружен. Сформировано 18.12.2026, 22:18. | ГРАНУЛЯРНОСТЬ | Месяц | Кварта"
+    },
+    "mobile-compare": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Сравнение территорий» загружен. Сформировано 18.12.2026, 22:18. | Параметры сравнени"
+    },
+    "mobile-liquidity": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Ликвидность» загружен. Сформировано 18.12.2026, 22:18. | Наблюдение, а не подтверждё"
+    },
+    "mobile-quality": {
+      "overflow": 0,
+      "mainOverflow": 0,
+      "small": [],
+      "smallCount": 0,
+      "tinyInputs": [],
+      "tabs": 6,
+      "error": 0,
+      "text": "Раздел «Качество данных» загружен. Сформировано 18.12.2026, 22:18. | Полнота полей | Доля зап"
+    }
+  },
+  "summary": {
+    "total": 92,
+    "passed": 92,
+    "failed": 0,
+    "skipped": 0,
+    "issues": 0,
+    "backend_ready": true
+  },
+  "finished_at": "2026-12-18T14:18:13.146Z"
+}
