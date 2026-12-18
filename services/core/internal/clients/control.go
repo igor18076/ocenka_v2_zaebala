@@ -247,6 +247,17 @@ func (c *Client) ValuationCalculation(ctx context.Context, p Principal, calculat
 	return out, nil
 }
 
+// ValuationValidate проверяет вход расчёта по методике без создания расчёта
+// и задания (POST /internal/v1/validate). 422 возвращается как *httpx.Error
+// с Fields — их использует readiness.
+func (c *Client) ValuationValidate(ctx context.Context, p Principal, body any) (map[string]any, error) {
+	var out map[string]any
+	if err := c.PostJSON(ctx, p, "/internal/v1/validate", body, &out); err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // DefaultTenant запрашивает у control организацию по умолчанию для
 // подтверждённого OIDC-контекста (первое активное членство).
 func (c *Client) DefaultTenant(ctx context.Context, claims *oidcx.Claims, issuer string) (string, error) {

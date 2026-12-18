@@ -88,6 +88,38 @@ func (s *Server) handleNCSTable(w http.ResponseWriter, r *http.Request) {
 	httpx.JSON(w, http.StatusOK, ncsTableDTO{ncsTableMetaDTO: meta, Rows: table.Rows})
 }
 
+// handleValidate — проверка готовности входа к расчёту без сохранения.
+// Повторяет резолвинг версии и валидацию POST /internal/v1/calculations, но не
+// обращается к store: расчёт, снимок входа, шаги и события не создаются.
+// 200 — вход валиден (warnings из расчёта); 404/422 — *Fault с field_errors.
+func (s *Server) handleValidate(w http.ResponseWriter, r *http.Request) {
+	var body validateRequestBody
+	if err := httpx.Decode(r, s.maxBody, &body); err != nil {
+		s.writeFault(w, r, err)
+		return
+	}
+	if strings.TrimSpace(body.MethodCode) == "" {
+		httpx.WriteError(w, r, httpx.Unprocessable("invalid_input", "method_code обязателен",
+			[]httpx.FieldError{{Field: "method_code", Code: "required", Message: "обязательное поле отсутствует"}}))
+		return
+	}
+
+	def, warnings, err := s.engine.Validate(body.MethodCode, body.MethodVersion, body.Input)
+	if err != nil {
+		s.writeFault(w, r, err)
+		return
+	}
+	if warnings == nil {
+		warnings = []string{}
+	}
+	httpx.JSON(w, http.StatusOK, validateResponse{
+		Valid:         true,
+		MethodCode:    def.Code,
+		MethodVersion: def.Version,
+		Warnings:      warnings,
+	})
+}
+
 // handleCreateCalculation — синхронный расчёт по снимку входа.
 // Идемпотентность: одинаковые (tenant, method_code, method_version, input_hash)
 // возвращают уже сохранённый расчёт (200 + X-Idempotent-Replay), новый — 201.

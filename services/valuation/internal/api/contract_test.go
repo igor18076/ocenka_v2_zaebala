@@ -51,10 +51,11 @@ func TestOpenAPIPathsMatchRouter(t *testing.T) {
 		"/calculations":         {"post"},
 		"/calculations/{id}":    {"get"},
 		"/calculations/verify":  {"post"},
+		"/validate":             {"post"},
 		"/ncs/tables":           {"get"},
 		"/ncs/tables/{tableID}": {"get"},
 	}
-	require.Len(t, paths, len(expected), "контракт должен описывать ровно 7 маршрутов")
+	require.Len(t, paths, len(expected), "контракт должен описывать ровно 8 маршрутов")
 	for path, methods := range expected {
 		item, ok := paths[path].(map[string]any)
 		require.True(t, ok, "нет пути %s", path)
@@ -150,6 +151,21 @@ func TestOpenAPICalculationRequestMatchesDTO(t *testing.T) {
 
 	verifyRequired := toStrings(schemas["VerifyRequest"].(map[string]any)["required"])
 	require.ElementsMatch(t, []string{"calculation_id"}, verifyRequired)
+
+	// Validate: тело совпадает с DTO (method_code + input), project_id не принимается.
+	validateReq, ok := schemas["ValidateRequest"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, false, validateReq["additionalProperties"])
+	require.ElementsMatch(t, []string{"method_code", "input"}, toStrings(validateReq["required"]))
+	validateReqProps := validateReq["properties"].(map[string]any)
+	require.Contains(t, validateReqProps, "method_version")
+	require.NotContains(t, validateReqProps, "project_id")
+
+	validateResp, ok := schemas["ValidateResponse"].(map[string]any)
+	require.True(t, ok)
+	require.ElementsMatch(t,
+		[]string{"valid", "method_code", "method_version", "warnings"},
+		toStrings(validateResp["required"]))
 }
 
 func toStrings(v any) []string {

@@ -67,6 +67,110 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 		if project.Status == domain.StatusArchived {
 			return httpx.Conflict("project_archived", "Проект в архиве: расчёт запрещён")
 		}
+		// Методика и её параметры: явные из запроса → сохранённые в проекте →
+		// comparative v1 (обратная совместимость). Требования к аналогам и
+		// входным данным зависят от методики (см. valuation_methods.go).
+		methodCode, methodVersion := resolveMethod(project, in.MethodCode, in.MethodVersion)
+		req, known := MethodRequirementsFor(methodCode)
+		if !known {
+			return httpx.Unprocessable("method_not_found", "Методика "+methodCode+" не найдена в каталоге",
+				[]httpx.FieldError{{Field: "method_code", Code: "method_not_found", Message: "Выберите методику из каталога"}})
+		}
+		if methodVersion != 1 {
+			return httpx.Unprocessable("unsupported_method_version",
+				fmt.Sprintf("Методика %s поддерживает версию 1, запрошена %d", methodCode, methodVersion),
+				[]httpx.FieldError{{Field: "method_version", Code: "unsupported_method_version", Message: "Доступна версия 1"}})
+		}
+		params := mergeMethodParameters(project.MethodParameters, in.Overrides)
+		// 1) нерассмотренные факты (наличие фактов не обязательно; важно, чтобы
+		//    не было proposed/conflict — спорные данные не должны попасть в расчёт).
+		ev, err := readinessEvidenceCounts(ctx, tx, p.TenantID, project.ID)
+		if err != nil {
+			return err
+		}
+		if ev.Pending > 0 {
+			return httpx.Conflict("evidence_not_approved",
+				fmt.Sprintf("Есть неподтверждённые факты (%d). Утвердите или отклоните их", ev.Pending))
+		}
+		// 2) карточка объекта и (если требует методика) площадь объекта.
+		asset, err := primaryAsset(ctx, tx, p.TenantID, project.ID)
+		if err != nil {
+			if errors.Is(err, pgx.ErrNoRows) {
+				return httpx.Conflict("asset_required", "Заполните карточку объекта перед расчётом")
+			}
+			return err
+		}
+		if req.RequiresSubjectArea {
+			areaOK := false
+			if asset.AreaM2 != nil {
+				if a, ok := floatFromAny(*asset.AreaM2); ok && a > 0 {
+					areaOK = true
+				}
+			}
+			if !areaOK {
+				return httpx.Unprocessable("asset_incomplete",
+					"Для выбранной методики нужна корректная площадь объекта оценки (area_m2 > 0)",
+					[]httpx.FieldError{{Field: "area_m2", Code: "required", Message: "Укажите площадь объекта оценки"}})
+			}
+		}
+		// 3) обязательные параметры методики (cost.* / income.* / weights/applied).
+		if missing := missingMethodParams(methodCode, params); len(missing) > 0 {
+			fields := make([]httpx.FieldError, 0, len(missing))
+			labels := make([]string, 0, len(missing))
+			for _, path := range missing {
+				labels = append(labels, ParamLabel(path))
+				fields = append(fields, httpx.FieldError{Field: path, Code: "required", Message: ParamLabel(path) + " — обязательный параметр"})
+			}
+			return httpx.Unprocessable("method_input_required",
+				"Не заполнены параметры методики: "+strings.Join(labels, ", "), fields)
+		}
+		// 4) достаточность и качество аналогов — только если методика их требует.
+		cmpRequired, minCmp, cmpRule := comparablesRequirement(methodCode, params)
+		if cmpRequired {
+			cmp, err := readinessComparableCounts(ctx, tx, p.TenantID, project.ID)
+			if err != nil {
+				return err
+			}
+			if cmp.Approved < minCmp {
+				code := "comparables_not_approved"
+				if cmp.Approved > 0 {
+					code = "insufficient_comparables"
+				}
+				return httpx.Conflict(code,
+					fmt.Sprintf("Недостаточно утверждённых аналогов: %d, требуется ≥%d. %s", cmp.Approved, minCmp, cmpRule))
+			}
+			rows, err := tx.Query(ctx, `SELECT snapshot FROM comparable_snapshots
+				WHERE tenant_id = $1 AND project_id = $2 AND status = 'approved'`, p.TenantID, project.ID)
+			if err != nil {
+				return err
+			}
+			invalid := 0
+			for rows.Next() {
+				var raw []byte
+				if err := rows.Scan(&raw); err != nil {
+					rows.Close()
+					return err
+				}
+				var snap map[string]any
+				decodeJSON(raw, &snap)
+				if _, _, ok := comparableSnapshotValid(snap); !ok {
+					invalid++
+				}
+			}
+			rows.Close()
+			if err := rows.Err(); err != nil {
+				return err
+			}
+			if invalid > 0 {
+				return httpx.Unprocessable("comparable_data_invalid",
+					fmt.Sprintf("У %d утверждённых аналогов отсутствует корректная цена или площадь — исправьте выборку", invalid),
+					[]httpx.FieldError{{Field: "comparable_rows[]", Code: "invalid_comparable",
+						Message: "У утверждённых аналогов должны быть цена > 0 и площадь > 0"}})
+			}
+		}
+		// 5) этап проекта: разрешаем расчёт из любого pre-calculation статуса,
+		//    автоматически проходя разрешённые переходы диаграммы. Это не
+		//    обходит проверки: readiness уже выполнен выше.
 		switch project.Status {
 		case domain.StatusCalculating:
 		case domain.StatusCalculationReview:
@@ -83,35 +187,16 @@ func (s *Store) RequestCalculation(ctx context.Context, p Principal, projectID u
 				"project.calculation_rerun", meta, false); err != nil {
 				return err
 			}
-		default:
-			// 409 здесь — нарушение workflow, а не конфликт ревизий. Даём
-			// действие, которое пользователь может выполнить следующим шагом.
-			var hint string
-			switch project.Status {
-			case domain.StatusDraft, domain.StatusEvidenceReview:
-				hint = "сначала добавьте и утвердите факты, затем рассмотрите всех аналогов-кандидатов (утвердить или отклонить)"
-			case domain.StatusComparableReview:
-				hint = "утвердите хотя бы один аналог и рассмотрите всех оставшихся кандидатов (утвердить или отклонить)"
-			default:
-				hint = "завершите текущий этап проверки и повторите"
+		case domain.StatusDraft, domain.StatusEvidenceReview, domain.StatusComparableReview:
+			if err := s.advanceToCalculatingLocked(ctx, tx, p, project, "project.calculation_started", meta); err != nil {
+				return err
 			}
+		default:
 			return httpx.Conflict("invalid_project_status",
-				fmt.Sprintf("Расчёт пока недоступен (статус %s): %s", project.Status, hint))
+				fmt.Sprintf("Расчёт пока недоступен (статус %s): завершите текущий этап проверки и повторите", project.Status))
 		}
-		if err := requireApprovedEvidence(ctx, tx, p.TenantID, project.ID); err != nil {
-			return err
-		}
-		if err := requireApprovedComparables(ctx, tx, p.TenantID, project.ID); err != nil {
-			return err
-		}
-		methodCode := strings.TrimSpace(in.MethodCode)
-		if methodCode == "" {
-			methodCode = "comparative_market"
-		}
-		if in.MethodVersion <= 0 {
-			in.MethodVersion = 1
-		}
-		input, err := buildCalculationInput(ctx, tx, p.TenantID, project, methodCode, in.MethodVersion, in.Overrides)
+		in.MethodCode, in.MethodVersion, in.Overrides = methodCode, methodVersion, params
+		input, err := buildCalculationInput(ctx, tx, p.TenantID, project, methodCode, methodVersion, params)
 		if err != nil {
 			return err
 		}
@@ -359,6 +444,8 @@ func (s *Store) ListCalculations(ctx context.Context, p Principal, projectID uui
 				if err != nil {
 					return err
 				}
+				c.IsStale = c.Revision != project.Revision
+				c.ProjectRevision = project.Revision
 				out = append(out, *c)
 			}
 			return rows.Err()
@@ -410,10 +497,10 @@ func (s *Store) ApproveCalculation(ctx context.Context, p Principal, projectID, 
 		if calc.Status == "pending" {
 			return httpx.Conflict("calculation_not_ready", "Расчёт ещё не завершён")
 		}
-		if err := requireApprovedEvidence(ctx, tx, p.TenantID, project.ID); err != nil {
-			return err
-		}
-		if err := requireApprovedComparables(ctx, tx, p.TenantID, project.ID); err != nil {
+		// Требования к фактам/аналогам зависят от методики расчёта:
+		// cost/income не требуют аналогов; combined — только при applied.comp.
+		if err := requireApprovedEvidenceAndComparablesForMethod(ctx, tx, p.TenantID, project.ID,
+			calc.MethodCode, methodParamsFromRequestInput(calc.RequestInput)); err != nil {
 			return err
 		}
 		if project.Status != domain.StatusCalculationReview && project.Status != domain.StatusDrafting {

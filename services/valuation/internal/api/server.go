@@ -7,6 +7,7 @@
 //	POST /internal/v1/calculations
 //	GET  /internal/v1/calculations/{id}
 //	POST /internal/v1/calculations/verify
+//	POST /internal/v1/validate
 //
 // Дополнительно только для чтения:
 //
@@ -102,6 +103,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /internal/v1/calculations", s.withTenant(s.requirePermission("calculation.run", s.handleCreateCalculation)))
 	mux.HandleFunc("GET /internal/v1/calculations/{id}", s.withTenant(s.handleGetCalculation))
 	mux.HandleFunc("POST /internal/v1/calculations/verify", s.withTenant(s.requirePermission("calculation.run", s.handleVerify)))
+	mux.HandleFunc("POST /internal/v1/validate", s.withTenant(s.requirePermission("calculation.run", s.handleValidate)))
 
 	return authz.InternalAuth(s.token)(mux)
 }

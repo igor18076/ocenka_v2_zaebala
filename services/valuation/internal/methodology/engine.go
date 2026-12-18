@@ -113,6 +113,28 @@ func (e *Engine) Compute(methodCode string, version int, in Input) (*Outcome, er
 	return out, nil
 }
 
+// Validate проверяет вход методики без сохранения расчёта и без побочных
+// действий: резолвит версию и прогоняет тот же Compute (он же валидирует
+// снимок), но не хеширует вход и не обращается к хранилищу. Возвращает
+// разрешённую версию, предупреждения расчёта (например, об исключённых
+// подходах) и ошибку: *Fault для некорректного входа/неизвестной методики
+// либо внутреннюю ошибку. Формулы и результат существующих расчётов не меняются.
+func (e *Engine) Validate(methodCode string, version int, in Input) (Definition, []string, error) {
+	def, fault := e.ResolveVersion(methodCode, version)
+	if fault != nil {
+		return Definition{}, nil, fault
+	}
+	outcome, err := e.Compute(def.Code, def.Version, in)
+	if err != nil {
+		return def, nil, err
+	}
+	warnings := outcome.Result.Warnings
+	if warnings == nil {
+		warnings = []string{}
+	}
+	return def, warnings, nil
+}
+
 // FaultStatus отображает вид доменной ошибки в HTTP-статус.
 func FaultStatus(f *Fault) int {
 	switch f.Kind {

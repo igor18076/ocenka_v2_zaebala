@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -172,6 +173,33 @@ func (s *Server) handleRequestCalculation(w http.ResponseWriter, r *http.Request
 				Message: "Версия методики должна быть положительной"}}))
 		return
 	}
+	// Серверная проверка готовности до создания задания: нельзя обойти
+	// ограничения UI прямым запросом. readiness зависит от методики.
+	preview, err := s.store.PreviewCalculation(r.Context(), p, projectID, store.ReadinessRequest{
+		MethodCode: in.MethodCode, MethodVersion: in.MethodVersion, Parameters: in.Overrides,
+	})
+	if err != nil {
+		s.fail(w, r, err)
+		return
+	}
+	s.applyValuationValidation(r, p, preview)
+	if !preview.Readiness.Ready {
+		fields := make([]httpx.FieldError, 0)
+		for _, m := range preview.Readiness.MissingCharacteristics {
+			fields = append(fields, httpx.FieldError{Field: "readiness", Code: "missing", Message: m})
+		}
+		detail := preview.Readiness.Summary
+		if preview.Readiness.ValidationPerformed && len(preview.Readiness.DataErrors) > 0 {
+			s.fail(w, r, httpx.NewWithFields(http.StatusUnprocessableEntity, "calculation_invalid_input",
+				detail+" "+strings.Join(preview.Readiness.DataErrors, "; "), fields))
+			return
+		}
+		s.fail(w, r, httpx.NewWithFields(http.StatusConflict, "calculation_not_ready", detail, fields))
+		return
+	}
+	in.MethodCode = preview.MethodCode
+	in.MethodVersion = preview.MethodVersion
+	in.Overrides = preview.Parameters
 	job, calc, err := s.store.RequestCalculation(r.Context(), p, projectID, in, meta)
 	if err != nil {
 		s.failRevisionAware(w, r, err, rev != nil)

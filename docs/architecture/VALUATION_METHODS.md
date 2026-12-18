@@ -271,6 +271,11 @@ cost `28 578 000` (вес 40, applied). Проверено тестами:
 - `POST /internal/v1/calculations/verify` пересчитывает сохранённый снимок и сравнивает
   `result_hash`, стоимость, цену за 1 м², сумму весов, компоненты и `output` шагов;
   результат **не перезаписывается**.
+- `POST /internal/v1/validate` проверяет готовность входа к расчёту тем же резолвингом
+  версии и `Engine.Compute` (включая `*Fault` с `field_errors`), но ничего не сохраняет:
+  ни расчёта, ни снимка входа, ни шагов, ни событий. Ответ 200 — `valid: true`,
+  `method_code`, `method_version` и `warnings` расчёта; неизвестная методика — 404,
+  неподдерживаемая версия и невалидный вход — 422.
 
 ---
 
@@ -283,6 +288,7 @@ cost `28 578 000` (вес 40, applied). Проверено тестами:
 | POST | `/internal/v1/calculations` | синхронный расчёт; 201 — создан, 200 — идемпотентный повтор (`X-Idempotent-Replay: true`) |
 | GET | `/internal/v1/calculations/{id}` | сохранённый расчёт с шагами |
 | POST | `/internal/v1/calculations/verify` | пересчёт и сверка |
+| POST | `/internal/v1/validate` | проверка готовности входа без сохранения расчёта; 200 с `warnings`, 404/422 — `*Fault` |
 | GET | `/internal/v1/ncs/tables` | метаданные 6 таблиц НЦС |
 | GET | `/internal/v1/ncs/tables/{tableID}` | таблица НЦС целиком |
 

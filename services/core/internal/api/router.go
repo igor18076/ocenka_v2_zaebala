@@ -229,6 +229,10 @@ func (s *Server) routes() []Route {
 		{Method: "GET", Path: "/api/v1/projects/{id}/comparables", Perm: "project.read", Handler: (*Server).handleListComparables},
 		{Method: "POST", Path: "/api/v1/projects/{id}/comparables", Perm: "comparable.write", Idem: idemOptional, Handler: (*Server).handleCreateComparable},
 		{Method: "PATCH", Path: "/api/v1/projects/{id}/comparables/{comparable_id}", Perm: "comparable.approve", Handler: (*Server).handleDecideComparable},
+		{Method: "POST", Path: "/api/v1/projects/{id}/comparables/bulk", Perm: "comparable.approve", Handler: (*Server).handleBulkComparables},
+		{Method: "POST", Path: "/api/v1/projects/{id}/comparables/finish", Perm: "comparable.approve", Handler: (*Server).handleFinishComparables},
+		{Method: "POST", Path: "/api/v1/projects/{id}/readiness", Perm: "project.read", Handler: (*Server).handleProjectReadiness},
+		{Method: "PUT", Path: "/api/v1/projects/{id}/method", Perm: "project.write", Handler: (*Server).handleSetProjectMethod},
 
 		// --- calculations ----------------------------------------------
 		{Method: "GET", Path: "/api/v1/projects/{id}/calculations", Perm: "project.read", Handler: (*Server).handleListCalculations},
@@ -272,7 +276,10 @@ func (s *Server) routes() []Route {
 		// --- knowledge (BFF → intelligence/valuation) -------------------
 		{Method: "GET", Path: "/api/v1/knowledge/documents", Perm: "project.read", Handler: (*Server).proxyKnowledge},
 		{Method: "GET", Path: "/api/v1/knowledge/rules", Perm: "project.read", Handler: (*Server).proxyKnowledge},
-		{Method: "GET", Path: "/api/v1/knowledge/methods", Perm: "project.read", Handler: (*Server).proxyKnowledge},
+		{Method: "GET", Path: "/api/v1/knowledge/methods", Perm: "project.read", Handler: (*Server).handleKnowledgeMethods},
+		{Method: "GET", Path: "/api/v1/knowledge/methods/{code}", Perm: "project.read", Handler: (*Server).proxyKnowledge},
+		{Method: "GET", Path: "/api/v1/knowledge/ncs/tables", Perm: "project.read", Handler: (*Server).proxyKnowledge},
+		{Method: "GET", Path: "/api/v1/knowledge/ncs/tables/{tableID}", Perm: "project.read", Handler: (*Server).proxyKnowledge},
 
 		// --- audit / notifications --------------------------------------
 		{Method: "GET", Path: "/api/v1/audit", Perm: "audit.read", Handler: (*Server).handleAudit},

@@ -18,14 +18,22 @@ import (
 )
 
 const projectColumns = `id, tenant_id, code, title, status, stage, revision, assignee_id,
-	created_by, created_at, updated_at, archived_at, coalesce(status_before_archive, '')`
+	created_by, created_at, updated_at, archived_at, coalesce(status_before_archive, ''),
+	coalesce(selected_method_code, ''), coalesce(selected_method_version, 0),
+	coalesce(method_parameters, '{}'::jsonb), selection_closed_at`
 
 func scanProject(row pgx.Row) (*Project, error) {
 	var p Project
+	var methodParams []byte
 	err := row.Scan(&p.ID, &p.TenantID, &p.Code, &p.Title, &p.Status, &p.Stage, &p.Revision,
-		&p.AssigneeID, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.ArchivedAt, &p.StatusBeforeArch)
+		&p.AssigneeID, &p.CreatedBy, &p.CreatedAt, &p.UpdatedAt, &p.ArchivedAt, &p.StatusBeforeArch,
+		&p.SelectedMethodCode, &p.SelectedMethodVersion, &methodParams, &p.SelectionClosedAt)
 	if err != nil {
 		return nil, err
+	}
+	decodeJSON(methodParams, &p.MethodParameters)
+	if p.MethodParameters == nil {
+		p.MethodParameters = map[string]any{}
 	}
 	for _, s := range domain.AllowedNext(p.Status) {
 		p.AllowedNext = append(p.AllowedNext, string(s))

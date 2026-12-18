@@ -24,6 +24,11 @@ type Project struct {
 	ArchivedAt       *time.Time    `json:"archived_at,omitempty"`
 	StatusBeforeArch string        `json:"-"`
 	AllowedNext      []string      `json:"allowed_next,omitempty"`
+	// Рабочее место оценщика: выбранная методика и момент завершения подбора.
+	SelectedMethodCode    string         `json:"selected_method_code,omitempty"`
+	SelectedMethodVersion int            `json:"selected_method_version,omitempty"`
+	MethodParameters      map[string]any `json:"method_parameters,omitempty"`
+	SelectionClosedAt     *time.Time     `json:"selection_closed_at,omitempty"`
 }
 
 // ProjectFilter — фильтры списка проектов.
@@ -171,6 +176,10 @@ type Calculation struct {
 	CreatedAt     time.Time      `json:"created_at"`
 	ApprovedBy    *uuid.UUID     `json:"approved_by,omitempty"`
 	ApprovedAt    *time.Time     `json:"approved_at"`
+	// Вычисляемые API-поля актуальности (не хранятся в БД): расчёт сделан для
+	// ревизии old, текущая ревизия проекта — ProjectRevision.
+	IsStale         bool `json:"is_stale"`
+	ProjectRevision int  `json:"project_revision"`
 }
 
 // Draft — черновик текста отчёта с ссылками на evidence.

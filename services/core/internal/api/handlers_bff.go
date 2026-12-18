@@ -200,9 +200,13 @@ func (s *Server) proxyMarket(w http.ResponseWriter, r *http.Request, p authz.Pri
 
 // proxyKnowledge проксирует /api/v1/knowledge* в intelligence/valuation.
 func (s *Server) proxyKnowledge(w http.ResponseWriter, r *http.Request, p authz.Principal, _ store.RequestMeta) {
+	if strings.HasPrefix(r.URL.Path, "/api/v1/knowledge/methods/") ||
+		strings.HasPrefix(r.URL.Path, "/api/v1/knowledge/ncs/") {
+		rest := strings.TrimPrefix(r.URL.Path, "/api/v1/knowledge")
+		s.forward(w, r, p, s.valuation, "/internal/v1"+rest)
+		return
+	}
 	switch r.URL.Path {
-	case "/api/v1/knowledge/methods":
-		s.forward(w, r, p, s.valuation, "/internal/v1/methods")
 	case "/api/v1/knowledge/documents":
 		s.forward(w, r, p, s.intelligence, "/internal/v1/knowledge/documents")
 	case "/api/v1/knowledge/rules":

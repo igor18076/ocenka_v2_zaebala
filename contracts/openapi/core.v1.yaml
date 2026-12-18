@@ -1202,6 +1202,88 @@ paths:
               schema: { $ref: '#/components/schemas/Comparable' }
         '409': { $ref: '#/components/responses/Conflict' }
 
+  /projects/{id}/comparables/bulk:
+    post:
+      tags: [comparables]
+      summary: Массовое действие над аналогами (approve/reject/select/unapprove/exclude/restore/not_used)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [action, ids, expected_revision]
+              properties:
+                action: { type: string, enum: [approve, reject, select, unapprove, exclude, restore, not_used] }
+                ids: { type: array, items: { type: string, format: uuid } }
+                expected_revision: { type: integer }
+                reason: { type: string }
+      responses:
+        '200': { description: Результат массовой операции }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /projects/{id}/comparables/finish:
+    post:
+      tags: [comparables]
+      summary: Завершить подбор аналогов (нерассмотренные → not_used, не блокируют расчёт)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                expected_revision: { type: integer }
+                method_code: { type: string }
+                method_version: { type: integer }
+                parameters: { type: object }
+      responses:
+        '200': { description: Подбор завершён }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+  /projects/{id}/readiness:
+    post:
+      tags: [calculations]
+      summary: Серверная проверка готовности проекта к расчёту по методике
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                method_code: { type: string }
+                method_version: { type: integer }
+                parameters: { type: object }
+      responses:
+        '200':
+          description: Результат проверки (ready, conditions, missing_characteristics, data_errors, warnings, next_actions)
+          content:
+            application/json:
+              schema: { type: object }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /projects/{id}/method:
+    put:
+      tags: [projects]
+      summary: Сохранить выбранную методику и параметры её расчёта (черновик входных данных)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [method_code]
+              properties:
+                method_code: { type: string }
+                method_version: { type: integer }
+                parameters: { type: object }
+                expected_revision: { type: integer }
+      responses:
+        '200': { description: Проект с новой ревизией и выбранной методикой }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
   /projects/{id}/calculations:
     parameters: [ { $ref: '#/components/parameters/ProjectId' } ]
     get:
@@ -1753,6 +1835,31 @@ paths:
                   items:
                     type: array
                     items: { $ref: '#/components/schemas/Method' }
+
+  /knowledge/methods/{code}:
+    get:
+      tags: [knowledge]
+      summary: Детальная спецификация методики (inputs, formula, limitations) из valuation
+      parameters:
+        - { name: code, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Спецификация методики }
+        '404': { $ref: '#/components/responses/NotFound' }
+  /knowledge/ncs/tables:
+    get:
+      tags: [knowledge]
+      summary: Список таблиц НЦС (прокси в valuation)
+      responses:
+        '200': { description: Список таблиц НЦС }
+  /knowledge/ncs/tables/{tableID}:
+    get:
+      tags: [knowledge]
+      summary: Таблица НЦС (прокси в valuation)
+      parameters:
+        - { name: tableID, in: path, required: true, schema: { type: string } }
+      responses:
+        '200': { description: Таблица НЦС }
+        '404': { $ref: '#/components/responses/NotFound' }
 
   /audit:
     get:

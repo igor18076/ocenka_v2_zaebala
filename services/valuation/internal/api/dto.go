@@ -16,6 +16,25 @@ type calculationRequestBody struct {
 	Input         methodology.Input `json:"input"`
 }
 
+// validateRequestBody — тело POST /internal/v1/validate. Отличается от
+// calculationRequestBody отсутствием project_id: проверка не привязана к
+// проекту и ничего не сохраняет.
+type validateRequestBody struct {
+	MethodCode    string            `json:"method_code"`
+	MethodVersion int               `json:"method_version,omitempty"`
+	Input         methodology.Input `json:"input"`
+}
+
+// validateResponse — результат проверки готовности входа к расчёту.
+// valid=true означает, что тот же снимок прошёл бы POST /internal/v1/calculations;
+// warnings — предупреждения расчёта (например, об исключённых подходах).
+type validateResponse struct {
+	Valid         bool     `json:"valid"`
+	MethodCode    string   `json:"method_code"`
+	MethodVersion int      `json:"method_version"`
+	Warnings      []string `json:"warnings"`
+}
+
 // stepDTO — шаг расчёта в ответе.
 type stepDTO struct {
 	StepNo  int               `json:"step_no"`

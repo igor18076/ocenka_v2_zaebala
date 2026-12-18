@@ -154,6 +154,39 @@ paths:
         '404': { $ref: '#/components/responses/NotFound' }
         '422': { $ref: '#/components/responses/Unprocessable' }
 
+  /validate:
+    post:
+      tags: [calculations]
+      summary: Проверка готовности входа к расчёту без сохранения
+      description: |
+        Выполняет тот же резолвинг версии и валидацию входа, что и
+        `POST /calculations`, но не сохраняет расчёт, снимок входа и шаги и не
+        создаёт событий. Тяжёлых или побочных действий не выполняет.
+        `method_version: 0` или отсутствие поля — активная (единственная) версия.
+        Успех — 200 с предупреждениями расчёта (например, об исключённых
+        подходах); некорректный вход — 422 Problem Details с `code` и
+        `field_errors`; неизвестная методика — 404; неподдерживаемая версия — 422.
+      parameters:
+        - $ref: '#/components/parameters/TenantId'
+        - $ref: '#/components/parameters/Permissions'
+        - $ref: '#/components/parameters/RequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ValidateRequest' }
+      responses:
+        '200':
+          description: Вход валиден; расчёт не создан
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ValidateResponse' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '422': { $ref: '#/components/responses/Unprocessable' }
+
   /ncs/tables:
     get:
       tags: [ncs]
@@ -359,6 +392,29 @@ components:
           description: По умолчанию активная (единственная) версия
         project_id: { type: string, format: uuid }
         input: { $ref: '#/components/schemas/CalculationInput' }
+
+    ValidateRequest:
+      type: object
+      additionalProperties: false
+      required: [method_code, input]
+      properties:
+        method_code: { type: string, example: combined.real_estate.v1 }
+        method_version:
+          type: integer
+          minimum: 0
+          description: 0 или отсутствие поля — активная (единственная) версия
+        input: { $ref: '#/components/schemas/CalculationInput' }
+
+    ValidateResponse:
+      type: object
+      required: [valid, method_code, method_version, warnings]
+      properties:
+        valid: { type: boolean, const: true }
+        method_code: { type: string }
+        method_version: { type: integer, minimum: 1 }
+        warnings:
+          type: array
+          items: { type: string, description: 'формат: code: message' }
 
     CalculationInput:
       type: object
