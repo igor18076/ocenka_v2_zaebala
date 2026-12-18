@@ -44,7 +44,7 @@
 
 @media (max-width: 640px) {
   .wsbar { gap: 6px; }
-  .wsbar__chip { font-size: 12px; min-height: 36px; padding: 5px 8px; }
+  .wsbar__chip { font-size: 12px; min-height: 44px; padding: 5px 10px; }
   .wsbar__label { white-space: normal; }
 }
 

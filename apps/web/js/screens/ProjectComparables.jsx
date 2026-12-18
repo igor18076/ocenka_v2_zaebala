@@ -584,7 +584,12 @@
     if (ppm2 != null) facts.push({ label: 'Цена за м²', value: U.fmtMoney(ppm2, currency) });
     if (toNum(snapshot.rooms) != null) {
       var rooms = toNum(snapshot.rooms);
-      facts.push({ label: 'Комнаты', value: rooms === 0 ? 'Студия' : rooms + ' комн.' });
+      facts.push({ label: 'Комнатность', value: rooms === 0 ? 'Студия' : rooms + ' комн.' });
+    }
+    if (toNum(snapshot.floor) != null) {
+      var floorNo = toNum(snapshot.floor);
+      var floorsTotal = toNum(snapshot.floors_total);
+      facts.push({ label: 'Этаж', value: String(floorNo) + (floorsTotal != null ? ' / ' + floorsTotal : '') + ' эт.' });
     }
     if (toNum(snapshot.year_built) != null) facts.push({ label: 'Год', value: String(toNum(snapshot.year_built)) + ' г.' });
 
